@@ -1,11 +1,31 @@
 """Verify the permissions, tracked release inputs and contents of the built ZIP."""
 
+import argparse
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 from zipfile import ZipFile
+
+
+def verify_version(version, expected_tag=None):
+    part = r"(?:0|[1-9][0-9]{0,4})"
+    if not isinstance(version, str) or not re.fullmatch(rf"{part}\.{part}\.{part}", version):
+        raise SystemExit("Use a three-part MAJOR.MINOR.PATCH version without leading zeros.")
+    parts = [int(value) for value in version.split(".")]
+    if not any(parts) or max(parts) > 65535:
+        raise SystemExit("Chromium requires version components from 0 to 65535 and at least one nonzero component.")
+    ref = os.environ.get("GITHUB_REF", "")
+    if ref.startswith("refs/tags/"):
+        actual_tag = ref.removeprefix("refs/tags/")
+    elif os.environ.get("GITHUB_REF_TYPE") == "tag":
+        actual_tag = os.environ.get("GITHUB_REF_NAME", "")
+    else:
+        actual_tag = None
+    for tag in (actual_tag, expected_tag):
+        if tag is not None and tag != f"v{version}":
+            raise SystemExit(f"The release tag must match the manifest version exactly: v{version}")
 
 
 def verify_manifest(manifest):
@@ -45,8 +65,12 @@ def release_inputs():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tag", help="Check a proposed release tag against the manifest version.")
+    args = parser.parse_args()
     files = release_inputs()
     manifest = json.loads(files["manifest.json"].read_text(encoding="utf-8"))
+    verify_version(manifest.get("version"), args.tag)
     verify_manifest(manifest)
     with ZipFile(f"dist/netwarden-{manifest['version']}.zip") as archive:
         if sorted(archive.namelist()) != sorted(files):
