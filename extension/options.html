@@ -28,7 +28,11 @@
     </div>
   </header>
   <main class="settings-main">
-    <h1 data-i18n="settingsTitle">Firewall settings</h1>
+    <div class="settings-heading">
+      <h1 data-i18n="settingsTitle">Firewall settings</h1>
+      <button id="save" type="submit" form="settings-form" class="button primary" hidden disabled data-i18n="save">Save changes</button>
+      <p id="save-status" class="save-status" role="status" aria-live="polite"></p>
+    </div>
     <p id="load-status" role="status" data-i18n="loading">Loading…</p>
     <form id="settings-form" hidden>
       <fieldset id="editor" class="editor">
@@ -108,10 +112,6 @@
           </section>
         </div>
       </fieldset>
-      <footer class="save-bar">
-        <p id="save-status" class="save-status" role="status" aria-live="polite"></p>
-        <button id="save" type="submit" class="button primary" disabled data-i18n="save">Save changes</button>
-      </footer>
     </form>
     <section class="panel auto-blocks-panel" aria-labelledby="auto-blocks-title">
       <div class="auto-blocks-heading">

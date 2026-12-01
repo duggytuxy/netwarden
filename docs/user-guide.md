@@ -76,6 +76,8 @@ Chromium enforces every active native rule. The page guard can also stop a repea
 
 To update an unpacked installation, replace the extension files in the original folder, then select **Reload** on its card at `chrome://extensions`. Keeping the folder at the same path preserves the installation ID, preferences, imported lists and unexpired cache entries.
 
+Refresh any web pages that were open when the extension reloaded. This loads the updated link guard into those tabs.
+
 For a signed update, download the new CRX, change the file path and version in this JSON file, and restart Chromium. The CRX signing key preserves the extension ID across releases. Other Linux builds may use a system-wide external-extension directory. [Chrome Linux packaging](https://developer.chrome.com/docs/extensions/how-to/distribute/host-on-linux) · [Chrome external installations](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions)
 
 When switching from an unpacked installation to the signed CRX, each ID has its own storage. Update the original unpacked folder first, export your configuration from its settings, then restore the file in the signed installation. The export includes preferences, manual rules, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
