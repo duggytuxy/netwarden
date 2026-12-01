@@ -5,6 +5,7 @@
   const languages = ["auto", "en", "fr", "it", "es"];
   const themes = ["auto", "light", "dark"];
   const maxListSize = 256;
+  const canonicalDNS = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
   function defaults() {
     return {
@@ -18,6 +19,9 @@
   function normalizeHost(input) {
     if (typeof input !== "string") return null;
     const raw = input.trim();
+    // Stored rules and feed entries usually already have canonical ASCII labels.
+    // Leave punycode, numeric address forms and internationalized input to URL.
+    if (raw.length <= 253 && !raw.includes("xn--") && canonicalDNS.test(raw)) return raw;
     if (!raw || raw.length > 1024 || /[\s\u0000-\u001f\u007f/@?#%*\\]/u.test(raw)) return null;
     if (raw.includes(":") && !/^\[[0-9a-f:.]+\]$/i.test(raw)) return null;
     try {

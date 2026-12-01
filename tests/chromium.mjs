@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
-import { testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
+import { foreignSpotlightFixture, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
@@ -60,6 +60,11 @@ async function localServer(temp) {
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     hits.push({ host: req.headers.host, path: req.url });
     if (subscription.respond(req, res)) return;
+    if (req.url === "/local-spotlight-frame") {
+      res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+      res.end(foreignSpotlightFixture);
+      return;
+    }
     if (req.url === "/loading-badge") {
       res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
       res.end('<!doctype html><title>Loading</title><button id="unchanged" onclick="this.dataset.clicked=1">Read</button><img src="/stalled-image">');
@@ -91,6 +96,7 @@ async function localServer(temp) {
       res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
       res.end(`<!doctype html><title>Local composer fixture</title>
         <form id="compose"><label>Post <input id="draft"></label><button type="submit">Post</button></form>
+        <button id="probe" type="button" data-url="https://destination.test/probe">External action</button>
         <span id="closed-host"></span><script>
         const form = document.getElementById("compose");
         form.onsubmit = event => {
@@ -650,8 +656,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
-    await t.test("the local LinkedIn composer survives an extension reload and fresh shadow links remain protected", async () => {
+    const reloadScenario = packed
+      ? "a signed same-version reload preserves the draft and protects newly opened pages"
+      : "open tabs regain protection after an update without replacing the draft or its selection";
+    await t.test(reloadScenario, async () => {
       await set({ enabled: true, mode: "external", cosmeticFiltering: true, allowlist: [], blocklist: [] });
+      const backgroundTab = await open("https://first-load.example/sharing/compose");
       const tab = await open("https://www.linkedin.com/sharing/compose");
       const errors = [];
       let extensionWorld;
@@ -661,40 +671,69 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const unsubscribe = tab.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
         errors.push(exceptionDetails.exception?.description || exceptionDetails.text);
       });
-      async function checkClosedRoot() {
-        await until("active composer guard", () => tab.evaluate("document.adoptedStyleSheets.length > 0 && !!document.querySelector('#closed-host')"));
-        await tab.click("#closed-host");
-        assert.ok(await tab.evaluate("!!" + notice("blocked")));
-        assert.equal(await tab.evaluate("document.querySelector('#closed-host').dataset.clicked"), undefined);
-      }
+      const guardReady = page => until("active guard in the existing document", () => page.evaluate(
+        "!document.querySelector('#probe').dispatchEvent(new MouseEvent('click', { bubbles:true, cancelable:true }))"));
       try {
         await tab.call("Runtime.enable");
-        await checkClosedRoot();
-        assert.ok(extensionWorld, "Chromium reported an isolated extension world");
+        await guardReady(backgroundTab);
+        await guardReady(tab);
+        await tab.call("Page.bringToFront");
+        await tab.click("#draft");
+        await tab.call("Input.insertText", { text: "My unfinished post" });
+        await tab.evaluate("document.querySelector('#draft').setSelectionRange(3, 13, 'backward')");
+        const draftState = () => tab.evaluate(`(() => {
+          const draft = document.querySelector('#draft');
+          return [performance.timeOrigin, document.activeElement === draft, draft.value,
+            draft.selectionStart, draft.selectionEnd, draft.selectionDirection];
+        })()`);
+        const before = await draftState();
+        assert.deepEqual(before.slice(1), [true, "My unfinished post", 3, 13, "backward"]);
+        const previousWorld = extensionWorld;
+        assert.ok(previousWorld, "Chromium reported an isolated extension world");
         const runtimeId = () => tab.call("Runtime.evaluate", {
-          expression: "chrome.runtime?.id", contextId: extensionWorld, returnByValue: true
+          expression: "chrome.runtime?.id", contextId: previousWorld, returnByValue: true
         });
         assert.equal((await runtimeId()).result.value, id);
         await popup.evaluate("chrome.runtime.reload(); true");
         await until("invalidated content script", async () => (await runtimeId()).result.value !== id);
-        await tab.click("#draft");
-        await tab.call("Input.insertText", { text: "Local draft" });
+        // Chromium reports an unpacked reload as an update. Reloading a signed
+        // package at the same version does not dispatch the update event.
+        if (!packed) {
+          await guardReady(tab);
+          await guardReady(backgroundTab);
+        }
+        assert.deepEqual(await draftState(), before);
+        await tab.call("Input.insertText", { text: "finished" });
         for (const type of ["keyDown", "keyUp"]) {
           await tab.call("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
             text: type === "keyDown" ? "\r" : "" });
         }
         await tab.click("#compose button");
-        assert.equal(await tab.evaluate("document.querySelector('#draft').value"), "Local draft");
+        assert.equal(await tab.evaluate("document.querySelector('#draft').value"), "My finished post");
         assert.equal(await tab.evaluate("document.querySelector('#compose').dataset.submissions"), "2");
-        assert.deepEqual(errors, []);
-        await tab.call("Page.reload");
-        await until("fresh composer document", () => tab.evaluate("document.querySelector('#compose')?.dataset.submissions === undefined"));
-        await checkClosedRoot();
+        assert.equal(site.hits.filter(hit => hit.host === "www.linkedin.com" && hit.path === "/sharing/compose").length, 1);
+        const statusPage = await open(extensionUrl + "/options.html");
+        await until("updated extension page", () => statusPage.evaluate("!!globalThis.chrome?.runtime?.id"));
+        const protectedTab = packed ? await open("https://first-load.example/sharing/compose") : tab;
+        await guardReady(protectedTab);
+        await protectedTab.call("Page.bringToFront");
+        const tabId = await statusPage.evaluate("chrome.tabs.query({active:true,currentWindow:true}).then(t => t[0].id)");
+        const badge = () => statusPage.evaluate("chrome.action.getBadgeText({ tabId:" + tabId + " })");
+        const start = Number(await badge());
+        for (const increment of [1, 2]) {
+          await protectedTab.click("#closed-host");
+          assert.equal(await protectedTab.evaluate("document.querySelector('#closed-host').dataset.clicked"), undefined);
+          await until("one block per trusted click", async () => Number(await badge()) === start + increment);
+        }
+        assert.equal(await protectedTab.evaluate("document.querySelectorAll('[data-netwarden-notice=blocked]').length"), 1);
+        if (packed) await protectedTab.close();
+        await statusPage.close();
         assert.deepEqual(errors, []);
       } finally {
         stopContexts();
         unsubscribe();
         await tab.close();
+        await backgroundTab.close();
       }
     });
   } finally {

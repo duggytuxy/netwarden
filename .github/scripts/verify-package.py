@@ -29,7 +29,7 @@ def verify_version(version, expected_tag=None):
 
 
 def verify_manifest(manifest):
-    allowed = {"storage", "declarativeNetRequest", "webRequest", "alarms"}
+    allowed = {"storage", "declarativeNetRequest", "webRequest", "alarms", "scripting"}
     hosts = {"http://*/*", "https://*/*"}
     if manifest["manifest_version"] != 3:
         raise SystemExit("Expected a Manifest V3 extension.")

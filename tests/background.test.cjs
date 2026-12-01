@@ -153,6 +153,9 @@ test("cached navigation hosts are returned only to an active top-level document 
   assert.equal((await send(regular, get)).autoNavigation, undefined);
   await send(popup, patch({ enabled: true }));
   assert.deepEqual((await send(regular, get)).autoNavigation, { hosts: [] });
+  const registration = { ...get, includeSettings: false };
+  assert.deepEqual(await send(regular, registration), { ok: true, autoNavigation: { hosts: [] } });
+  assert.deepEqual(await send({ ...regular, frameId: 1 }, registration), { ok: true });
   for (const source of [popup, { ...regular, frameId: 1 }, { ...regular, origin: "https://other.test" },
     { ...regular, url: "about:blank" }, { ...regular, tab: { id: 3, incognito: true } }]) {
     assert.equal((await send(source, get)).autoNavigation, undefined);
@@ -273,6 +276,39 @@ test("worker startup repairs stale rules and external preference changes reconci
   assert.equal((await send(popup, get)).settings.enabled, false);
   assert.deepEqual(data.rules, []);
   assert.deepEqual(data.session.initiators, []);
+});
+
+test("only extension updates restore the packaged guard to existing web tabs", async () => {
+  const { chrome } = worker();
+  const manifest = JSON.parse(readFileSync(path.join(__dirname, "../extension/manifest.json"), "utf8"));
+  const guard = manifest.content_scripts[0];
+  const queries = [];
+  const injections = [];
+  chrome.runtime.getManifest = () => manifest;
+  chrome.tabs.query = async query => {
+    // Toolbar initialization also queries the tabs to restore badge state.
+    if (!query.url) return [];
+    queries.push(structuredClone(query));
+    return [{ id: 8 }, { id: -1 }, {}, { id: 10, active: false }];
+  };
+  chrome.scripting = {
+    async executeScript(injection) {
+      injections.push(structuredClone(injection));
+      if (injection.target.tabId === 8) throw new Error("The tab was closed.");
+    }
+  };
+  for (const reason of ["install", "chrome_update", "shared_module_update"]) {
+    chrome.runtime.onInstalled.emit({ reason });
+  }
+  chrome.runtime.onStartup.emit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(queries, []);
+  chrome.runtime.onInstalled.emit({ reason: "update" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(queries, [{ url: ["http://*/*", "https://*/*"], discarded: false }]);
+  assert.deepEqual(injections, [8, 10].map(tabId => ({
+    target: { tabId, allFrames: true }, files: guard.js, world: "ISOLATED", injectImmediately: true
+  })));
 });
 
 const importList = (name, text) => ({ type: "importList", name, text });

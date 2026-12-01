@@ -14,6 +14,8 @@ Include the affected version, browser version, filter mode, relevant protections
 
 Changes to permissions, message handlers, rule precedence, imported syntax or storage receive security review during design and code review before release. Treat imported lists as untrusted data. Review rule updates for accidental scope expansion, cross-source exception leakage and recovery after failed imports. Keep cosmetic selectors narrow enough to preserve ordinary page content. The [coverage and privacy notes](docs/user-guide.md#coverage-and-privacy) describe when the page guard and native network rules take effect.
 
+On extension updates, the service worker uses the `scripting` permission to restore the packaged content scripts to open tabs within the existing HTTP and HTTPS host permissions. Chromium runs the scripts in the extension's isolated world. The update handler does not read form contents, move the caret or navigate tabs. [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
+
 ## Filter subscriptions and navigation rules
 
 HTTPS subscriptions are read as bounded UTF-8 data. The parser accepts supported domain and exact URL formats and never evaluates downloaded code or selectors. Revalidation uses the exact configured URL, with redirects disabled and credentials omitted. A transfer timeout, partial response, invalid filter list or lost file permission keeps the installed rules. Removing or replacing a subscription invalidates outstanding work for its old identity. Local file checks use a read handle granted by the user. Reconnecting after a backup restore requires a fresh permission.
