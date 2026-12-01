@@ -1,0 +1,35 @@
+# Security policy
+
+## Supported versions
+
+Version 0.1.3 is the current release. Security fixes are maintained in the current development tree.
+
+## Report a vulnerability
+
+Use **Report a vulnerability** in the repository's Security tab to contact the maintainer privately. If the private reporting form is unavailable, ask the maintainer for a secure reporting channel and keep the technical details private. [Report a vulnerability](https://github.com/duggytuxy/netwarden/security/advisories/new) · [GitHub private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
+
+Include the affected version, browser version, filter mode, relevant protections, domain settings, the expected behavior and the observed impact. For a list-related problem, include a minimal sample rule and its expected scope. For a badge, cache or network issue, include whether the extension was loaded unpacked or installed as a package, and whether the request was a link navigation or a page resource. A local fixture can demonstrate the issue without exposing a live threat URL. Remove cookies, tokens, private messages, personal hostnames and browser-profile contents before sharing. Coordinate public disclosure with the maintainer while the fix is being assessed.
+
+## Security by design
+
+Changes to permissions, message handlers, rule precedence, imported syntax or storage receive security review during design and code review before release. Treat imported lists as untrusted data. Review rule updates for accidental scope expansion, cross-source exception leakage and recovery after failed imports. Keep cosmetic selectors narrow enough to preserve ordinary page content. The [coverage and privacy notes](README.md#coverage-and-privacy) describe when the page guard and native network rules take effect.
+
+## Filter subscriptions and navigation rules
+
+HTTPS subscriptions are read as bounded UTF-8 data. The parser accepts supported domain and exact URL formats and never evaluates downloaded code or selectors. Revalidation uses the exact configured URL, with redirects disabled and credentials omitted. A transfer timeout, partial response, invalid filter list or lost file permission keeps the installed rules. Removing or replacing a subscription invalidates outstanding work for its old identity. Local file checks use a read handle granted by the user. Reconnecting after a backup restore requires a fresh permission.
+
+A configuration backup includes the full addresses of its HTTPS subscriptions and can contain private query parameters. Restoring a backup authorizes scheduled contact with those sources. The backup excludes operating system file handles, browsing history and the automatic domain cache.
+
+Link modes use web initiators to distinguish clicks from direct visits. The catalog marker used to reconcile rules after worker suspension has no matching HTTP(S) destination. Explicit manual blocks and threat-feed matches therefore also apply to direct navigations. Changes to rule ordering should be checked with direct visits, redirects, allowlisted exceptions and ordinary unlisted pages.
+
+## Local block reporting
+
+The signed and unpacked builds register a read-only HTTP(S) request-error listener for matching site origins. Chromium enforces the rules in DNR. The listener examines client-blocked requests and compares the request with local enabled rules, including manual precedence and source-scoped exceptions. Another extension can block the same destination. Chrome does not identify the winning extension in this error. The listener requests neither headers nor body data. The counter stores an aggregate per tab.
+
+The automatic blocklist retains up to 5,000 hostnames for 24 hours from first observation. Entries contain a category and expiry. Imported entries can also retain a rule identifier and eligibility for same-host navigation checks. Request paths, queries, credentials, referrers and private browsing hostnames are excluded from this cache. Matches against exact URLs, credential-bearing links or tracking paths preserve the rule's original scope. The extension stores imported filter definitions separately, including exact URLs deliberately supplied by the user.
+
+Review changes to the cache for fixed expiry, private browsing exclusion, manual allowlist precedence, list replacement and removal, and cleanup when users clear the cache. Only the extension's options page may request or clear the automatic blocklist through the worker.
+
+## Release identity
+
+CRX updates use the same private extension key and a higher manifest version. The signing tool verifies the CRX3 with Chromium and compares each ZIP member with its source. A separate OpenPGP release key signs the version tag and the checksums of the published packages. Keep the private keys in owner-only storage and back them up separately. Chromium isolates extension storage by ID. Use the local configuration export to transfer preferences and filters between installation IDs. [Verify a release download](README.md#verify-your-download)

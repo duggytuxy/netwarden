@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NETwarden</title>
+  <link rel="icon" href="icons/warden.svg">
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="locale-data.js"></script>
+  <script defer src="locales/interface.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="ui.js"></script>
+  <script defer src="popup-count.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body class="popup">
+  <header class="popup-header">
+    <span class="wordmark" role="img" aria-label="NETwarden"></span>
+    <button class="icon-button" id="open-settings" type="button" aria-label="Settings" data-i18n-label="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+        <path d="m9.6 3.4.5-1.1h3.8l.5 1.1.5 1.6 1.3.8 1.8-.4 1.1.1 1.9 3.3-.5 1-1.2 1.3v1.8l1.2 1.3.5 1-1.9 3.3-1.1.1-1.8-.4-1.3.8-.5 1.6-.5 1.1h-3.8l-.5-1.1-.5-1.6-1.3-.8-1.8.4-1.1-.1L3 15.3l.5-1 1.2-1.3v-1.8L3.5 9.9l-.5-1 1.9-3.3L6 5.5l1.8.4 1.3-.8z"/>
+        <circle cx="12" cy="12" r="3.1"/>
+      </svg>
+    </button>
+  </header>
+  <main>
+    <section class="status-card" id="status-card" aria-labelledby="status-title">
+      <div class="status-copy" role="status">
+        <div class="status-label"><span class="status-dot"></span><span data-i18n="linkFirewall">Link firewall</span></div>
+        <h1 id="status-title" data-i18n="loading">Loading…</h1>
+        <p id="status-description"></p>
+      </div>
+      <img class="status-mascot" src="icons/warden.svg" width="88" height="88" alt="">
+    </section>
+    <div class="switch-actions">
+      <button type="button" id="enable" class="button" disabled data-i18n="enable">Enable</button>
+      <button type="button" id="disable" class="button" disabled data-i18n="disable">Disable</button>
+    </div>
+    <div class="filter-row">
+      <span data-i18n="modeTitle">Filter mode</span>
+      <strong id="active-mode"></strong>
+    </div>
+    <div class="filter-row count-row" id="block-count-row" hidden>
+      <span data-i18n="blockedTab">Blocked in this tab</span>
+      <strong id="block-count"></strong>
+    </div>
+    <p id="feedback" class="feedback" role="alert"></p>
+  </main>
+</body>
+</html>

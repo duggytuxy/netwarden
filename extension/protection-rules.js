@@ -1,0 +1,55 @@
+"use strict";
+
+globalThis.NetwardenProtectionRules = (() => {
+  const resourceTypes = [
+    "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest",
+    "ping", "csp_report", "media", "webtransport", "webbundle", "other"
+  ];
+  // Dedicated advertising delivery, measurement, and analytics endpoints.
+  // Lists imported by the user supplement this small, offline starting set.
+  const resourceHosts = [
+    "adnxs.com", "adsrvr.org", "ads-twitter.com", "amazon-adsystem.com", "ads.trafficjunky.net",
+    "ads.exoclick.com", "syndication.exosrv.com", "ads.juicyads.com",
+    "analytics.google.com", "bat.bing.com", "clarity.ms", "connect.hotjar.com",
+    "criteo.net", "doubleclick.net", "google-analytics.com", "googleadservices.com",
+    "googlesyndication.com", "googletagservices.com", "pixel.rubiconproject.com",
+    "script.hotjar.com", "snap.licdn.com", "static.hotjar.com"
+  ];
+
+  function build(settings) {
+    const rules = [];
+    if (!settings.enabled) return rules;
+    if (settings.blockResources) {
+      rules.push({
+        id: 50, priority: 2, action: { type: "block" },
+        condition: { regexFilter: "^https?://", resourceTypes, requestDomains: resourceHosts }
+      }, {
+        id: 51, priority: 2, action: { type: "block" },
+        condition: { urlFilter: "||facebook.com/tr^", resourceTypes: ["image", "xmlhttprequest", "ping"] }
+      }, {
+        id: 53, priority: 2, action: { type: "block" },
+        condition: { requestDomains: ["linkedin.com"], resourceTypes: ["main_frame", ...resourceTypes],
+          regexFilter: "^https?://(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)", isUrlFilterCaseSensitive: true }
+      }, {
+        id: 54, priority: 2, action: { type: "block" },
+        condition: { requestDomains: ["youtube.com", "youtube-nocookie.com", "youtubei.googleapis.com"],
+          resourceTypes: ["main_frame", ...resourceTypes], isUrlFilterCaseSensitive: true,
+          regexFilter: "^https?://[^/]+/(pagead/|api/stats/ads([/?]|$)|youtubei/v1/player/ad_break([/?]|$))" }
+      }, {
+        id: 55, priority: 2, action: { type: "block" },
+        condition: { initiatorDomains: ["youporn.com"], resourceTypes,
+          requestDomains: ["trafficjunky.net", "trafficjunky.com", "adtng.com", "exoclick.com", "exosrv.com", "juicyads.com"],
+          regexFilter: "^https?://" }
+      });
+    }
+    if (settings.blockDeceptive) {
+      rules.push({
+        id: 52, priority: 2, action: { type: "block" },
+        condition: { regexFilter: "^https?://[^/?#]*@", resourceTypes: ["main_frame"] }
+      }, ...NetwardenThreats.rules(settings.allowlist, 2));
+    }
+    return rules;
+  }
+
+  return Object.freeze({ build, resourceTypes: Object.freeze(resourceTypes) });
+})();

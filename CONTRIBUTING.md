@@ -1,0 +1,16 @@
+# Contributing to NETwarden
+
+## Report a bug or suggest a feature
+
+Describe the behavior you expected, what happened, the browser and extension versions, the active filter mode and relevant domain rules. For an incorrectly blocked link, failed widget or missing page element, identify the protection switch or list that changes the outcome. A synthetic hostname, a single sample rule or a small ad-slot fixture can help reproduce the problem. Remove personal URLs, email content and credentials. For a security concern, follow the [security policy](SECURITY.md).
+
+## Propose a change
+
+1. Discuss changes to permission scope, stored data or filtering behavior during design. Explain which page or browser action the change should cover and how it affects ordinary navigation.
+2. Keep the patch focused. Write code, comments and documentation in English. When changing user-visible text, update the English, French, Italian and Spanish locale resources. Keep scripts and assets local to the extension.
+3. Run the unit suite and the Chromium integration suite. Cover the specific behavior that could regress. For filtering changes, include an ordinary link, widget or layout that should continue to work. For appearance changes, check light, dark and system-following modes. Include the browser version and test results with your patch. [Test instructions](README.md#test-and-package)
+4. Describe the user-visible impact and any new permissions in the pull request. Include screenshots for interface changes with all personal browsing data removed. During review, check message sender validation, domain matching, data handling and behavior when protection is off.
+
+Use GitHub Issues for bugs and feature requests. Submit changes through a pull request. [Issues](https://github.com/duggytuxy/netwarden/issues) · [Pull requests](https://github.com/duggytuxy/netwarden/pulls)
+
+By contributing, you agree to license your contribution under the project's [MIT License](LICENSE).

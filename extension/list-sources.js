@@ -1,0 +1,105 @@
+"use strict";
+
+globalThis.NetwardenListSources = (() => {
+  const maxBytes = 32 * 1024 * 1024;
+  const presets = Object.freeze({
+    hagezi: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt",
+    adguard: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+    threats: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt"
+  });
+
+  async function readText(stream, length) {
+    if (Number(length) > maxBytes) {
+      await stream?.cancel();
+      throw new Error("tooLarge");
+    }
+    if (!stream) throw new Error("downloadFailed");
+    const reader = stream.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const parts = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) throw new Error("tooLarge");
+        const part = decoder.decode(value, { stream: true });
+        if (part.includes("\0")) throw new Error("downloadFailed");
+        parts.push(part);
+      }
+      parts.push(decoder.decode());
+      const text = parts.join("");
+      if (/^\s*</u.test(text)) throw new Error("downloadFailed");
+      return text;
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw new Error(error.message === "tooLarge" ? "tooLarge" : "downloadFailed");
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  function normalizeUrl(input) {
+    // URL can silently repair missing slashes, controls and backslashes.
+    // A recurring download must keep the address the user actually selected.
+    if (typeof input !== "string" || input.length > 16384 || !/^https:\/\/[^/?#]/i.test(input) ||
+        /[\s\u0000-\u001f\u007f\\#]/u.test(input) || /^https:\/\/[^/?#]*@/i.test(input)) {
+      throw new Error("invalidUrl");
+    }
+    let url;
+    try { url = new URL(input); } catch { throw new Error("invalidUrl"); }
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+      throw new Error("invalidUrl");
+    }
+    return url.href;
+  }
+
+  function safeValidators(etag, lastModified) {
+    const result = {};
+    if (typeof etag === "string" && etag.length <= 1024 && /^(?:W\/)?"[\x21\x23-\x7e]*"$/.test(etag)) result.etag = etag;
+    if (typeof lastModified === "string" && lastModified.length <= 128 &&
+        /^[\x20-\x7e]+$/.test(lastModified) && Number.isFinite(Date.parse(lastModified))) {
+      result.lastModified = lastModified;
+    }
+    return result;
+  }
+
+  async function fetchUpdate(input, validators = {}) {
+    const address = normalizeUrl(input);
+    const previous = safeValidators(validators?.etag, validators?.lastModified);
+    const headers = {};
+    if (previous.etag) headers["If-None-Match"] = previous.etag;
+    if (previous.lastModified) headers["If-Modified-Since"] = previous.lastModified;
+    let response;
+    try {
+      response = await fetch(address, {
+        credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", mode: "cors",
+        cache: "no-store", headers, signal: AbortSignal.timeout(25000)
+      });
+    } catch {
+      throw new Error("downloadFailed");
+    }
+    const updated = safeValidators(response.headers.get("etag"), response.headers.get("last-modified"));
+    if (response.status === 304 && (previous.etag || previous.lastModified)) {
+      return { notModified: true, validators: { ...previous, ...updated } };
+    }
+    if (response.status !== 200 || response.headers.has("content-range") ||
+        /(?:html|json|xml)/i.test(response.headers.get("content-type") || "")) {
+      await response.body?.cancel();
+      throw new Error("downloadFailed");
+    }
+    const text = await readText(response.body, response.headers.get("content-length"));
+    return { notModified: false, text, validators: updated };
+  }
+
+  async function readUrl(input) {
+    return (await fetchUpdate(input)).text;
+  }
+
+  function readFile(file) {
+    return readText(file.stream(), file.size);
+  }
+
+  return Object.freeze({ presets, normalizeUrl, fetchUpdate, readUrl, readFile });
+})();

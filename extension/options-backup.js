@@ -1,0 +1,71 @@
+"use strict";
+
+globalThis.NetwardenBackupPanel = (() => {
+  const file = document.getElementById("backup-file");
+  const choose = document.getElementById("choose-backup");
+  const save = document.getElementById("export-backup");
+  const restore = document.getElementById("restore-backup");
+  const status = document.getElementById("backup-status");
+  const errors = new Set(["invalidBackup", "backupTooLarge", "ruleLimit", "storageError"]);
+  let language = "auto", message = "", busy = false;
+
+  function render() {
+    choose.disabled = save.disabled = busy;
+    restore.disabled = busy || !file.files.length;
+    document.getElementById("backup-name").textContent = file.files[0]?.name || "";
+    status.dataset.error = String(errors.has(message));
+    status.textContent = message ? NetwardenI18n.t(language, message) : "";
+  }
+
+  async function transfer(isRestore, restored) {
+    if (busy) return;
+    const token = crypto.randomUUID();
+    busy = true;
+    message = "backupWorking";
+    render();
+    try {
+      if (isRestore) {
+        const selected = file.files[0];
+        if (!selected?.size) throw new Error("invalidBackup");
+        if (selected.size > NetwardenSettingsBackup.maxBytes) throw new Error("backupTooLarge");
+        await NetwardenImportStore.stageTransfer(token, selected);
+      }
+      const result = await chrome.runtime.sendMessage({type: isRestore ? "restoreBackup" : "exportBackup", token});
+      if (!result?.ok) throw new Error(result?.error);
+      if (isRestore) {
+        restored(result);
+        file.value = "";
+      } else {
+        const blob = await NetwardenImportStore.takeTransfer(token);
+        if (!blob) throw new Error("storageError");
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.download = "NETwarden-settings.netwarden";
+        link.href = url;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+      message = isRestore ? "backupRestored" : "backupExported";
+    } catch (error) {
+      message = errors.has(error.message) ? error.message : "storageError";
+    } finally {
+      await NetwardenImportStore.takeTransfer(token).catch(() => {});
+      busy = false;
+      render();
+    }
+  }
+
+  function start(restored) {
+    choose.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => { message = ""; render(); });
+    save.addEventListener("click", () => transfer(false, restored));
+    restore.addEventListener("click", () => transfer(true, restored));
+  }
+
+  function localize(preference) {
+    language = preference;
+    render();
+  }
+
+  return Object.freeze({start, localize});
+})();

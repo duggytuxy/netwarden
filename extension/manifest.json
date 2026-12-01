@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extensionName__",
+  "description": "__MSG_extensionDescription__",
+  "default_locale": "en",
+  "version": "0.1.3",
+  "minimum_chrome_version": "119",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "36": "icons/36.png",
+    "48": "icons/48.png",
+    "64": "icons/64.png",
+    "72": "icons/72.png",
+    "96": "icons/96.png",
+    "128": "icons/128.png"
+  },
+  "permissions": ["storage", "declarativeNetRequest", "webRequest", "alarms"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "__MSG_extensionName__",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/action/16.png",
+      "20": "icons/action/20.png",
+      "24": "icons/action/24.png",
+      "28": "icons/action/28.png",
+      "32": "icons/action/32.png",
+      "40": "icons/action/40.png",
+      "48": "icons/action/48.png",
+      "64": "icons/action/64.png"
+    }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["threats.js", "policy.js", "locale-data.js", "i18n.js", "cosmetic.js", "content.js"],
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_start"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src https:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  }
+}

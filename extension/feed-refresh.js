@@ -1,0 +1,154 @@
+"use strict";
+
+globalThis.NetwardenFeedRefresh = (() => {
+  const hour = 3600000;
+  const alarmName = "refreshFilterLists";
+
+  function validators(input = {}) {
+    const result = {};
+    for (const key of ["etag", "lastModified"]) {
+      const value = input?.[key];
+      if (typeof value === "string" && value.length <= 1024 && !/[\x00-\x1f\x7f]/.test(value)) result[key] = value;
+    }
+    return result;
+  }
+
+  async function forImport(input, takeHandle) {
+    const now = Date.now();
+    const common = {id: crypto.randomUUID(), lastChecked: now, lastUpdated: now, status: "current"};
+    if (!input) return {...common, type: "snapshot", status: "needsReconnect"};
+    if (input.type === "https") return {...common, type: "https", url: NetwardenListSources.normalizeUrl(input.url),
+      validators: validators(input.validators)};
+    if (input.type !== "file" || !NetwardenSettingsBackup.validFileName(input.filename)) throw new Error("invalidList");
+    let handle;
+    if (input.token !== undefined) {
+      if (typeof input.token !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.token)) {
+        throw new Error("invalidList");
+      }
+      handle = await takeHandle(input.token);
+      if (handle?.kind !== "file" || handle.name !== input.filename || typeof handle.queryPermission !== "function" ||
+          typeof handle.getFile !== "function") throw new Error("invalidList");
+    }
+    return {...common, type: "file", filename: input.filename, handle, status: handle ? "current" : "needsReconnect"};
+  }
+
+  function migrate(entry) {
+    if (entry.source?.id) return false;
+    const preset = Object.values(NetwardenListSources.presets).find(address => {
+      const url = new URL(address);
+      return entry.summary.name === url.host + url.pathname;
+    });
+    const common = {id: crypto.randomUUID(), lastChecked: null, lastUpdated: null};
+    entry.source = preset ? {...common, type: "https", url: preset, status: "current", validators: {}} :
+      {...common, type: "snapshot", status: "needsReconnect"};
+    return true;
+  }
+
+  function info(entries) {
+    return Object.fromEntries(entries.map(({summary, source}) => [summary.name, {
+      type: source?.type || "snapshot", status: source?.status || "needsReconnect",
+      lastChecked: source?.lastChecked ?? null, lastUpdated: source?.lastUpdated ?? null
+    }]));
+  }
+
+  function subscriptionName(entries, base, url) {
+    const same = entries.find(entry => entry.source?.type === "https" && entry.source.url === url);
+    if (same) return same.summary.name;
+    const existing = entries.find(entry => entry.summary.name === base);
+    // Older versions saved only the display name for custom URL imports.
+    if (!existing?.source || existing.source.type === "snapshot") return base;
+    const occupied = new Set(entries.map(entry => entry.summary.name));
+    for (let number = 2; ; number++) {
+      const suffix = " (" + number + ")";
+      const candidate = base.slice(0, 256 - suffix.length) + suffix;
+      if (!occupied.has(candidate)) return candidate;
+    }
+  }
+
+  function dueAt(source, now) {
+    if (source?.type !== "https" && !(source?.type === "file" && source.handle)) return Infinity;
+    return Number.isFinite(source.lastChecked) && source.lastChecked <= now ? source.lastChecked + hour : now;
+  }
+
+  function create(readEntries, finish) {
+    let batch;
+    let revision = 0;
+    const active = new Set();
+    const retryAfter = new Map();
+    function due(source, now) {
+      return Math.max(dueAt(source, now), retryAfter.get(source?.id) || 0);
+    }
+    async function schedule() {
+      const current = ++revision;
+      const entries = await readEntries();
+      if (current !== revision) return;
+      const now = Date.now();
+      let next = Infinity;
+      for (const {source} of entries) {
+        next = Math.min(next, active.has(source?.id) ? now + hour : due(source, now));
+      }
+      if (!Number.isFinite(next)) {
+        if (await chrome.alarms.get(alarmName) && current === revision) await chrome.alarms.clear(alarmName);
+        return;
+      }
+      // The repeat is a fallback if Chromium stops the worker mid-transfer.
+      // Every completed batch and new import re-arms the earliest actual due time.
+      await chrome.alarms.create(alarmName, {when: Math.max(now + 50, next), periodInMinutes: 60});
+    }
+
+    async function check(entry) {
+      const {source} = entry;
+      const lastChecked = Date.now();
+      let result;
+      try {
+        if (source.type === "https") {
+          result = await NetwardenListSources.fetchUpdate(source.url, source.validators);
+        } else if (await source.handle.queryPermission({mode: "read"}) === "granted") {
+          const file = await source.handle.getFile();
+          result = {text: await NetwardenListSources.readFile(file)};
+        } else {
+          result = {status: "needsReconnect"};
+        }
+      } catch (error) {
+        const lost = source.type === "file" && ["NotAllowedError", "NotFoundError", "SecurityError"].includes(error.name);
+        result = {status: lost ? "needsReconnect" : "error"};
+      }
+      return finish(entry, result, lastChecked);
+    }
+
+    async function runBatch() {
+      const now = Date.now();
+      for (const [id, after] of retryAfter) if (after <= now) retryAfter.delete(id);
+      const entries = (await readEntries()).filter(({source}) => due(source, now) <= now);
+      for (const {source} of entries) active.add(source.id);
+      let cursor = 0, changed = false;
+      async function consume() {
+        while (cursor < entries.length) {
+          const entry = entries[cursor++];
+          try { if (await check(entry)) changed = true; }
+          catch { retryAfter.set(entry.source.id, Date.now() + hour); }
+          finally { active.delete(entry.source.id); }
+        }
+      }
+      try {
+        if (entries.length) {
+          await schedule();
+          await Promise.all(Array.from({length: Math.min(3, entries.length)}, consume));
+        }
+      } finally {
+        active.clear();
+        await schedule();
+        if (changed) await chrome.storage.local.set({listRefreshRevision: crypto.randomUUID()});
+      }
+    }
+
+    function run() {
+      if (!batch) batch = runBatch().finally(() => { batch = undefined; });
+      return batch;
+    }
+
+    return {schedule, run};
+  }
+
+  return Object.freeze({alarmName, create, forImport, migrate, info, validators, subscriptionName});
+})();

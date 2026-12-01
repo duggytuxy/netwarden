@@ -1,0 +1,45 @@
+"use strict";
+
+// Shared by the toolbar, extension pages and in-page notices.
+globalThis.NetwardenPageMessages = {
+  en: {
+    blockedTab: "Blocked in this tab",
+    webmailTitle: "Protect links in your inbox?",
+    webmailMessage: "Apply your link rules here and on other websites you visit.",
+    enable: "Enable",
+    dismiss: "Dismiss",
+    blockedTitle: "Link blocked",
+    blockedMessage: "Your NETwarden rules blocked this destination.",
+    updateError: "NETwarden could not apply the change. Try again."
+  },
+  fr: {
+    blockedTab: "Blocages dans cet onglet",
+    webmailTitle: "Protéger les liens de votre messagerie ?",
+    webmailMessage: "Appliquez vos règles aux liens de votre messagerie et des autres sites que vous consultez.",
+    enable: "Activer",
+    dismiss: "Fermer",
+    blockedTitle: "Lien bloqué",
+    blockedMessage: "Vos règles NETwarden ont bloqué cette destination.",
+    updateError: "NETwarden n’a pas pu appliquer la modification. Réessayez."
+  },
+  it: {
+    blockedTab: "Blocchi in questa scheda",
+    webmailTitle: "Proteggere i link nella posta?",
+    webmailMessage: "Applica le tue regole ai link della posta e degli altri siti che visiti.",
+    enable: "Attiva",
+    dismiss: "Chiudi",
+    blockedTitle: "Link bloccato",
+    blockedMessage: "Le regole di NETwarden hanno bloccato questa destinazione.",
+    updateError: "NETwarden non ha potuto applicare la modifica. Riprova."
+  },
+  es: {
+    blockedTab: "Bloqueos en esta pestaña",
+    webmailTitle: "¿Proteger los enlaces de tu correo?",
+    webmailMessage: "Aplica tus reglas a los enlaces de tu correo y de los demás sitios que visites.",
+    enable: "Activar",
+    dismiss: "Cerrar",
+    blockedTitle: "Enlace bloqueado",
+    blockedMessage: "Tus reglas de NETwarden han bloqueado este destino.",
+    updateError: "NETwarden no ha podido aplicar el cambio. Inténtalo de nuevo."
+  }
+};

@@ -1,0 +1,128 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+function setup() {
+  const ctx = vm.createContext({URL});
+  for (const file of ["threats.js", "policy.js", "protection-rules.js", "import-rules.js", "request-matcher.js"]) {
+    vm.runInContext(readFileSync(path.join(__dirname, "../extension", file), "utf8"), ctx, {filename: file});
+  }
+  const settings = { ...ctx.NetwardenPolicy.defaults(), enabled: true };
+  const make = (id, priority, action, condition) => ({id, priority, action: {type: action}, condition});
+  const main = ["main_frame"];
+  const rules = [
+    make(1, 1, "block", {resourceTypes: main, regexFilter: "^https?://", domainType: "thirdParty", initiatorDomains: ["test", "uk"]}),
+    make(2, 3, "allow", {requestDomains: ["safe.example", "safe.doubleclick.net"], resourceTypes: ["main_frame", "image"]}),
+    make(3, 4, "block", {requestDomains: ["deny.safe.example"], resourceTypes: ["main_frame", "image"]}),
+    make(4, 12, "allow", {resourceTypes: main, regexFilter: "^https?://$"}),
+    make(5, 10, "allow", {initiatorDomains: ["example-extension-id"], resourceTypes: ["image"]}),
+    ...ctx.NetwardenProtectionRules.build(settings),
+    make(71, 2, "block", {resourceTypes: ["image"], requestDomains: ["ads.example"], regexFilter: "^https://ads\\.example/(Ad)([/?]|$)", isUrlFilterCaseSensitive: true})
+  ];
+  const compile = (data, occupied) => ctx.NetwardenImportRules.compile({domains: [], exceptions: [], urls: [], ...data}, occupied, 100);
+  const a = compile({domains: ["feed.test"], exceptions: ["safe.feed.test"], urls: ["https://url.test/Exact?x=Yes"]}, new Set());
+  const b = compile({domains: ["feed.test", "some.safe.feed.test"], exceptions: ["other.feed.test", "safe.feed.test"]}, new Set(a.map(rule => rule.id)));
+  const c = compile({domains: ["some.safe.feed.test"]}, new Set([...a, ...b].map(rule => rule.id)));
+  const state = {settings, rules, catalog: {entries: [1, 2, 3], version: 1}};
+  let reads = 0;
+  let feedRules = [...a, ...b, ...c];
+  const read = async () => { reads++; return feedRules; };
+  const request = (url, patch = {}) => ({url, error: "net::ERR_BLOCKED_BY_CLIENT", tabId: 7, type: "image", method: "GET",
+    initiator: "https://source.test", ...patch});
+  const match = (url, patch, reader = read) => ctx.NetwardenRequestMatcher.match(request(url, patch), state, reader);
+  return {state, match, reads: () => reads, replace: rules => { state.catalog = {entries: [1], version: state.catalog.version + 1}; feedRules = rules; },
+    first: a, second: b, third: c};
+}
+
+test("error matching honors native core allow priority and does not load feeds for conclusive decisions", async () => {
+  const {match, reads, state} = setup();
+  assert.equal(await match("https://ads.doubleclick.net/pixel"), 50);
+  assert.equal(await match("https://safe.doubleclick.net/pixel"), null);
+  assert.equal(await match("https://deny.safe.example/"), 3);
+  assert.equal(await match("https://ads.doubleclick.net/", {initiator: "chrome-extension://example-extension-id"}), null);
+  assert.equal(await match("https://www.facebook.com/TR?ref=123"), 51);
+  assert.equal(await match("https://ads.example/Ad/"), 71);
+  for (const error of ["net::ERR_ABORTED", "net::ERR_CONNECTION_REFUSED", "net::ERR_FAILED"]) {
+    assert.equal(await match("https://ads.doubleclick.net/pixel", {error}), null);
+  }
+  assert.equal(await match("https://ads.doubleclick.net/pixel", {tabId: -1}), null);
+  state.settings.enabled = false;
+  assert.equal(await match("https://ads.doubleclick.net/pixel"), null);
+  assert.equal(reads(), 0);
+});
+
+test("path, port, resource type and source checks retain native scope", async () => {
+  const {match} = setup();
+  for (const path of ["/tracking", "/tr_suffix", "/tr.value", "/tr%20", "/tr-here"]) {
+    assert.equal(await match("https://facebook.com" + path), null);
+  }
+  assert.equal(await match("https://facebook.com:8443/tr"), null);
+  assert.equal(await match("https://facebook.com/tr", {type: "script"}), null);
+  assert.equal(await match("https://unrelated.test/tr"), null);
+  assert.equal(await match("https://ads.example/ad/"), null);
+  assert.equal(await match("https://ads.example/Ad/", {type: "script"}), null);
+  assert.equal(await match("https://fake.ads.example/Ad/"), null);
+  assert.equal(await match("https://account@destination.test/path", {type: "main_frame"}), 52);
+  assert.equal(await match("https://destination.test/?email=user@example.test", {type: "main_frame"}), 1);
+});
+
+test("direct navigation enforces explicit blocks while link modes require a registered initiator", async () => {
+  const {match, reads, first} = setup();
+  const url = "https://feed.test/whatever";
+  for (const initiator of [undefined, "null", "https://not-yet-registered.example"]) {
+    assert.equal(await match(url, {type: "main_frame", initiator}), first[0].id);
+    assert.equal(await match("https://deny.safe.example/", {type: "main_frame", initiator}), 3);
+    assert.equal(await match("https://ordinary.example/", {type: "main_frame", initiator}), null);
+  }
+  assert.equal(reads(), 1);
+  assert.equal(await match("https://source.test:82/path", {type: "main_frame"}), null);
+  assert.equal(await match("https://sub.source.test/path", {type: "main_frame"}), null);
+  assert.equal(await match("https://different.example/path", {type: "main_frame"}), 1);
+  assert.equal(await match("https://same.co.uk/path", {type: "main_frame", initiator: "https://other.co.uk"}), null);
+});
+
+test("feed evidence enforces per-source exclusions, exact URLs, method and current resource scope", async () => {
+  const {match, reads, first, third, state, replace} = setup();
+  assert.equal(await match("https://cdn.feed.test/request"), first[0].id);
+  assert.equal(await match("https://other.feed.test/request"), first[0].id);
+  assert.equal(await match("https://safe.feed.test/request"), null);
+  assert.equal(await match("https://some.safe.feed.test/request"), third[0].id);
+  assert.equal(await match("https://url.test/Exact?x=Yes"), first[1].id);
+  assert.equal(await match("https://url.test/exact?x=yes"), null);
+  assert.equal(await match("https://url.test/Exact?x=Yes&y=1"), null);
+  assert.equal(await match("https://cdn.feed.test/", {method: "PURGE"}), first[0].id);
+  state.settings.blockResources = false;
+  assert.equal(await match("https://cdn.feed.test/"), null);
+  assert.equal(await match("https://cdn.feed.test/", {type: "main_frame"}), first[0].id);
+  assert.equal(reads(), 1);
+  state.settings.blockResources = true;
+  replace([{...first[0], condition: {...first[0].condition, requestMethods: ["post"]}}]);
+  assert.equal(await match("https://cdn.feed.test/"), null);
+  assert.equal(await match("https://cdn.feed.test/", {method: "POST"}), first[0].id);
+  assert.equal(reads(), 2);
+});
+
+test("concurrent errors share one index and changing a source removes stale evidence", async () => {
+  const {match, reads, replace, first} = setup();
+  const prior = await Promise.all(Array.from({length: 100}, () => match("https://cdn.feed.test/")));
+  assert.ok(prior.every(id => id === first[0].id));
+  assert.equal(reads(), 1);
+  replace([]);
+  assert.equal(await match("https://cdn.feed.test/"), null);
+  assert.equal(reads(), 2);
+  replace(first);
+  await assert.rejects(match("https://cdn.feed.test/", {}, async () => { throw new Error("Read failed"); }), /Read failed/);
+  assert.equal(await match("https://cdn.feed.test/"), first[0].id);
+});
+
+test("unrecognized imported rule conditions never authorize count or cache expansion", async () => {
+  const {match, replace, first} = setup();
+  replace([{...first[0], condition: {...first[0].condition, topDomains: ["site.test"]}},
+    {...first[1], condition: {...first[1].condition, isUrlFilterCaseSensitive: false}}]);
+  assert.equal(await match("https://feed.test/"), null);
+  assert.equal(await match("https://url.test/Exact?x=Yes"), null);
+});

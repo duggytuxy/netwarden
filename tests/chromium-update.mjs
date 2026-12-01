@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchChromium, until } from "./helpers/chromium.mjs";
+import { registerPackage } from "./helpers/packed-profile.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
+const previousFile = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.2.crx");
+const currentFile = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
+
+function packageVersion(file) {
+  return execFileSync("python3", ["-c",
+    "import json, sys, zipfile; print(json.loads(zipfile.ZipFile(sys.argv[1]).read('manifest.json'))['version'])",
+    file], {encoding: "utf8"}).trim();
+}
+
+async function workerVersion(browser, extensionUrl) {
+  const {targetInfos} = await browser.send("Target.getTargets");
+  const target = targetInfos.find(item => item.type === "service_worker" && item.url === extensionUrl + "/background.js");
+  if (!target) return;
+  const {sessionId} = await browser.send("Target.attachToTarget", {targetId: target.targetId, flatten: true});
+  try {
+    const {result} = await browser.send("Runtime.evaluate", {expression: "chrome.runtime.getManifest().version"}, sessionId);
+    return result.value;
+  } finally {
+    await browser.send("Target.detachFromTarget", {sessionId}).catch(() => {});
+  }
+}
+
+test("a signed Chromium update preserves configured protection, imported sources and original cache expiry", {timeout: 120000}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), "netwarden-update-"));
+  const profile = join(temp, "profile");
+  const previous = packageVersion(previousFile);
+  const current = packageVersion(currentFile);
+  assert.ok(current.localeCompare(previous, "en", {numeric: true}) > 0, "The update must have a newer version");
+  const rules = [
+    {name: "first.txt", text: "deny-feed.test\n@@||safe.deny-feed.test^\nhttp://path-feed.test/block?i=1"},
+    {name: "second.txt", text: "second-feed.test\n@@||safe.second-feed.test^\nhttp://path-feed.test/Second"}
+  ];
+  const settings = {enabled: true, mode: "listed", language: "it", theme: "dark",
+    allowlist: ["allow.deny-feed.test", "login.manual.test"], blocklist: ["manual.test", "deny.login.manual.test"],
+    blockResources: true, blockDeceptive: false, webmailPrompt: false, cosmeticFiltering: false};
+  const hosts = ["update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
+    "second-feed.test", "safe.second-feed.test", "manual.test", "path-feed.test", "ads.doubleclick.net"];
+  const hits = [];
+  let browser;
+  const server = createServer((request, response) => {
+    hits.push("http://" + request.headers.host + request.url);
+    response.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+    response.end("<!doctype html><title>Local signed update fixture</title><p>Ready</p>");
+  });
+  async function open(url) {
+    const {targetId} = await browser.send("Target.createTarget", {url});
+    return browser.page(targetId);
+  }
+  async function launch(file, version, updating = false) {
+    const id = await registerPackage(profile, file, version);
+    const origin = "chrome-extension://" + id;
+    const maps = hosts.map(host => "MAP " + host + " 127.0.0.1:" + server.address().port);
+    const start = () => launchChromium(["--headless=new", "--remote-debugging-pipe", "--no-first-run",
+      "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync",
+      "--no-proxy-server", "--user-data-dir=" + profile, "--host-resolver-rules=" + [...maps, "MAP * ~NOTFOUND"].join(","), "about:blank"]);
+    browser = start();
+    if (updating) {
+      // The Linux provider can stage an update while the old worker is awake.
+      // Let Chrome register it without attaching a debugger to that worker.
+      const status = await until("accepted signed update " + version, async () => {
+        const prefs = JSON.parse(await readFile(join(profile, "Default/Preferences"), "utf8"));
+        const installed = prefs.extensions?.settings?.[id];
+        if (installed?.manifest?.version === version) return "active";
+        return installed?.idle_install_info?.manifest?.version === version && "pending";
+      }, 40000);
+      if (status === "pending") {
+        await browser.close();
+        browser = start();
+      }
+    }
+    await until("signed worker version " + version, async () => (await workerVersion(browser, origin)) === version, 40000);
+    const options = await open(origin + "/options.html");
+    await until("signed options page", () => options.evaluate("!!globalThis.chrome?.runtime?.id"));
+    assert.deepEqual(await options.evaluate("chrome.management.getSelf().then(i=>[i.installType,i.version])"), ["sideload", version]);
+    const page = await open("http://update-page.test/");
+    await until("local update fixture", () => page.evaluate("document.title === 'Local signed update fixture'"));
+    const send = async message => {
+      const result = await options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(message) + ")");
+      assert.equal(result?.ok, true, result?.error);
+      return result;
+    };
+    return {id, page, options, send};
+  }
+  async function fetchFrom(page, url, shouldLoad) {
+    const before = hits.filter(hit => hit === url).length;
+    const result = await page.evaluate("fetch(" + JSON.stringify(url) +
+      ",{mode:'no-cors',cache:'no-store'}).then(()=>true,()=>false)");
+    assert.equal(result, shouldLoad, url);
+    assert.equal(hits.filter(hit => hit === url).length - before, Number(shouldLoad), url);
+  }
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const old = await launch(previousFile, previous);
+    const {settings: saved} = await old.send({type: "updateSettings", patch: settings});
+    assert.deepEqual(saved, settings);
+    for (const list of rules) await old.send({type: "importList", ...list});
+    const {lists} = await old.send({type: "getLists"});
+    assert.deepEqual(lists, rules.map(({name}) => ({name, blocked: 1, exceptions: 1, urls: 1, skipped: 0})));
+    const observations = [
+      ["http://deny-feed.test/first", "deny-feed.test", "imported"],
+      ["http://path-feed.test/block?i=1", "path-feed.test", "imported"],
+      ["http://ads.doubleclick.net/first", "ads.doubleclick.net", "ad"]
+    ];
+    for (const [url] of observations) await fetchFrom(old.page, url, false);
+    const recorded = await until("all three original cache entries", async () => {
+      const {entries} = await old.send({type: "getAutoBlocks"});
+      return entries.length === 3 && entries;
+    });
+    for (const [,host,kind] of observations) {
+      const entry = recorded.find(row => row.host === host);
+      assert.equal(entry?.kind, kind);
+      assert.ok(entry.expiresAt > Date.now());
+    }
+    await old.page.close();
+    await old.options.close();
+    await browser.close();
+    browser = undefined;
+
+    const updated = await launch(currentFile, current, true);
+    assert.equal(updated.id, old.id);
+    assert.deepEqual((await updated.send({type: "getSettings"})).settings, settings);
+    assert.deepEqual((await updated.send({type: "getLists"})).lists, lists);
+    assert.deepEqual((await updated.send({type: "getAutoBlocks"})).entries, recorded);
+    const local = await updated.options.evaluate("chrome.storage.local.get(['autoBlocks','autoNavigation'])");
+    assert.equal(local.autoBlocks.format, 2);
+    assert.equal(local.autoBlocks.entries, undefined);
+    assert.deepEqual(local.autoNavigation.hosts, [{host: "deny-feed.test",
+      expiresAt: recorded.find(row => row.host === "deny-feed.test").expiresAt}]);
+    for (const [url, allowed] of [
+      ["http://deny-feed.test/second", false], ["http://safe.deny-feed.test/control", true],
+      ["http://allow.deny-feed.test/control", true], ["http://second-feed.test/blocked", false],
+      ["http://safe.second-feed.test/control", true], ["http://manual.test/blocked", false],
+      ["http://path-feed.test/block?i=1", false], ["http://path-feed.test/block?i=2", true],
+      ["http://path-feed.test/Second", false], ["http://path-feed.test/second", true],
+      ["http://ads.doubleclick.net/repeat", false]
+    ]) await fetchFrom(updated.page, url, allowed);
+    const {entries} = await updated.send({type: "getAutoBlocks"});
+    for (const original of recorded) assert.deepEqual(entries.find(row => row.host === original.host), original);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(temp, {recursive: true, force: true, maxRetries: 3, retryDelay: 100});
+  }
+});

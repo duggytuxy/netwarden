@@ -1,0 +1,640 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:https";
+import { execFileSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
+import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchChromium, until } from "./helpers/chromium.mjs";
+import { testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
+import { testLinkedFiles } from "./helpers/linked-files.mjs";
+import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
+import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
+import { registerPackage } from "./helpers/packed-profile.mjs";
+
+const extension = fileURLToPath(new URL("../extension", import.meta.url));
+const packed = process.env.NETWARDEN_CRX;
+const inbox = "https://mail.google.com/mail/u/0/";
+const other = "https://destination.test";
+const embeddedFixture = "paypal.com.account.test";
+const idnFixture = new URL("https://g\u043eogle.com").hostname;
+const fixture = `<!doctype html><meta charset="utf-8"><title>Local inbox fixture</title>
+  <a id="direct" href="${other}/cached">Direct link</a>
+  <a id="local" href="/local">Local</a>
+  <a id="bounce" href="/bounce">Redirect</a>
+  <a id="nested" href="${other}/nested"><button>External link</button></a>
+  <form action="${other}/form"><button id="submit">Submit</button></form>
+  <button id="script">Visit another site</button>
+  <script>document.getElementById("script").onclick = () => location.assign("${other}/script")</script>`;
+
+async function localServer(temp) {
+  const keyFile = join(temp, "fixture.key");
+  const certFile = join(temp, "fixture.pem");
+  execFileSync("openssl", [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    "-subj", "/CN=localhost", "-keyout", keyFile, "-out", certFile
+  ], { stdio: "ignore" });
+  const cert = await readFile(certFile);
+  const der = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
+  const spki = createHash("sha256").update(der).digest("base64");
+  const feeds = new Map();
+  const files = [
+    ["hagezi", "/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt"],
+    ["adguard", "/AdGuardSDNSFilter/Filters/filter.txt"],
+    ["threats", "/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt"]
+  ];
+  for (const [name, path] of files) {
+    const basic = Array.from({ length: 300 }, (_, i) => "entry" + i + ".example").join("\n");
+    const text = process.env.NETWARDEN_PRESET_FIXTURES
+      ? await readFile(join(process.env.NETWARDEN_PRESET_FIXTURES, name + ".txt"), "utf8")
+      : (name === "hagezi" ? basic : "||ad.example^\n@@||safe.ad.example^\n");
+    feeds.set(path, text);
+  }
+  feeds.set("/custom.txt", "https://destination.test/nested?custom=1\n");
+  const hits = [];
+  const subscription = httpsSubscriptions();
+  let stalledImage;
+  const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
+    hits.push({ host: req.headers.host, path: req.url });
+    if (subscription.respond(req, res)) return;
+    if (req.url === "/loading-badge") {
+      res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+      res.end('<!doctype html><title>Loading</title><button id="unchanged" onclick="this.dataset.clicked=1">Read</button><img src="/stalled-image">');
+      return;
+    }
+    if (req.url === "/stalled-image") {
+      stalledImage = res;
+      return;
+    }
+    if (feeds.has(req.url)) {
+      res.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": "*" });
+      res.end(feeds.get(req.url));
+      return;
+    }
+    if (req.url === "/layout") {
+      res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+      res.end(`<!doctype html><title>Layout fixture</title><article id="story">Keep this story.</article>
+        <div class="ad-wrapper" style="min-height:180px"><ins class="adsbygoogle"></ins></div>
+        <img id="pixel" src="https://ads.doubleclick.net/pixel" onerror="this.dataset.finished=1" onload="this.dataset.finished=1">
+        <a id="userinfo" href="https://inbox.example@destination.test/path">Account</a>`);
+      return;
+    }
+    if (req.url === "/bounce") {
+      res.writeHead(302, { location: other + "/after-redirect", "cache-control": "no-store" });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+    res.end(fixture);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return { server, spki, hits, subscription, port: server.address().port, finishImage() { stalledImage?.end(); } };
+}
+
+test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 120000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), "netwarden-chromium-"));
+  let browser;
+  let server;
+  try {
+    const site = await localServer(temp);
+    server = site.server;
+    const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+      "www.linkedin.com", "www.youtube.com", "www.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", embeddedFixture, idnFixture]
+      .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
+    const profile = join(temp, "profile");
+    const {version} = JSON.parse(await readFile(join(extension, "manifest.json"), "utf8"));
+    // Unpacked installs use a path-derived ID. The signed package keeps its public key identity.
+    const id = packed ? await registerPackage(profile, packed, version) :
+      createHash("sha256").update(extension).digest("hex").slice(0, 32)
+        .replace(/[0-9a-f]/g, digit => String.fromCharCode(97 + parseInt(digit, 16)));
+    // Disabling default apps also disables the external CRX provider on Fedora.
+    const installFlags = packed ? [] : ["--disable-default-apps", "--load-extension=" + extension,
+      "--disable-extensions-except=" + extension];
+    browser = launchChromium([
+      "--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check",
+      "--disable-background-networking", "--disable-component-update", "--disable-sync",
+      "--no-proxy-server", "--lang=fr",
+      "--user-data-dir=" + profile, ...installFlags, "--ignore-certificate-errors-spki-list=" + site.spki,
+      "--host-resolver-rules=" + [...maps, "MAP * ~NOTFOUND"].join(","), "about:blank"
+    ], { ...process.env, LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8", LANGUAGE: "fr" });
+    const targets = async () => (await browser.send("Target.getTargets")).targetInfos;
+    const extensionUrl = "chrome-extension://" + id;
+    await until("NETwarden service worker", async () =>
+      (await targets()).some(target => target.url === extensionUrl + "/background.js"));
+    async function open(url) {
+      const { targetId } = await browser.send("Target.createTarget", { url });
+      return browser.page(targetId);
+    }
+    const popup = await open(extensionUrl + "/popup.html");
+    const page = await open(inbox);
+    const enabled = state => until("popup protection state " + state, () =>
+      popup.evaluate("document.getElementById('status-card')?.dataset.enabled === '" + state + "'"));
+    const atInbox = () => until("the local inbox", () =>
+      page.evaluate("location.href === " + JSON.stringify(inbox) + " && !!document.getElementById('nested')"));
+    const notice = kind => "document.querySelector('[data-netwarden-notice=\"" + kind + "\"]')";
+    const goInbox = async () => {
+      await page.call("Page.navigate", { url: inbox });
+      await atInbox();
+    };
+    const settings = () => popup.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
+    const set = async patch => {
+      const r = await popup.evaluate("chrome.runtime.sendMessage(" +
+        JSON.stringify({ type: "updateSettings", patch }) + ")");
+      assert.equal(r.ok, true, r.error);
+    };
+    const count = path => site.hits.filter(hit => hit.host === "destination.test" && hit.path.split("?")[0] === path).length;
+    await atInbox();
+
+    assert.equal(await popup.evaluate("chrome.runtime?.getManifest().name"), "NETwarden");
+    assert.equal(await popup.evaluate("chrome.runtime.getManifest().version"), version);
+    if (packed) {
+      const installType = await popup.evaluate("chrome.management.getSelf().then(info => info.installType)");
+      assert.equal(installType, "sideload");
+    }
+
+    await t.test("a fresh French Chromium profile localizes the popup, settings and inbox prompt automatically", async () => {
+      await enabled(false);
+      assert.equal((await settings()).settings.language, "auto");
+      assert.match(await popup.evaluate("chrome.i18n.getUILanguage()"), /^fr(?:[-_]|$)/i);
+      assert.equal(await popup.evaluate("document.documentElement.lang"), "fr");
+      assert.equal(await popup.evaluate("document.querySelector('#enable').textContent"), "Activer");
+      const localizedOptions = await open(extensionUrl + "/options.html");
+      try {
+        await until("settings localized from the browser", () => localizedOptions.evaluate(
+          "document.getElementById('settings-form')?.hidden === false && document.documentElement.lang === 'fr'"));
+        assert.equal(await localizedOptions.evaluate("document.querySelector('#language').value"), "auto");
+        assert.equal(await localizedOptions.evaluate("document.querySelector('h1').textContent"),
+          await localizedOptions.evaluate("NetwardenInterfaceMessages.fr.settingsTitle"));
+        const title = await popup.evaluate("NetwardenPageMessages.fr.webmailTitle");
+        await until("French webmail notice and enable button", async () => {
+          const { nodes } = await page.call("Accessibility.getFullAXTree");
+          return nodes.some(n => n.name?.value === title) &&
+            nodes.some(n => n.role?.value === "button" && n.name?.value === "Activer");
+        });
+      } finally {
+        await localizedOptions.close();
+      }
+    });
+
+    await t.test("disabled links work and the webmail invitation activates protection", async () => {
+      await enabled(false);
+      await set({ language: "en" });
+      await until("webmail prompt", () => page.evaluate("!!" + notice("webmail")));
+      await page.click("#nested button");
+      await until("unfiltered link request", () => count("/nested") === 1);
+      await goInbox();
+      await until("the trusted enable control", async () => {
+        const { nodes } = await page.call("Accessibility.getFullAXTree");
+        const button = nodes.find(n => n.role?.value === "button" && n.name?.value === "Enable");
+        if (!button) return false;
+        const { model } = await page.call("DOM.getBoxModel", { backendNodeId: button.backendDOMNodeId });
+        const [x1, y1, , , x2, y2] = model.content;
+        await page.clickAt((x1 + x2) / 2, (y1 + y2) / 2);
+        return true;
+      });
+      await enabled(true);
+      assert.equal((await settings()).settings.enabled, true);
+    });
+
+    await t.test("external nested links and form submissions stop before leaving the inbox", async () => {
+      for (const selector of ["#nested button", "#submit"]) {
+        await goInbox();
+        await page.click(selector);
+        await until("blocked interaction", () => page.evaluate("!!" + notice("blocked")));
+        assert.equal(await page.evaluate("location.href"), inbox);
+      }
+      assert.equal(count("/nested"), 1);
+      assert.equal(count("/form"), 0);
+    });
+
+    await t.test("a script-only button is blocked by Chromium and direct navigation stays usable", async () => {
+      await page.click("#script");
+      await until("a browser-blocked top-level request", () =>
+        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      assert.equal(count("/script"), 0);
+      await page.call("Page.navigate", { url: other + "/typed" });
+      await until("direct navigation to destination", () => count("/typed") === 1);
+    });
+
+    await t.test("a same-origin redirect cannot fetch an external landing page", async () => {
+      await goInbox();
+      await page.click("#bounce");
+      await until("the local redirect", () => site.hits.some(hit => hit.path === "/bounce"));
+      await until("a browser-blocked redirect", () =>
+        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      assert.equal(count("/after-redirect"), 0);
+    });
+
+    await t.test("allowlist, explicit deny precedence and all-links mode", async () => {
+      await set({ allowlist: ["destination.test"] });
+      await goInbox();
+      await page.click("#nested button");
+      await until("allowlisted destination", () => count("/nested") === 2);
+      await set({ blocklist: ["destination.test"], mode: "listed" });
+      await goInbox();
+      await page.click("#nested button");
+      await until("explicit deny notice", () => page.evaluate("!!" + notice("blocked")));
+      assert.equal(count("/nested"), 2);
+      await page.click("#local");
+      await until("local navigation in listed mode", () => page.evaluate("location.pathname === '/local'"));
+      await set({ mode: "all" });
+      await goInbox();
+      await page.click("#local");
+      await until("blocked same-origin link", () => page.evaluate("!!" + notice("blocked")));
+      assert.equal(await page.evaluate("location.href"), inbox);
+    });
+
+    await t.test("popup controls and settings survive reopening", async () => {
+      await popup.click("#disable");
+      await enabled(false);
+      await popup.click("#enable");
+      await enabled(true);
+      await popup.click("#open-settings");
+      const entry = await until("options tab", async () => (await targets())
+        .find(x => x.type === "page" && x.url === extensionUrl + "/options.html"));
+      const options = await browser.page(entry.targetId);
+      await until("settings form", () => options.evaluate("document.querySelector('form')?.hidden === false"));
+      await options.evaluate(`(() => {
+        const select = document.querySelector('option[value="fr"]').parentElement;
+        select.value = 'fr';
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+        document.querySelector('form').requestSubmit();
+      })()`);
+      await until("persisted French UI", async () => (await settings()).settings.language === "fr");
+      const reopened = await open(extensionUrl + "/popup.html");
+      await until("localized and persisted popup", () =>
+        reopened.evaluate("document.documentElement.lang === 'fr' && document.querySelector('#enable').textContent === 'Activer' && document.getElementById('status-card').dataset.enabled === 'true'"));
+    });
+
+    const options = await open(extensionUrl + "/options.html");
+    await until("settings controls", () => options.evaluate("document.getElementById('settings-form')?.hidden === false"));
+
+    async function selectValue(selector, value) {
+      await options.evaluate(`(() => {
+        const node = document.querySelector(${JSON.stringify(selector)});
+        node.value = ${JSON.stringify(value)};
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    }
+
+    await t.test("automatic, light and dark themes apply to options and popup", async () => {
+      await set({ theme: "auto" });
+      await options.call("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: "dark" }]
+      });
+      const appearance = (tab, mode) => until(mode + " appearance", () =>
+        tab.evaluate("document.documentElement.dataset.appearance === " + JSON.stringify(mode)));
+      await appearance(options, "dark");
+      const canvas = () => options.evaluate("getComputedStyle(document.documentElement).backgroundColor");
+      const dark = await canvas();
+      await selectValue("#theme", "light");
+      await options.click("#save");
+      await appearance(options, "light");
+      await appearance(popup, "light");
+      assert.notEqual(await canvas(), dark);
+      await selectValue("#theme", "dark");
+      await options.click("#save");
+      await appearance(popup, "dark");
+      assert.equal((await settings()).settings.theme, "dark");
+    });
+
+    const listRecords = () => options.evaluate("chrome.runtime.sendMessage({type:'getLists'}).then(r => r.lists)");
+    await t.test("direct navigation enforces manual domains and exact imported URLs", async () => {
+      const exact = other + "/direct-exact?item=1";
+      const nearby = other + "/direct-exact?item=2";
+      const blocked = async (url) => {
+        const before = site.hits.filter(hit => "https://" + hit.host + hit.path === url).length;
+        const result = await page.call("Page.navigate", {url});
+        assert.match(result.errorText || "", /ERR_BLOCKED_BY_CLIENT/);
+        assert.equal(site.hits.filter(hit => "https://" + hit.host + hit.path === url).length, before);
+      };
+      const allowed = async (url) => {
+        const reached = () => site.hits.filter(hit => "https://" + hit.host + hit.path === url).length;
+        const before = reached();
+        const result = await page.call("Page.navigate", {url});
+        assert.equal(result.errorText, undefined);
+        await until("direct navigation reaching the fixture", () => reached() > before);
+      };
+      const list = (type, text) => options.evaluate("chrome.runtime.sendMessage(" +
+        JSON.stringify({type, name: "direct-navigation.txt", text}) + ")");
+      await set({enabled: true, mode: "listed", blocklist: ["destination.test"], allowlist: []});
+      try {
+        await blocked(other + "/direct-manual");
+        await set({blocklist: []});
+        assert.equal((await list("importList", exact)).ok, true);
+        await blocked(exact);
+        await allowed(nearby);
+        await set({allowlist: ["destination.test"]});
+        await allowed(exact);
+      } finally {
+        assert.equal((await list("removeList")).ok, true);
+        await set({blocklist: [], allowlist: []});
+      }
+    });
+
+    await t.test("a text file blocks the exact URL until removed", async () => {
+      await set({ mode: "listed", blocklist: [], allowlist: [] });
+      const file = join(temp, "my-rules.txt");
+      await writeFile(file, other + "/nested\n");
+      const { root } = await options.call("DOM.getDocument");
+      const { nodeId } = await options.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#list-file" });
+      await options.call("DOM.setFileInputFiles", { files: [file], nodeId });
+      await options.click("#import-list");
+      await until("a saved URL rule", async () => (await listRecords())?.some(r => r.urls === 1));
+      await goInbox();
+      const before = count("/nested");
+      await page.click("#nested button");
+      await until("an imported URL blocked by Chromium", () =>
+        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      assert.equal(count("/nested"), before);
+      await goInbox();
+      await page.click("#script");
+      await until("a different path on the same host", () => count("/script") === 1);
+      await options.click("#imported-lists button");
+      await until("list removal", async () => (await listRecords()).length === 0);
+      await goInbox();
+      await page.click("#nested button");
+      await until("unblocked link after removal", () => count("/nested") === before + 1);
+    });
+
+    await t.test("a custom HTTPS text source imports standalone URLs", async () => {
+      await selectValue("#list-source", "url");
+      await options.evaluate("document.getElementById('list-url').value = 'https://destination.test/custom.txt'");
+      await options.click("#import-list");
+      await until("custom direct HTTPS import", async () =>
+        (await listRecords())?.some(entry => entry.urls === 1 && entry.name.endsWith("/custom.txt")));
+      await options.click("#imported-lists button");
+      await until("custom import removed", async () => (await listRecords()).length === 0);
+    });
+
+    await t.test("linked files update hourly and reconnect after transfer", () => testLinkedFiles(options));
+    await t.test("hourly HTTPS subscriptions refresh native blocks and retain valid rules on failure",
+      () => testHttpsRefresh(options, site, set, open));
+
+    await t.test("first-load ad blocking, reversible cosmetic cleanup and deceptive links", async () => {
+      await set({ enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, blockDeceptive: true });
+      const url = "https://first-load.example/layout";
+      const adHits = () => site.hits.filter(hit => hit.host === "ads.doubleclick.net" && hit.path === "/pixel").length;
+      await page.call("Page.navigate", { url });
+      await until("completed ad request and collapsed ad wrapper", () =>
+        page.evaluate("document.getElementById('pixel')?.dataset.finished === '1' && document.querySelector('.ad-wrapper').offsetHeight === 0"));
+      assert.equal(adHits(), 0);
+      assert.equal(await page.evaluate("document.querySelector('#story').offsetHeight > 0"), true);
+      assert.equal(await page.evaluate(`(() => {
+        const slot = document.createElement('div');
+        slot.dataset.adSlot = 'local-fixture';
+        slot.style.height = '150px';
+        document.body.append(slot);
+        return slot.offsetHeight;
+      })()`), 0);
+      await page.click("#userinfo");
+      await until("embedded-username link intercepted", () => page.evaluate("!!" + notice("blocked")));
+      assert.equal(await page.evaluate("location.href"), url);
+      await set({ cosmeticFiltering: false, blockResources: false });
+      await until("restored ad wrapper", () => page.evaluate("document.querySelector('.ad-wrapper').offsetHeight === 180"));
+      await page.call("Page.reload");
+      await until("restored resource request", () => adHits() === 1);
+      await set({ cosmeticFiltering: true, blockResources: true });
+    });
+
+    await t.test("the toolbar counts this tab's blocks through 1000, then displays 1000+", async () => {
+      await set({ enabled: true, mode: "listed", blocklist: ["destination.test"], blockResources: true });
+      const cache = type => options.evaluate("chrome.runtime.sendMessage({type:" + JSON.stringify(type) + "})");
+      assert.deepEqual((await cache("clearAutoBlocks")).entries, []);
+      const tab = await open("https://first-load.example/counts");
+      await tab.call("Page.bringToFront");
+      await until("count fixture", () => tab.evaluate("!!document.querySelector('#nested')"));
+      const tabId = await popup.evaluate("chrome.tabs.query({active:true,currentWindow:true}).then(t => t[0].id)");
+      const badge = () => popup.evaluate("chrome.action.getBadgeText({tabId:" + tabId + "})");
+      const n = value => until("toolbar badge " + value, async () => (await badge()) === value, 15000);
+      const block = async (count, host = "ads.doubleclick.net") => {
+        await tab.evaluate(`Promise.all(Array.from({length: ${count}}, (_, i) =>
+          fetch("https://" + ${JSON.stringify(host)} + "/metric?event=" + i, {mode:"no-cors",cache:"no-store"})
+            .catch(() => null))).then(() => true)`);
+      };
+      // The resolver denies this unknown host. A DNS failure and an ordinary
+      // successful fetch must both leave the first real block at exactly one.
+      await tab.evaluate("Promise.allSettled([fetch('https://unlisted.invalid/missing'), fetch('/allowed')]).then(() => true)");
+      await tab.click("#nested button");
+      await n("1");
+      assert.equal((await cache("getAutoBlocks")).entries.length, 0);
+      await block(1, "script.hotjar.com");
+      await n("2");
+      await block(997);
+      await n("999");
+      await block(1);
+      await n("1000");
+      await block(2);
+      await n("¹⁰⁰⁰⁺");
+      const r = await cache("getAutoBlocks");
+      assert.equal(r.available, true);
+      assert.deepEqual(r.entries.map(e => [e.host,e.kind]).sort(), [
+        ["ads.doubleclick.net","ad"], ["script.hotjar.com","tracker"]
+      ]);
+      await until("popup total follows the same tab", () => popup.evaluate("document.querySelector('#block-count')?.textContent === '1000+'"));
+      const title = () => popup.evaluate("chrome.action.getTitle({tabId:" + tabId + "})");
+      for (const [language, displayed] of [["it", "it"], ["auto", "fr"]]) {
+        await set({ language });
+        const label = await popup.evaluate("NetwardenPageMessages." + displayed + ".blockedTab");
+        await until("localized toolbar title in " + displayed, async () => {
+          const current = await title();
+          return current.includes(label) && current.includes("1000+");
+        });
+      }
+      await tab.call("Page.reload");
+      await until("reloaded counted page", () => tab.evaluate("!!document.querySelector('#nested')"));
+      await n("¹⁰⁰⁰⁺");
+      await tab.call("Page.navigate", {url: "https://first-load.example/loading-badge"});
+      try {
+        await until("committed document with a stalled subresource", () =>
+          site.hits.some(hit => hit.path === "/stalled-image") && tab.evaluate("document.readyState === 'interactive'"));
+        await n("¹⁰⁰⁰⁺");
+        assert.equal(await popup.evaluate("chrome.tabs.get(" + tabId + ").then(t => t.status)"), "loading");
+        const target = (await targets()).find(t => t.url === extensionUrl + "/background.js");
+        const worker = await browser.page(target.targetId);
+        await worker.evaluate(`(() => {
+          let paints = 0;
+          const methods = ["setBadgeText", "setTitle"].map(name => {
+            const original = chrome.action[name];
+            chrome.action[name] = function(details) {
+              if (details.tabId === ${tabId}) paints++;
+              return original.call(chrome.action, details);
+            };
+            return [name, original];
+          });
+          globalThis.stopPaintCount = () => {
+            for (const [name, original] of methods) chrome.action[name] = original;
+            delete globalThis.stopPaintCount;
+            return paints;
+          };
+        })()`);
+        await tab.click("#unchanged");
+        assert.equal(await tab.evaluate("document.querySelector('#unchanged').dataset.clicked"), "1");
+        await n("¹⁰⁰⁰⁺");
+        assert.equal(await worker.evaluate("stopPaintCount()"), 0, "an allowed in-page action repainted the toolbar");
+      } finally {
+        site.finishImage();
+      }
+      assert.deepEqual((await cache("clearAutoBlocks")).entries, []);
+      await set({ enabled: false, blocklist: [] });
+      await n("");
+      await set({ enabled: true });
+    });
+
+    await t.test("confirmed imported hosts stop repeat links locally and respect a removed list", async () => {
+      await set({ enabled: true, mode: "listed", blockResources: true, allowlist: [], blocklist: [] });
+      const manage = message => options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(message) + ")");
+      assert.equal((await manage({ type: "importList", name: "domain-cache.txt", text: "destination.test\n" })).ok, true);
+      await goInbox();
+      await page.evaluate("fetch('https://destination.test/cache-seed', {mode:'no-cors'}).catch(() => null)");
+      await until("verified early block entry", () => options.evaluate(
+        "chrome.storage.local.get('autoNavigation').then(v=>v.autoNavigation?.hosts.some(x=>x.host==='destination.test'))"));
+      await page.click("#direct");
+      await until("in-page block from the imported host cache", () => page.evaluate("!!" + notice("blocked")));
+      assert.equal(await page.evaluate("location.href"), inbox);
+      assert.equal(count("/cache-seed"), 0);
+      assert.equal(count("/cached"), 0);
+      await manage({ type: "removeList", name: "domain-cache.txt" });
+      await page.click("#direct");
+      await until("released link after removing the source", () => count("/cached") === 1);
+    });
+
+    await t.test("site ad endpoints stop before the network while regular destinations still load", async () => {
+      await set({ enabled: true, mode: "listed", blockResources: true, allowlist: [], blocklist: [], cosmeticFiltering: false });
+      const request = (tab, url) => tab.evaluate("fetch(" + JSON.stringify(url) +
+        ",{mode:'no-cors',cache:'no-store'}).then(()=>true,()=>false)");
+      const recent = () => options.evaluate("chrome.runtime.sendMessage({type:'getAutoBlocks'})");
+      for (const [siteHost, blocked, allowed] of [
+        ["www.linkedin.com", "/li/tscp/sct?destinationUrl=local&trackingEvent=test", "/jobs/view/local"],
+        ["www.youtube.com", "/youtubei/v1/player/ad_break?local=1", "/youtubei/v1/player?local=1"],
+        ["www.youtube.com", "/api/stats/ads?local=1", "/api/stats/watchtime?local=1"],
+        ["www.youporn.com", "https://delivery.trafficjunky.net/creative", "/media/local"]
+      ]) {
+        const origin = "https://" + siteHost;
+        const tab = await open(origin + "/ad-endpoints-fixture");
+        try {
+          await until("local fixture on " + siteHost, () => tab.evaluate("document.title === 'Local inbox fixture'"));
+          const attempted = new URL(blocked, origin);
+          assert.equal(await request(tab, attempted.href), false, attempted.pathname);
+          assert.equal(site.hits.some(hit => hit.host === attempted.hostname &&
+            hit.path === attempted.pathname + attempted.search), false);
+          assert.equal(await request(tab, new URL(allowed, origin).href), true, allowed);
+          await until("ad host reported for " + siteHost, async () =>
+            (await recent()).entries.some(entry => entry.host === attempted.hostname && entry.kind === "ad"));
+        } finally {
+          await tab.close();
+        }
+      }
+      await set({ allowlist: ["www.linkedin.com"] });
+      const linkedin = await open("https://www.linkedin.com/ad-allowlist-fixture");
+      try {
+        await until("allowed LinkedIn fixture", () => linkedin.evaluate("document.title === 'Local inbox fixture'"));
+        assert.equal(await request(linkedin, "/li/tscp/sct?allowlist-test"), true);
+      } finally { await linkedin.close(); }
+      await set({ allowlist: [], cosmeticFiltering: true });
+    });
+
+    await t.test("native lookalike rules block address-bar visits before loading and respect an explicit allow", async () => {
+      await set({enabled: true, mode: "listed", blockDeceptive: true, allowlist: [], blocklist: []});
+      const recent = () => options.evaluate("chrome.runtime.sendMessage({type:'getAutoBlocks'})");
+      for (const host of [embeddedFixture, idnFixture]) {
+        const url = "https://" + host + "/lookalike-fixture";
+        const reached = () => site.hits.some(hit => hit.host === host && hit.path === "/lookalike-fixture");
+        const denied = await page.call("Page.navigate", {url});
+        assert.equal(denied.errorText, "net::ERR_BLOCKED_BY_CLIENT");
+        assert.equal(reached(), false);
+        await until("cached deceptive destination", async () =>
+          (await recent()).entries.some(entry => entry.host === host && entry.kind === "deceptive"));
+        await set({allowlist: [host]});
+        await page.call("Page.navigate", {url});
+        await until("allowlisted loopback fixture", reached);
+      }
+      await set({allowlist: []});
+    });
+
+    await t.test("site-specific ad slots collapse while adjacent content and players stay visible", () => testSiteCosmetics(open, set));
+    await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
+    await t.test("the options page exports and restores a complete local settings file", () =>
+      testSettingsTransfer(browser, options, set, temp));
+
+    await t.test("allowed request bursts complete with protection on and off", async () => {
+      const tab = await open("https://first-load.example/performance-fixture");
+      try {
+        await until("request burst fixture", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+        const samples = {on: [], off: []};
+        for (const [round, active] of [false, true, true, false, false, true, true, false].entries()) {
+          await set({enabled: active, mode: "listed", blockResources: true});
+          const before = site.hits.length;
+          const elapsed = await tab.evaluate(`(async () => {
+            const start = performance.now();
+            await Promise.all(Array.from({length: 100}, async (_, n) => {
+              const response = await fetch('/ordinary-resource?round=${round}&n=' + n, {cache:'no-store'});
+              if (!response.ok) throw new Error('Allowed request failed');
+              await response.text();
+            }));
+            return performance.now() - start;
+          })()`);
+          assert.equal(site.hits.slice(before).filter(hit => hit.path.startsWith("/ordinary-resource?")).length, 100);
+          if (round >= 2) samples[active ? "on" : "off"].push(elapsed);
+        }
+        const median = list => list.sort((a, b) => a - b)[1].toFixed(1);
+        t.diagnostic("Median for 100 allowed loopback requests, 3 warm runs: enabled " +
+          median(samples.on) + " ms, disabled " + median(samples.off) + " ms");
+      } finally {
+        await tab.close();
+        await set({enabled: true});
+      }
+    });
+
+    await t.test("all three HTTPS presets import through the options page and survive reopening", async () => {
+      for (const [index, preset] of ["hagezi", "adguard", "threats"].entries()) {
+        await selectValue("#list-source", preset);
+        await options.click("#import-list");
+        // Poll the DOM so the worker is free to compile a large catalog.
+        await until("imported " + preset, () => options.evaluate(
+          "document.querySelectorAll('#imported-lists li').length === " + (index + 1)), 60000);
+      }
+      const records = await listRecords();
+      assert.equal(records.length, 3);
+      assert.ok(records.some(r => r.blocked > 256));
+      for (const record of records) {
+        assert.ok(record.blocked > 0);
+        if (process.env.NETWARDEN_PRESET_FIXTURES) {
+          assert.ok(record.blocked > 100000);
+          t.diagnostic(JSON.stringify(record));
+        }
+      }
+      const reopened = await open(extensionUrl + "/options.html");
+      await until("saved imported sources", () =>
+        reopened.evaluate("document.querySelectorAll('#imported-lists li').length === 3"));
+    });
+
+    await t.test("all three installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options));
+
+    await t.test("all four popup languages fit the toolbar panel", async () => {
+      await popup.call("Emulation.setDeviceMetricsOverride", {
+        width: 360, height: 600, deviceScaleFactor: 1, mobile: false
+      });
+      for (const language of ["en", "fr", "it", "es"]) {
+        await set({ language });
+        await until("localized popup in " + language, () =>
+          popup.evaluate("document.documentElement.lang === " + JSON.stringify(language)));
+        assert.equal(await popup.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth"), true);
+      }
+    });
+  } finally {
+    try { if (browser) await browser.close(); }
+    finally {
+      if (server) {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
+      await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+});

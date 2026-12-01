@@ -1,0 +1,60 @@
+"use strict";
+
+globalThis.NetwardenImportRules = (() => {
+  const chunkSize = 4096;
+  const methods = ["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"];
+
+  function* suffixes(host) {
+    while (host) {
+      yield host;
+      const dot = host.indexOf(".");
+      if (dot === -1) return;
+      host = host.slice(dot + 1);
+    }
+  }
+
+  function compile(parsed, occupied, limit) {
+    const exceptions = new Set(parsed.exceptions);
+    function excepted(host) {
+      for (const suffix of suffixes(host)) if (exceptions.has(suffix)) return true;
+      return false;
+    }
+    const chunks = [];
+    const positions = exceptions.size ? new Map() : null;
+    let count = 0;
+    for (const host of parsed.domains) {
+      if (exceptions.size && excepted(host)) continue;
+      const index = Math.floor(count++ / chunkSize);
+      if (!chunks[index]) chunks.push({ domains: [], exclusions: new Set() });
+      positions?.set(host, index);
+      chunks[index].domains.push(host);
+    }
+    // A feed's exceptions belong only to chunks with a matching blocked ancestor.
+    for (const host of exceptions) {
+      for (const suffix of suffixes(host)) {
+        const index = positions.get(suffix);
+        if (index !== undefined) chunks[index].exclusions.add(host);
+      }
+    }
+    const rules = [];
+    let id = 100;
+    function add(condition) {
+      if (rules.length >= limit) throw new Error("ruleLimit");
+      while (occupied.has(id)) id++;
+      rules.push({ id: id++, priority: 2, action: { type: "block" },
+        condition: { ...condition, resourceTypes: ["main_frame"] } });
+    }
+    for (const { domains, exclusions } of chunks) {
+      const condition = { requestDomains: domains, requestMethods: methods };
+      if (exclusions.size) condition.excludedRequestDomains = [...exclusions];
+      add(condition);
+    }
+    for (const url of parsed.urls) {
+      if (excepted(new URL(url).hostname.replace(/\.+$/, ""))) continue;
+      add({ urlFilter: "|" + url + "|", isUrlFilterCaseSensitive: true });
+    }
+    return rules;
+  }
+
+  return Object.freeze({ compile });
+})();

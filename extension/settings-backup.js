@@ -1,0 +1,134 @@
+"use strict";
+
+globalThis.NetwardenSettingsBackup = (() => {
+  const maxBytes = 512 * 1024 * 1024;
+  const maxRecord = 128 * 1024 * 1024;
+  const maxSources = 10000;
+  const format = "netwarden-settings";
+
+  function invalid() { throw new Error("invalidBackup"); }
+
+  function validName(name) {
+    return typeof name === "string" && name.length > 0 && name.length <= 256 && name === name.trim() &&
+      !/[\u0000-\u001f\u007f]/u.test(name);
+  }
+
+  function validFileName(name) {
+    return validName(name) && !/[\\/]/u.test(name) && /\.txt$/i.test(name);
+  }
+
+  function hasKeys(object, keys) {
+    return object && typeof object === "object" && !Array.isArray(object) &&
+      keys.length === Object.keys(object).length && keys.every(key => Object.hasOwn(object, key));
+  }
+
+  async function create(settings, entries, read) {
+    if (entries.length > maxSources) throw new RangeError("backupTooLarge");
+    const parts = [];
+    let bytes = 0;
+    function add(row) {
+      const part = new Blob([JSON.stringify(row), "\n"]);
+      if (part.size > maxRecord || (bytes += part.size) > maxBytes) throw new RangeError("backupTooLarge");
+      parts.push(part);
+    }
+    add({format, version: 2, settings, sources: entries.length});
+    for (const {summary, source} of entries) {
+      const domains = [], exceptions = new Set(), urls = [];
+      for (const {condition} of await read(summary.name)) {
+        if (condition.urlFilter) urls.push(condition.urlFilter.slice(1, -1));
+        else {
+          for (const host of condition.requestDomains) domains.push(host);
+          for (const host of condition.excludedRequestDomains || []) exceptions.add(host);
+        }
+      }
+      const {blocked, exceptions: exceptionCount, urls: urlCount, skipped} = summary;
+      let subscription = null;
+      if (source?.type === "https") subscription = {type: "https", url: source.url};
+      else if (source?.type === "file") subscription = {type: "file", filename: source.filename};
+      add({name: summary.name, domains, exceptions: [...exceptions], urls, subscription,
+        counts: {blocked, exceptions: exceptionCount, urls: urlCount, skipped}});
+    }
+    return new Blob(parts, {type: "application/x-ndjson"});
+  }
+
+  async function* records(file) {
+    if (!(file instanceof Blob) || !file.size) invalid();
+    if (file.size > maxBytes) throw new RangeError("backupTooLarge");
+    const reader = file.stream().getReader();
+    const decoder = new TextDecoder("utf-8", {fatal: true});
+    let pieces = [], length = 0;
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        let start = 0;
+        while (start < value.length) {
+          const end = value.indexOf(10, start);
+          const piece = value.subarray(start, end === -1 ? value.length : end);
+          length += piece.byteLength;
+          if (length > maxRecord) throw new RangeError("backupTooLarge");
+          pieces.push(decoder.decode(piece, {stream: end === -1}));
+          if (end === -1) break;
+          yield JSON.parse(pieces.join(""));
+          pieces = [];
+          length = 0;
+          start = end + 1;
+        }
+      }
+      if (length) yield JSON.parse(pieces.join("") + decoder.decode());
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
+  async function decode(file, capacity) {
+    let header;
+    const sources = [], names = new Set(), occupied = new Set();
+    for await (const row of records(file)) {
+      if (!header) {
+        if (!hasKeys(row, ["format", "version", "settings", "sources"]) || row.format !== format ||
+            ![1, 2].includes(row.version) || !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
+            !hasKeys(row.settings, Object.keys(NetwardenPolicy.defaults())) || !NetwardenPolicy.validPatch(row.settings)) invalid();
+        header = row;
+        continue;
+      }
+      const fields = ["name", "domains", "exceptions", "urls", "counts"];
+      if (header.version === 2) fields.push("subscription");
+      if (sources.length >= header.sources || !hasKeys(row, fields) ||
+          !validName(row.name) || names.has(row.name) || ![row.domains, row.exceptions, row.urls].every(Array.isArray) ||
+          row.domains.length + row.exceptions.length + row.urls.length > 1_000_000) invalid();
+      const counts = row.counts;
+      if (!hasKeys(counts, ["blocked", "exceptions", "urls", "skipped"]) ||
+          !Object.values(counts).every(n => Number.isSafeInteger(n) && n >= 0) ||
+          counts.blocked + counts.exceptions + counts.urls > 1_000_000 || counts.skipped > 32 * 1024 * 1024 ||
+          counts.blocked < row.domains.length || counts.exceptions < row.exceptions.length || counts.urls < row.urls.length) invalid();
+      for (const [values, normalize] of [[row.domains, NetwardenListParser.importableHost],
+        [row.exceptions, NetwardenListParser.importableHost], [row.urls, NetwardenListParser.exactURL]]) {
+        if (values.some(value => typeof value !== "string" || value.length > 16384 || normalize(value) !== value) ||
+            new Set(values).size !== values.length) invalid();
+      }
+      const rules = NetwardenImportRules.compile(row, occupied, capacity - occupied.size);
+      for (const rule of rules) occupied.add(rule.id);
+      const summary = {name: row.name, ...counts};
+      const entry = {summary, ids: rules.map(rule => rule.id)};
+      if (header.version === 2) {
+        const sub = row.subscription;
+        if (sub === null) {
+          entry.source = {type: "snapshot", status: "needsReconnect"};
+        } else if (hasKeys(sub, ["type", "url"]) && sub.type === "https" && !/[?#]/.test(row.name)) {
+          entry.source = {type: "https", url: NetwardenListSources.normalizeUrl(sub.url), status: "current"};
+        } else if (hasKeys(sub, ["type", "filename"]) && sub.type === "file" && validFileName(sub.filename)) {
+          entry.source = {type: "file", filename: sub.filename, status: "needsReconnect"};
+        } else invalid();
+        Object.assign(entry.source, {id: crypto.randomUUID(), lastChecked: null, lastUpdated: null});
+      }
+      sources.push({entry, rules});
+      names.add(row.name);
+    }
+    if (!header || sources.length !== header.sources) invalid();
+    return {settings: NetwardenPolicy.normalizeSettings(header.settings), sources};
+  }
+
+  return Object.freeze({create, decode, validName, validFileName, maxBytes, maxSources});
+})();

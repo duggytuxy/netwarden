@@ -1,0 +1,194 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+function load(context, name) {
+  const script = fs.readFileSync(path.join(__dirname, "..", "extension", name), "utf8");
+  vm.runInContext(script, context, { filename: name });
+}
+
+function event() {
+  const handlers = [];
+  return {
+    addListener(fn) { handlers.push(fn); },
+    fire(...args) { for (const fn of handlers) fn(...args); }
+  };
+}
+
+function elements() {
+  const items = new Map();
+  function node() {
+    return {
+      children: [], listeners: {}, dataset: {},
+      querySelectorAll() { return []; }, setAttribute(key, value) { this[key] = value; }, focus() {},
+      addEventListener(type, fn) { this.listeners[type] = fn; },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; }
+    };
+  }
+  return {
+    ...node(), createElement: node,
+    getElementById(id) {
+      if (!items.has(id)) items.set(id, node());
+      return items.get(id);
+    }
+  };
+}
+
+test("popup counter follows the current tab and window, including delayed replies and the display cap", async () => {
+  const document = elements();
+  const onActivated = event(), onChanged = event();
+  const pending = [];
+  const chrome = {
+    tabs: { query: async () => [{ id: 8, windowId: 2 }], onActivated }, storage: { onChanged },
+    runtime: { sendMessage: m => new Promise(done => pending.push({ m, done })) }
+  };
+  load(vm.createContext({ document, chrome }), "popup-count.js");
+  await turn();
+  const label = document.getElementById("block-count");
+  const row = document.getElementById("block-count-row");
+  assert.equal(pending[0].m.tabId, 8);
+  onChanged.fire({ "badge.8": { newValue: 3 } }, "session");
+  assert.equal(pending.length, 1);
+  pending[0].done({ ok: true, count: 2 });
+  await turn();
+  assert.equal(label.textContent, "3");
+  onChanged.fire({ "badge.9": { newValue: 99 } }, "session");
+  onChanged.fire({ "badge.8": { newValue: 99 } }, "local");
+  onActivated.fire({ tabId: 9, windowId: 7 });
+  assert.equal(pending.length, 1);
+  assert.equal(label.textContent, "3");
+  for (const [count, text] of [[1000, "1000"], [1001, "1000+"]]) {
+    onChanged.fire({ "badge.8": { newValue: count } }, "session");
+    assert.equal(label.textContent, text);
+  }
+  onActivated.fire({ tabId: 12, windowId: 2 });
+  onActivated.fire({ tabId: 14, windowId: 2 });
+  pending[2].done({ ok: true, count: null });
+  pending[1].done({ ok: true, count: 452 });
+  await turn();
+  assert.equal(row.hidden, true);
+  assert.equal(label.textContent, "");
+  onChanged.fire({ "badge.12": { newValue: 4 } }, "session");
+  assert.equal(row.hidden, true);
+});
+
+test("automatic blocklist renders only live domains, throttles visible refreshes and clears on command", async () => {
+  const document = elements();
+  const onChanged = event();
+  const timers = new Map();
+  let nextTimer = 0;
+  let calls = [];
+  const sendMessage = async ({ type }) => {
+    calls.push(type);
+    const entries = [
+      { host: "unit.example", kind: "ad", expiresAt: Date.now() + 100000 },
+      { host: "not-a-domain/path?query", kind: "tracker", expiresAt: Date.now() + 200000 },
+      { host: "expired.example", kind: "list", expiresAt: Date.now() - 1 }
+    ];
+    return { ok: true, available: false, entries: type === "clearAutoBlocks" ? [] : entries };
+  };
+  const ctx = vm.createContext({
+    document, URL, chrome: { runtime: { sendMessage }, storage: { onChanged } },
+    setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { timers.delete(id); }
+  });
+  for (const script of ["policy.js", "locale-data.js", "locales/interface.js", "i18n.js", "options-cache.js"]) load(ctx, script);
+  await turn();
+  ctx.NetwardenAutoBlocksPanel.localize("fr");
+  const rows = document.getElementById("auto-blocks-rows");
+  assert.equal(rows.children.length, 1);
+  assert.equal(rows.children[0].children[0].textContent, "unit.example");
+  assert.equal(rows.children[0].children[1].textContent, "Publicité");
+  for (let i = 0; i < 10; i++) onChanged.fire({ autoBlocks: {} }, "local");
+  assert.equal([...timers.values()].filter(item => item.ms === 750).length, 1);
+  assert.deepEqual(calls, ["getAutoBlocks"]);
+  const clear = document.getElementById("clear-auto-blocks");
+  await clear.listeners.click();
+  assert.deepEqual(calls, ["getAutoBlocks", "clearAutoBlocks"]);
+  assert.equal(clear.disabled, true);
+  assert.equal(document.getElementById("auto-blocks-region").hidden, true);
+  document.hidden = true;
+  onChanged.fire({ autoBlocks: {} }, "local");
+  assert.equal([...timers.values()].filter(item => item.ms === 750).length, 0);
+});
+
+test("the worker and popup share their localized count label in every supported locale", () => {
+  const context = vm.createContext({});
+  load(context, "locale-data.js");
+  load(context, "i18n.js");
+  for (const language of ["en", "es", "fr", "it"]) {
+    const label = context.NetwardenI18n.t(language, "blockedTab");
+    assert.ok(label && label !== "blockedTab");
+  }
+});
+
+test("the options cache table requests at most one fifty-row page and follows both paging controls", async () => {
+  const document = elements();
+  const onChanged = event();
+  const requested = [];
+  const sendMessage = async ({type, offset}) => {
+    requested.push(offset);
+    const entries = Array.from({length: 50}, (_, i) => ({
+      host: "entry" + (offset + i) + ".test", expiresAt: Date.now() + 60000, kind: "ad"
+    }));
+    return {ok: true, entries, offset, total: 5000};
+  };
+  const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged}},
+    setTimeout: () => 1, clearTimeout() {}});
+  for (const script of ["policy.js", "locale-data.js", "locales/interface.js", "i18n.js", "options-cache.js"]) load(ctx, script);
+  await turn();
+  const find = id => document.getElementById(id);
+  assert.equal(find("auto-blocks-rows").children.length, 50);
+  assert.equal(find("auto-blocks-pages").hidden, false);
+  assert.equal(find("auto-blocks-prev").disabled, true);
+  await find("auto-blocks-next").listeners.click();
+  assert.equal(find("auto-blocks-prev").disabled, false);
+  assert.equal(find("auto-blocks-rows").children[0].children[0].textContent, "entry50.test");
+  await find("auto-blocks-prev").listeners.click();
+  assert.deepEqual(requested, [0, 50, 0]);
+  assert.equal(find("auto-blocks-rows").children.length, 50);
+});
+
+test("private options allow saved copies and removal while blocking subscriptions before downloading", async () => {
+  const document = elements();
+  const find = id => document.getElementById(id);
+  const requests = [];
+  const item = {name: "copy.txt", blocked: 1, exceptions: 0, urls: 0, skipped: 0};
+  const sendMessage = async payload => {
+    requests.push(payload);
+    return {ok: true, subscriptionsAllowed: false, lists: payload.type === "removeList" ? [] : [item]};
+  };
+  const source = find("list-source");
+  source.options = ["file", "url", "hagezi", "adguard", "threats"].map(value => ({value}));
+  find("list-file").files = [{name: "copy.txt"}];
+  const calls = [];
+  const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
+    NetwardenListSources: {presets: {}, fetchUpdate() { calls.push("https"); }, async readFile() { return "blocked.test"; }},
+    showOpenFilePicker() { calls.push("handle"); }});
+  for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "options-lists.js"]) load(ctx, script);
+  await turn();
+  assert.deepEqual(source.options.map(option => option.disabled), [false, true, true, true, true]);
+  assert.equal(find("private-lists-help").hidden, false);
+  assert.equal(find("choose-copy").hidden, true);
+  const actions = find("imported-lists").children[0].children[1].children;
+  assert.equal(actions.length, 1);
+  const submit = async () => {
+    find("import-form").listeners.submit({preventDefault() {}});
+    await turn();
+  };
+  source.value = "url";
+  await submit();
+  assert.match(find("import-status").textContent, /regular window/);
+  source.value = "file";
+  await submit();
+  assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1))), {type: "importList", name: "copy.txt", text: "blocked.test"});
+  await actions[0].listeners.click();
+  assert.equal(requests.at(-1).type, "removeList");
+  assert.deepEqual(calls, []);
+});

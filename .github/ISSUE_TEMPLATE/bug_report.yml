@@ -1,0 +1,56 @@
+name: Report a bug
+description: Report a broken control, an unexpected block, a missed ad or a layout problem.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Use fictional domains such as `example.test` and remove personal data, tracking links, tokens and cookies. Keep full logs, settings exports and browsing history private.
+
+        For a vulnerability in NETwarden, use [private security reporting](https://github.com/duggytuxy/netwarden/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: Extension, browser and operating system
+      placeholder: NETwarden 0.1.3, Chromium 158, Fedora 45
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How did you install NETwarden?
+      options:
+        - Release ZIP loaded unpacked
+        - Signed CRX
+        - From a source checkout
+        - Unsure
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the filter mode, relevant switches and the smallest sequence that shows the issue.
+      placeholder: |
+        1. Enable the firewall and choose Blocklist only.
+        2. Open a test page containing ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Describe what you saw and which part of the page or extension was affected.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: comparison
+    attributes:
+      label: What changes the result?
+      description: If you checked, name the single option or list that changes the behavior. Use fictitious hostnames for any sample rule.

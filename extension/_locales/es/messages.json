@@ -1,0 +1,8 @@
+{
+  "extensionName": {
+    "message": "NETwarden"
+  },
+  "extensionDescription": {
+    "message": "Bloquea enlaces externos, anuncios y rastreadores, oculta espacios publicitarios e importa tus propias listas de filtros."
+  }
+}

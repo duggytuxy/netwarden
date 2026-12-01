@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/duggytuxy/netwarden/security/advisories/new
+    about: Send sensitive details of a NETwarden vulnerability directly to the maintainer.

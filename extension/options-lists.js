@@ -1,0 +1,242 @@
+"use strict";
+
+globalThis.NetwardenListsPanel = (() => {
+  const form = document.getElementById("import-form");
+  const editor = document.getElementById("import-editor");
+  const source = document.getElementById("list-source");
+  const file = document.getElementById("list-file");
+  const url = document.getElementById("list-url");
+  const list = document.getElementById("imported-lists");
+  const choose = document.getElementById("choose-file");
+  const copy = document.getElementById("choose-copy");
+  const status = document.getElementById("import-status");
+  const errors = new Set([
+    "chooseFileError", "invalidUrl", "tooLarge", "downloadFailed", "invalidList",
+    "emptyList", "ruleLimit", "storageError", "fileAccessError", "regularWindowRequired"
+  ]);
+  let subscriptionsAllowed;
+  let language = "auto";
+  let summaries = [];
+  let refresh = {};
+  let selectedHandle;
+  let message = "";
+  let busy = false;
+
+  function translate(key, substitutions) {
+    return NetwardenI18n.t(language, key, substitutions);
+  }
+
+  function canLink() {
+    return subscriptionsAllowed && typeof globalThis.showOpenFilePicker === "function";
+  }
+
+  function showMessage(key = "") {
+    message = key;
+    status.dataset.error = String(errors.has(key));
+    status.textContent = key ? translate(key) : "";
+  }
+
+  function showSource() {
+    for (const option of source.options) option.disabled = !subscriptionsAllowed && option.value !== "file";
+    if (!subscriptionsAllowed) source.value = "file";
+    document.getElementById("private-lists-help").hidden = subscriptionsAllowed !== false;
+    const preset = NetwardenListSources.presets[source.value];
+    document.getElementById("file-field").hidden = source.value !== "file";
+    document.getElementById("url-field").hidden = source.value !== "url";
+    document.getElementById("preset-field").hidden = !preset;
+    document.getElementById("threats-help").hidden = source.value !== "threats";
+    document.getElementById("preset-url").textContent = preset || "";
+    choose.textContent = translate(canLink() ? "linkFile" : "chooseFile");
+    copy.hidden = !canLink();
+    document.getElementById("file-name").textContent = selectedHandle?.name || file.files[0]?.name || translate("noFile");
+  }
+
+  function showLists() {
+    const numbers = new Intl.NumberFormat(NetwardenI18n.resolveLanguage(language));
+    const dates = new Intl.DateTimeFormat(NetwardenI18n.resolveLanguage(language), {dateStyle: "short", timeStyle: "short"});
+    const entries = summaries.map(item => {
+      const row = document.createElement("li");
+      const details = document.createElement("div");
+      const name = document.createElement("strong");
+      name.dir = "auto";
+      name.textContent = item.name;
+      const counts = document.createElement("small");
+      counts.textContent = translate("ruleCounts", {
+        domains: numbers.format(item.blocked),
+        exceptions: numbers.format(item.exceptions),
+        urls: numbers.format(item.urls),
+        skipped: numbers.format(item.skipped)
+      });
+      const info = Object.hasOwn(refresh, item.name) ? refresh[item.name] : {};
+      const sourceStatus = document.createElement("small");
+      let sourceKey = "snapshotOnly";
+      if (info.type === "https") sourceKey = "subscribedUrl";
+      if (info.type === "file") sourceKey = info.status === "needsReconnect" ? "reconnectNeeded" : "linkedFile";
+      const notes = [translate(sourceKey)];
+      if (info.status === "error") notes.push(translate("refreshFailed"));
+      for (const key of ["lastChecked", "lastUpdated"]) {
+        if (Number.isSafeInteger(info[key]) && info[key] > 0) notes.push(translate(key, {time: dates.format(info[key])}));
+      }
+      sourceStatus.textContent = notes.join(" · ");
+      details.append(name, counts, sourceStatus);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "secondary-button";
+      remove.textContent = translate("remove");
+      remove.setAttribute("aria-label", translate("removeNamedList", { name: item.name }));
+      remove.disabled = busy;
+      remove.addEventListener("click", async () => {
+        await run(() => request({ type: "removeList", name: item.name }), "listRemoved");
+        if (!document.activeElement || document.activeElement === document.body) source.focus();
+      });
+      const actions = document.createElement("div");
+      actions.className = "list-actions";
+      actions.append(remove);
+      if (canLink() && info.type !== "https" && (info.type !== "file" || info.status === "needsReconnect")) {
+        const connect = document.createElement("button");
+        connect.type = "button";
+        connect.className = "secondary-button";
+        connect.textContent = translate("linkFile");
+        connect.disabled = busy;
+        connect.addEventListener("click", () => run(async () => {
+          const handle = await pickFile();
+          return handle && importFile(handle, item.name);
+        }, "listImported"));
+        actions.append(connect);
+      }
+      row.append(details, actions);
+      return row;
+    });
+    list.replaceChildren(...entries);
+  }
+
+  async function request(payload) {
+    const result = await chrome.runtime.sendMessage(payload);
+    if (!result?.ok || !Array.isArray(result.lists)) throw new Error(result?.error || "storageError");
+    if (payload.type === "getLists") {
+      subscriptionsAllowed = result.subscriptionsAllowed === true;
+      showSource();
+    }
+    return result;
+  }
+
+  async function run(action, success = "") {
+    if (busy) return;
+    busy = true;
+    editor.disabled = true;
+    for (const button of list.querySelectorAll("button")) button.disabled = true;
+    try {
+      const result = await action();
+      if (!result) return;
+      summaries = result.lists;
+      refresh = result.refresh || {};
+      if (success) showMessage(success);
+    } catch (error) {
+      showMessage(errors.has(error.message) ? error.message : "storageError");
+    } finally {
+      busy = false;
+      editor.disabled = false;
+      showLists();
+    }
+  }
+
+  // Keep long display names distinct. HTTPS query parameters stay in the private source record.
+  async function sourceName(value) {
+    const label = value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+    if (label === value && label.length <= 200) return label;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+    const suffix = Array.from(digest.subarray(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
+    return label.slice(0, 181) + " [" + suffix + "]";
+  }
+
+  async function pickFile() {
+    try {
+      const [handle] = await globalThis.showOpenFilePicker({id: "netwarden-lists", multiple: false,
+        types: [{description: translate("sourceFile"), accept: {"text/plain": [".txt"]}}]});
+      if (handle?.kind !== "file" || !/\.txt$/i.test(handle.name)) throw new Error("chooseFileError");
+      return handle;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      throw new Error(error.message === "chooseFileError" ? "chooseFileError" : "fileAccessError");
+    }
+  }
+
+  async function importFile(handle, existingName) {
+    let text, selected;
+    try {
+      selected = handle ? await handle.getFile() : file.files[0];
+    } catch { throw new Error("fileAccessError"); }
+    if (!selected || !/\.txt$/i.test(selected.name)) throw new Error("chooseFileError");
+    const name = existingName || await sourceName(selected.name);
+    try {
+      text = await NetwardenListSources.readFile(selected);
+    } catch (error) {
+      throw new Error(error.message === "tooLarge" ? "tooLarge" : "invalidList");
+    }
+    if (!handle) return request({type: "importList", name, text});
+    const token = crypto.randomUUID();
+    try {
+      await NetwardenImportStore.stageTransfer(token, handle);
+      return await request({type: "importList", name, text, source: {type: "file", filename: selected.name, token}});
+    } finally {
+      await NetwardenImportStore.takeTransfer(token).catch(() => {});
+    }
+  }
+
+  async function importSource() {
+    if (source.value === "file") return importFile(selectedHandle);
+    if (!subscriptionsAllowed) throw new Error("regularWindowRequired");
+    const address = NetwardenListSources.presets[source.value] || url.value.trim();
+    const {text, validators} = await NetwardenListSources.fetchUpdate(address);
+    const location = new URL(address);
+    const name = await sourceName(location.host + location.pathname);
+    return request({type: "importList", name, text, source: {type: "https", url: location.href, validators}});
+  }
+
+  source.addEventListener("change", () => { showMessage(); showSource(); });
+  choose.addEventListener("click", async () => {
+    if (!canLink()) return file.click();
+    try {
+      const handle = await pickFile();
+      if (handle) {
+        selectedHandle = handle;
+        file.value = "";
+        showMessage();
+        showSource();
+      }
+    } catch (error) { showMessage(error.message); }
+  });
+  copy.addEventListener("click", () => file.click());
+  file.addEventListener("change", () => { selectedHandle = undefined; showMessage(); showSource(); });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (busy) return;
+    showMessage("importing");
+    void run(importSource, "listImported");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void run(() => request({ type: "getLists" }));
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && Object.hasOwn(changes, "listRefreshRevision") && !document.hidden) {
+      void run(() => request({type: "getLists"}));
+    }
+  });
+
+  function localize(preference) {
+    language = preference;
+    showSource();
+    showLists();
+    showMessage(message);
+  }
+
+  void run(() => request({ type: "getLists" }));
+  function restored(result) {
+    summaries = result.lists;
+    refresh = result.refresh || {};
+    showMessage();
+    showLists();
+  }
+
+  return Object.freeze({ localize, restored });
+})();

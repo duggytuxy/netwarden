@@ -1,0 +1,49 @@
+name: Suggest or report a filter list
+description: Propose a public list or report an import, update or filtering problem with a list.
+title: "[Filter list] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share the public list name or a fictional example. Keep private subscription addresses, query strings, tracking URLs, real browsing data and full logs out of this public issue.
+  - type: dropdown
+    id: request
+    attributes:
+      label: What would you like to do?
+      options:
+        - Suggest a public list
+        - Report an import or update problem
+        - Report an incorrect block or a missed match
+    validations:
+      required: true
+  - type: input
+    id: list
+    attributes:
+      label: List name or source type
+      placeholder: HaGeZi Multi PRO, AdGuard DNS, custom HTTPS list or local text file
+    validations:
+      required: true
+  - type: input
+    id: homepage
+    attributes:
+      label: Public publisher page
+      description: Optional. Use a public HTTPS homepage or repository URL with no credentials, query or fragment. Leave this blank for a private source.
+  - type: textarea
+    id: details
+    attributes:
+      label: Coverage or issue
+      description: For a proposal, describe the list's purpose, publisher, format and license if known. For an issue, describe the expected and observed behavior and your NETwarden version.
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Smallest illustrative rule
+      description: Use invented hostnames and redact sensitive paths. A single line is usually enough.
+      placeholder: "||ads.example.test^"
+      render: text
+  - type: input
+    id: refresh
+    attributes:
+      label: Last check or update status
+      description: For a refresh issue, give the status shown in Settings and whether manual reimport worked.

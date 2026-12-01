@@ -1,0 +1,92 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {webcrypto} = require("node:crypto");
+const {readFileSync} = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+const hour = 3600000;
+
+function fixture() {
+  let now = 3 * hour;
+  const entries = [], alarms = new Map(), writes = [], results = [], calls = [];
+  const sources = {
+    presets: {demo: "https://lists.example.test/verified.txt"},
+    normalizeUrl(url) { return new URL(url).href; },
+    async fetchUpdate(url, headers) { calls.push([url, headers]); return {notModified: true}; },
+    async readFile(file) { return file.text(); }
+  };
+  const context = vm.createContext({URL, crypto: webcrypto, NetwardenListSources: sources,
+    NetwardenSettingsBackup: {validFileName: name => name.endsWith(".txt")},
+    Date: class extends Date { static now() { return now; } },
+    chrome: {storage: {local: {set: async value => writes.push(value)}}, alarms: {
+      get: async name => alarms.get(name), create: async (name, value) => alarms.set(name, value),
+      clear: async name => alarms.delete(name)
+    }}
+  });
+  vm.runInContext(readFileSync(path.join(__dirname, "../extension/feed-refresh.js"), "utf8"), context);
+  const feeds = context.NetwardenFeedRefresh;
+  const timer = feeds.create(async () => entries, async (entry, result, time) => {
+    results.push([entry, result]); entry.source.lastChecked = time;
+    return true;
+  });
+  return {entries, calls, results, writes, alarms, sources, feeds, timer, tick(n) { now += n; }};
+}
+
+test("the earliest source retains its one-hour deadline independent of the import time of other lists", async () => {
+  const f = fixture();
+  const add = async url => {
+    const source = await f.feeds.forImport({type: "https", url, validators: {etag: '"v1"'}});
+    f.entries.push({summary: {name: "source" + f.entries.length}, source});
+  };
+  await add("https://a.test/feed?secret=token");
+  f.tick(hour / 2);
+  await add("https://b.test/feed");
+  await f.timer.schedule();
+  assert.equal(f.alarms.get(f.feeds.alarmName).when, 4 * hour);
+  await f.timer.run();
+  assert.equal(f.calls.length, 0);
+  f.tick(hour / 2);
+  await Promise.all([f.timer.run(), f.timer.run()]);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0][1].etag, '"v1"');
+  assert.equal(f.alarms.get(f.feeds.alarmName).when, 4.5 * hour);
+  assert.equal(f.writes.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.feeds.info(f.entries)), /token|a\.test|https:\/\//);
+});
+
+test("only exact preset labels are reconnected during migration and each source retains its generation", () => {
+  const {feeds} = fixture();
+  for (const [name, expected] of [["lists.example.test/verified.txt","https"],
+    ["https://lists.example.test/verified.txt","snapshot"], ["lists.example.test/custom.txt","snapshot"]]) {
+    const entry = {summary: {name}};
+    assert.equal(feeds.migrate(entry), true);
+    assert.equal(entry.source.type, expected);
+    if (expected === "snapshot") assert.equal(entry.source.status, "needsReconnect");
+    const id = entry.source.id;
+    assert.equal(feeds.migrate(entry), false);
+    assert.equal(entry.source.id, id);
+  }
+});
+
+test("a revoked file requires reconnection without prompting and asynchronous failures leave later sources eligible", async () => {
+  const f = fixture();
+  const file = (name, permission) => ({kind: "file", name,
+    queryPermission: async () => permission, getFile: async () => ({text: async () => "updated.test"})});
+  let n = 0;
+  for (const permission of ["denied", "granted"]) {
+    const handle = file((++n) + ".txt", permission);
+    const source = await f.feeds.forImport({type: "file", filename: handle.name, token: webcrypto.randomUUID()}, () => handle);
+    f.entries.push({source, summary: {name: handle.name}});
+  }
+  f.sources.fetchUpdate = async () => { throw new Error("Offline"); };
+  f.entries.push({summary: {name: "remote"}, source: await f.feeds.forImport({type: "https", url: "https://feed.test/"})});
+  f.tick(hour + 10);
+  await f.timer.run();
+  const byName = new Map(f.results.map(([e, r]) => [e.summary.name, r]));
+  assert.equal(byName.get("1.txt").status, "needsReconnect");
+  assert.equal(byName.get("2.txt").text, "updated.test");
+  assert.equal(byName.get("remote").status, "error");
+  assert.equal(f.writes.length, 1);
+});

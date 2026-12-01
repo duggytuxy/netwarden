@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NETwarden</title>
+  <link rel="icon" href="icons/warden.svg">
+  <link rel="stylesheet" href="ui.css">
+  <script defer src="locale-data.js"></script>
+  <script defer src="locales/interface.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="threats.js"></script>
+  <script defer src="policy.js"></script>
+  <script defer src="ui.js"></script>
+  <script defer src="list-sources.js"></script>
+  <script defer src="options-lists.js"></script>
+  <script defer src="options-cache.js"></script>
+  <script defer src="import-store.js"></script>
+  <script defer src="settings-backup.js"></script>
+  <script defer src="options-backup.js"></script>
+  <script defer src="options.js"></script>
+</head>
+<body class="options">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><img src="icons/warden.svg" width="38" height="38" alt=""><span class="wordmark" role="img" aria-label="NETwarden"></span></div>
+      <span class="state-chip" id="state-chip" hidden><span class="status-dot"></span><span id="current-state"></span></span>
+    </div>
+  </header>
+  <main class="settings-main">
+    <h1 data-i18n="settingsTitle">Firewall settings</h1>
+    <p id="load-status" role="status" data-i18n="loading">Loading…</p>
+    <form id="settings-form" hidden>
+      <fieldset id="editor" class="editor">
+        <legend class="sr-only" data-i18n="settingsTitle">Firewall settings</legend>
+        <div class="settings-grid">
+          <section class="panel mode-panel" aria-labelledby="mode-title">
+            <h2 id="mode-title" data-i18n="modeTitle">Filter mode</h2>
+            <fieldset class="choices" aria-labelledby="mode-title">
+              <label class="choice">
+                <input type="radio" name="mode" value="external" required>
+                <span><strong data-i18n="modeExternal">External links</strong><small data-i18n="modeExternalHelp">Block links to a different origin, including changes to the protocol, host or port.</small></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="mode" value="all">
+                <span><strong data-i18n="modeAll">All links</strong><small data-i18n="modeAllHelp">Block links even when they stay within the same site.</small></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="mode" value="listed">
+                <span><strong data-i18n="modeListed">Blocklist only</strong><small data-i18n="modeListedHelp">Block destinations that match your blocklist.</small></span>
+              </label>
+            </fieldset>
+          </section>
+          <section class="panel preferences" aria-labelledby="preferences-title">
+            <h2 id="preferences-title" data-i18n="preferences">Preferences</h2>
+            <label for="language" class="field-label" data-i18n="language">Interface language</label>
+            <select id="language" name="language">
+              <option value="auto" data-i18n="automatic">Browser language</option>
+              <option value="en" lang="en"></option>
+              <option value="fr" lang="fr"></option>
+              <option value="it" lang="it"></option>
+              <option value="es" lang="es"></option>
+            </select>
+            <label for="theme" class="field-label preference-label" data-i18n="theme">Appearance</label>
+            <select id="theme" name="theme">
+              <option value="auto" data-i18n="themeAuto">Follow system</option>
+              <option value="light" data-i18n="themeLight">Light</option>
+              <option value="dark" data-i18n="themeDark">Dark</option>
+            </select>
+            <label class="check-option">
+              <input type="checkbox" id="webmailPrompt" name="webmailPrompt">
+              <span><strong data-i18n="webmailSetting">Webmail reminder</strong><small data-i18n="webmailHelp">Show a prompt on supported webmail sites when protection is off.</small></span>
+            </label>
+          </section>
+          <section class="panel protection-panel" aria-labelledby="protections-title">
+            <h2 id="protections-title" data-i18n="protectionsTitle">Additional protections</h2>
+            <p class="section-help" data-i18n="protectionsHelp">These settings apply when the firewall is on.</p>
+            <div class="protection-grid">
+              <label class="protection-option">
+                <input type="checkbox" name="blockResources" id="blockResources">
+                <span><strong data-i18n="blockResources">Block ad and tracker requests</strong><small data-i18n="blockResourcesHelp">Block known ad and tracking requests. Also apply imported network rules to page resources.</small></span>
+              </label>
+              <label class="protection-option">
+                <input type="checkbox" name="blockDeceptive" id="blockDeceptive">
+                <span><strong data-i18n="blockDeceptive">Block misleading links</strong><small data-i18n="blockDeceptiveHelp">Block disguised sign-in links and selected lookalikes of well-known service domains.</small></span>
+              </label>
+              <label class="protection-option">
+                <input type="checkbox" name="cosmeticFiltering" id="cosmeticFiltering">
+                <span><strong data-i18n="cosmeticFiltering">Hide ad spaces</strong><small data-i18n="cosmeticFilteringHelp">Collapse recognized ad slots, including those added after the page loads.</small></span>
+              </label>
+            </div>
+          </section>
+          <section class="panel domains-panel" aria-labelledby="rules-title">
+            <h2 id="rules-title" data-i18n="rulesTitle">Domain rules</h2>
+            <p class="section-help" id="rules-help" data-i18n="rulesHelp">Enter one domain per line. Each entry includes its subdomains. A blocklist match takes priority over an allowlist match.</p>
+            <div class="domain-fields">
+              <div>
+                <label for="allowlist" class="field-label"><span class="rule-mark allow" aria-hidden="true">+</span><span data-i18n="allowlist">Allowed domains</span></label>
+                <textarea id="allowlist" name="allowlist" rows="4" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="docs.example.org" aria-describedby="rules-help allowlist-error"></textarea>
+                <p id="allowlist-error" class="field-error" aria-live="polite"></p>
+              </div>
+              <div>
+                <label for="blocklist" class="field-label"><span class="rule-mark deny" aria-hidden="true">×</span><span data-i18n="blocklist">Blocked domains</span></label>
+                <textarea id="blocklist" name="blocklist" rows="4" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="untrusted.example.org" aria-describedby="rules-help blocklist-error"></textarea>
+                <p id="blocklist-error" class="field-error" aria-live="polite"></p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </fieldset>
+      <footer class="save-bar">
+        <p id="save-status" class="save-status" role="status" aria-live="polite"></p>
+        <button id="save" type="submit" class="button primary" disabled data-i18n="save">Save changes</button>
+      </footer>
+    </form>
+    <section class="panel auto-blocks-panel" aria-labelledby="auto-blocks-title">
+      <div class="auto-blocks-heading">
+        <h2 id="auto-blocks-title" data-i18n="autoBlocksTitle">Automatic blocklist</h2>
+        <button type="button" class="secondary-button" id="clear-auto-blocks" data-i18n="clearAutoBlocks" disabled>Clear list</button>
+      </div>
+      <p class="section-help" data-i18n="autoBlocksHelp">Up to 5,000 domains are kept locally for 24 hours from their first block. Repeated blocks keep the original expiry time.</p>
+      <div id="auto-blocks-region" class="auto-blocks-region" tabindex="0" role="region" aria-labelledby="auto-blocks-title" hidden>
+        <table class="auto-blocks-table">
+          <thead><tr>
+            <th scope="col" data-i18n="blockedDomain">Domain</th>
+            <th scope="col" data-i18n="blockReason">Reason</th>
+            <th scope="col" data-i18n="expires">Expires</th>
+          </tr></thead>
+          <tbody id="auto-blocks-rows"></tbody>
+        </table>
+      </div>
+      <div id="auto-blocks-pages" class="cache-pages" hidden>
+        <button type="button" class="secondary-button" id="auto-blocks-prev" data-i18n="previousPage">Previous</button>
+        <button type="button" class="secondary-button" id="auto-blocks-next" data-i18n="nextPage">Next</button>
+      </div>
+      <p id="auto-blocks-status" class="auto-blocks-status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="panel lists-panel" aria-labelledby="lists-title">
+      <h2 id="lists-title" data-i18n="listsTitle">Imported filter lists</h2>
+      <p class="section-help" data-i18n="listsHelp">HTTPS subscriptions and linked files are checked hourly. NETwarden stores the full subscription address. You can also import a one-time file copy.</p>
+      <p class="section-help" id="private-lists-help" data-i18n="regularWindowRequired" hidden>Open NETwarden settings in a regular window to subscribe to an HTTPS address or link a file.</p>
+      <form id="import-form" novalidate>
+        <fieldset class="editor" id="import-editor">
+          <legend class="sr-only" data-i18n="importList">Import list</legend>
+          <div class="import-grid">
+            <div>
+              <label class="field-label" for="list-source" data-i18n="source">List source</label>
+              <select id="list-source">
+                <option value="file" data-i18n="sourceFile">Text file (.txt)</option>
+                <option value="url" data-i18n="sourceUrl">HTTPS address</option>
+                <option value="hagezi">HaGeZi Multi PRO</option>
+                <option value="threats">HaGeZi Threat Intelligence mini</option>
+                <option value="adguard">AdGuard DNS filter</option>
+              </select>
+            </div>
+            <div id="file-field">
+              <span class="field-label" id="file-label" data-i18n="localFile">Local file</span>
+              <div class="file-picker">
+                <button class="secondary-button" type="button" id="choose-file" data-i18n="chooseFile" aria-describedby="file-name">Choose file</button>
+                <button class="secondary-button" type="button" id="choose-copy" data-i18n="chooseCopy" hidden>Choose a copy</button>
+                <span id="file-name"></span>
+                <input type="file" id="list-file" accept=".txt,text/plain" aria-labelledby="file-label" hidden>
+              </div>
+            </div>
+            <div id="url-field" hidden>
+              <label class="field-label" for="list-url" data-i18n="sourceUrl">HTTPS address</label>
+              <input id="list-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.org/list.txt" dir="ltr">
+            </div>
+            <div id="preset-field" hidden>
+              <span class="field-label" data-i18n="sourceUrl">HTTPS address</span>
+              <code id="preset-url" dir="ltr"></code>
+              <p id="threats-help" class="section-help" hidden data-i18n="threatsHelp">Community list of domains reported for phishing, malware and other threats.</p>
+            </div>
+          </div>
+          <p class="section-help import-note" data-i18n="syntaxHelp">Lists filter navigation by domain or exact URL. Resource blocking also applies these rules to page requests. Unsupported rules are skipped. Import up to 32 MiB at a time.</p>
+          <button type="submit" id="import-list" class="button" data-i18n="importList">Import list</button>
+        </fieldset>
+      </form>
+      <p id="import-status" class="save-status" role="status" aria-live="polite"></p>
+      <ul id="imported-lists" class="imported-lists" aria-labelledby="lists-title"></ul>
+    </section>
+    <section class="panel lists-panel" aria-labelledby="backup-title">
+      <h2 id="backup-title" data-i18n="backupTitle">Transfer settings</h2>
+      <p class="section-help" data-i18n="backupHelp">Restoring replaces your settings and lists and resumes hourly HTTPS checks. Backups include full subscription URLs, which may contain private tokens. Reconnect local files after restoring.</p>
+      <div class="backup-actions">
+        <button type="button" class="secondary-button" id="export-backup" data-i18n="backupExport">Export backup</button>
+        <button type="button" class="secondary-button" id="choose-backup" data-i18n="backupChoose">Choose backup</button>
+        <input type="file" id="backup-file" accept=".netwarden,.ndjson,application/x-ndjson" aria-labelledby="choose-backup" hidden>
+        <span id="backup-name" dir="auto"></span>
+        <button type="button" class="button" id="restore-backup" data-i18n="backupRestore" disabled>Restore backup</button>
+      </div>
+      <p id="backup-status" class="save-status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</body>
+</html>

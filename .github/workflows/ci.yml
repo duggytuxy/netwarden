@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify extension
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Run unit tests
+        run: node --test --test-isolation=none tests/*.test.cjs
+      - name: Build and verify the extension package
+        run: |
+          python3 scripts/package.py
+          python3 .github/scripts/verify-package.py
+      - name: Run browser tests
+        env:
+          CHROMIUM: /usr/bin/chromium
+          CHROME_DEVEL_SANDBOX: /opt/google/chrome/chrome-sandbox
+        run: |
+          sudo locale-gen fr_FR.UTF-8
+          node --test tests/chromium.mjs

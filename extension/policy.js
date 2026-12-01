@@ -1,0 +1,159 @@
+(() => {
+  "use strict";
+
+  const modes = ["external", "all", "listed"];
+  const languages = ["auto", "en", "fr", "it", "es"];
+  const themes = ["auto", "light", "dark"];
+  const maxListSize = 256;
+
+  function defaults() {
+    return {
+      enabled: false, mode: "external", allowlist: [], blocklist: [],
+      webmailPrompt: true, language: "auto", theme: "auto",
+      blockResources: true, blockDeceptive: true, cosmeticFiltering: true
+    };
+  }
+
+  // Accept hostnames only. URL performs IDNA and IPv6 canonicalization.
+  function normalizeHost(input) {
+    if (typeof input !== "string") return null;
+    const raw = input.trim();
+    if (!raw || raw.length > 1024 || /[\s\u0000-\u001f\u007f/@?#%*\\]/u.test(raw)) return null;
+    if (raw.includes(":") && !/^\[[0-9a-f:.]+\]$/i.test(raw)) return null;
+    try {
+      const host = new URL("https://" + raw).hostname.replace(/\.$/, "");
+      if (host.startsWith("[")) return host;
+      if (host.length > 253 || !host.split(".").every(
+        label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)
+      )) return null;
+      // Avoid interpreting abbreviated, octal or hex spellings as different hosts.
+      if (/^[0-9.]+$/.test(host) && raw.replace(/\.$/, "") !== host) return null;
+      return host;
+    } catch {
+      return null;
+    }
+  }
+
+  function normalizeList(list) {
+    if (!Array.isArray(list)) return [];
+    return [...new Set(list.slice(0, maxListSize).map(normalizeHost).filter(Boolean))];
+  }
+
+  function normalizeSettings(raw = {}) {
+    raw = raw || {};
+    return {
+      enabled: raw.enabled === true,
+      mode: modes.includes(raw.mode) ? raw.mode : "external",
+      allowlist: normalizeList(raw.allowlist),
+      blocklist: normalizeList(raw.blocklist),
+      webmailPrompt: raw.webmailPrompt !== false,
+      language: languages.includes(raw.language) ? raw.language : "auto",
+      theme: themes.includes(raw.theme) ? raw.theme : "auto",
+      blockResources: raw.blockResources !== false,
+      blockDeceptive: raw.blockDeceptive !== false,
+      cosmeticFiltering: raw.cosmeticFiltering !== false
+    };
+  }
+
+  function validPatch(patch) {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
+    const keys = Object.keys(patch);
+    return keys.length > 0 && keys.every(key => {
+      const value = patch[key];
+      switch (key) {
+        case "enabled":
+        case "blockResources":
+        case "blockDeceptive":
+        case "cosmeticFiltering":
+        case "webmailPrompt": return typeof value === "boolean";
+        case "mode": return modes.includes(value);
+        case "language": return languages.includes(value);
+        case "theme": return themes.includes(value);
+        case "allowlist":
+        case "blocklist":
+          return Array.isArray(value) && value.length <= maxListSize &&
+            value.every(host => normalizeHost(host) !== null);
+        default: return false;
+      }
+    });
+  }
+
+  function compileHostRules(settings) {
+    const rules = new Map();
+    for (const host of settings.allowlist) rules.set(host, "allowlist");
+    for (const host of settings.blocklist) rules.set(host, "blocklist");
+    return rules;
+  }
+
+  function manualRule(hostname, rules) {
+    let host = hostname.replace(/\.+$/, "");
+    let allowed;
+    for (;;) {
+      const rule = rules.get(host);
+      if (rule === "blocklist") return rule;
+      if (rule === "allowlist") allowed = rule;
+      const dot = host.indexOf(".");
+      if (dot === -1) return allowed;
+      host = host.slice(dot + 1);
+    }
+  }
+
+  function isLinkedInAdUrl(url) {
+    return (url.protocol === "https:" || url.protocol === "http:") &&
+      (url.hostname === "www.linkedin.com" || url.hostname === "linkedin.com") &&
+      (url.pathname === "/li/tscp/sct" || url.pathname === "/li/tscp/sct/");
+  }
+
+  function evaluate(settings, sourceUrl, targetUrl, hostRules) {
+    if (!settings.enabled) return { blocked: false, reason: "disabled" };
+    let source;
+    try { source = typeof sourceUrl === "string" ? new URL(sourceUrl) : sourceUrl; } catch { /* The source can be opaque. */ }
+    let target;
+    try {
+      target = targetUrl instanceof URL ? targetUrl : new URL(targetUrl, source?.href);
+    } catch {
+      return { blocked: settings.mode !== "listed", reason: "invalid" };
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      return { blocked: settings.mode !== "listed", reason: "protocol" };
+    }
+    const rules = hostRules ?? compileHostRules(settings);
+    const rule = rules.size && manualRule(target.hostname, rules);
+    if (rule) return { blocked: rule === "blocklist", reason: rule };
+    if (settings.blockResources && isLinkedInAdUrl(target)) return { blocked: true, reason: "siteAd" };
+    if (settings.blockDeceptive && (target.username || target.password || NetwardenThreats.isLookalike(target.hostname))) {
+      return { blocked: true, reason: "deceptive" };
+    }
+    if (settings.mode === "all") return { blocked: true, reason: "all" };
+    if (settings.mode === "listed") return { blocked: false, reason: "unlisted" };
+    const sameOrigin = target.origin === source?.origin;
+    return { blocked: !sameOrigin, reason: sameOrigin ? "sameOrigin" : "external" };
+  }
+
+  function isWebmail(input) {
+    let url;
+    try { url = new URL(input); } catch { return false; }
+    if (url.protocol !== "https:" || url.port || url.username || url.password) return false;
+    switch (url.hostname) {
+      case "mail.google.com":
+      case "app.fastmail.com":
+        return url.pathname === "/" || /^\/mail(?:\/|$)/i.test(url.pathname);
+      case "outlook.live.com":
+      case "outlook.office.com":
+      case "outlook.office365.com":
+      case "outlook.cloud.microsoft":
+        return url.pathname === "/" || /^\/(?:mail|owa)(?:\/|$)/i.test(url.pathname);
+      case "mail.yahoo.com":
+      case "mail.aol.com":
+      case "mail.proton.me":
+      case "mail.protonmail.com":
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  globalThis.NetwardenPolicy = Object.freeze({
+    defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, evaluate, isWebmail, isLinkedInAdUrl
+  });
+})();

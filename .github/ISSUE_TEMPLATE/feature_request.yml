@@ -1,0 +1,33 @@
+name: Suggest a feature
+description: Describe a protection, interface change or workflow you would like to see.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the workflow with fictional examples. Keep personal or account details, live tracking links, tokens and full logs out of this public suggestion.
+  - type: textarea
+    id: use_case
+    attributes:
+      label: What are you trying to do?
+      description: Explain who encounters the problem and how NETwarden behaves today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful change look like?
+      description: Give one example of a user action and the result you expect.
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: What should continue to work?
+      description: For a filtering change, include a legitimate link, request or page element the feature should preserve.
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Current workaround
+      description: If an existing setting, manual rule or list gets partway there, describe the remaining gap.

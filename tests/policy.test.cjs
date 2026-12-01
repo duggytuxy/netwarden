@@ -1,0 +1,134 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+require("../extension/threats.js");
+require("../extension/policy.js");
+const { defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, evaluate, isWebmail } = globalThis.NetwardenPolicy;
+const source = "https://mail.example.test/inbox";
+
+function blocked(target, patch = {}, origin = source) {
+  return evaluate({ ...defaults(), enabled: true, ...patch }, origin, target).blocked;
+}
+
+test("new profiles start in standby with a webmail invitation", () => {
+  assert.deepEqual(normalizeSettings(null), defaults());
+  assert.deepEqual(defaults(), {
+    enabled: false, mode: "external", allowlist: [], blocklist: [], webmailPrompt: true, language: "auto", theme: "auto",
+    blockResources: true, blockDeceptive: true, cosmeticFiltering: true
+  });
+  assert.notEqual(defaults().blocklist, defaults().blocklist);
+  assert.equal(blocked("https://denied.test", { enabled: false, blocklist: ["denied.test"] }), false);
+});
+
+test("the optional userinfo heuristic applies after manual exceptions in every mode", () => {
+  const url = "https://trusted.test@target.test/path";
+  assert.equal(blocked(url, {mode: "listed"}), true);
+  assert.equal(blocked(url, {mode: "listed", blockDeceptive: false}), false);
+  assert.equal(blocked(url, {mode: "listed", allowlist: ["target.test"]}), false);
+  assert.equal(blocked(url, {allowlist:["target.test"], blocklist:["target.test"]}), true);
+});
+
+test("host entries canonicalize DNS names, IDNs and IP literals", () => {
+  const cases = [
+    [" Mail.Example.test. ", "mail.example.test"], ["localhost", "localhost"],
+    ["bücher.example", "xn--bcher-kva.example"], ["[2001:0db8::1]", "[2001:db8::1]"],
+    ["127.0.0.1", "127.0.0.1"]
+  ];
+  for (const [input, expected] of cases) assert.equal(normalizeHost(input), expected, input);
+});
+
+test("hostname entry rejects URLs, empty labels, wildcards, credentials and ambiguous IP spellings", () => {
+  for (const input of [
+    "https://example.test", "safe.test/path", "example.test:443", "*.example.test",
+    "-", ".test", "double..test", "example.test..", "test%2eexample", "user@example.test",
+    "0x7f000001", "127.1", "0177.0.0.1", "[::1]:443", "127.0.0.1?q",
+    "a".repeat(64) + ".test", "name\\path", "a\u0000b", null
+  ]) assert.equal(normalizeHost(input), null, String(input));
+});
+
+test("stored settings recover field-by-field and input patches reject invalid fields", () => {
+  assert.deepEqual(normalizeSettings({
+    enabled: true, mode: "other", language: "other", allowlist: ["test", "TEST.", "a/b"], webmailPrompt: false
+  }), { ...defaults(), enabled: true, allowlist: ["test"], webmailPrompt: false });
+  for (const patch of [
+    {}, [], null, { enabled: "true" }, { language: "invalid" }, { mode: "other" }, { theme: "unknown" },
+    { allowlist: Array(257).fill("safe.test") }, { allowlist: ["bad:443"] },
+    { blocklist: "test" }, { webmailPrompt: 0 }, { unexpected: true }
+  ]) assert.equal(validPatch(patch), false);
+  assert.equal(validPatch({ ...defaults(), blocklist: ["safe.test"], language: "es" }), true);
+  assert.equal(normalizeSettings({ theme: "dark" }).theme, "dark");
+  assert.equal(validPatch({ theme: "light" }), true);
+});
+
+test("external mode compares exact browser origins including scheme and effective port", () => {
+  for (const target of ["/inbox", "#next", "https://mail.example.test:443/inbox"]) {
+    assert.equal(blocked(target), false, target);
+  }
+  for (const target of [
+    "http://mail.example.test/inbox", "https://mail.example.test:444/",
+    "//files.example.test", "https://mail.example.test@other.test", "mailto:help@example.test",
+    "data:text/plain,preview", "javascript:void(0)", "http://["
+  ]) assert.equal(blocked(target), true, target);
+  assert.equal(blocked("https://mail.example.test", {}, "null"), true);
+});
+
+test("explicit deny takes precedence over allow and mode at DNS label boundaries", () => {
+  const patch = { blocklist: ["bad.example.test"], allowlist: ["example.test"] };
+  for (const mode of ["external", "all", "listed"]) {
+    for (const host of ["bad.example.test", "deep.bad.example.test", "bad.example.test.", "bad.example.test.."]) {
+      assert.equal(blocked("https://" + host + "/", { ...patch, mode }), true, mode);
+    }
+    assert.equal(blocked("https://safebad.example.test", { ...patch, mode }), false);
+    assert.equal(blocked("https://bad.example.test", { ...patch, mode }, "null"), true);
+  }
+  assert.equal(blocked("https://outside.test", { ...patch, mode: "listed" }), false);
+  assert.equal(blocked("mailto:recipient@example.test", { mode: "listed" }), false);
+  assert.equal(blocked("https://example.test.invalid", patch), true);
+  assert.equal(blocked("https://notexample.test", patch), true);
+  assert.equal(blocked("#next", { mode: "all" }), true);
+});
+
+test("the compiled host index preserves a blocked ancestor over a more specific allowed descendant", () => {
+  const settings = { ...defaults(), enabled: true, mode: "listed",
+    allowlist: ["trusted.blocked.test", "ok.test"], blocklist: ["blocked.test", "bad.ok.test"] };
+  const rules = compileHostRules(settings);
+  const from = new URL(source);
+  const reason = host => evaluate(settings, from, new URL("https://" + host + "/"), rules).reason;
+  assert.equal(reason("child.trusted.blocked.test"), "blocklist");
+  assert.equal(reason("ok.test"), "allowlist");
+  assert.equal(reason("child.bad.ok.test."), "blocklist");
+  assert.equal(reason("notblocked.test"), "unlisted");
+});
+
+test("webmail recognition uses verified HTTPS host and mailbox path combinations", () => {
+  for (const url of [
+    "https://mail.google.com/mail/u/0/#inbox", "https://outlook.live.com/mail/0",
+    "https://outlook.office.com/owa/", "https://outlook.office365.com/mail",
+    "https://outlook.cloud.microsoft/", "https://mail.yahoo.com/d/folders/1",
+    "https://mail.aol.com/", "https://mail.proton.me/u/1/inbox", "https://mail.protonmail.com/",
+    "https://app.fastmail.com/mail/Inbox/"
+  ]) assert.equal(isWebmail(url), true, url);
+  for (const url of [
+    "https://mail.google.com.attacker.test/mail", "https://mail.google.com@outside.test/",
+    "http://mail.google.com/mail/", "https://user@mail.google.com/mail/", "https://outlook.live.com/calendar/",
+    "https://outlook.live.com/mailbox/", "https://mail.google.com:444/mail", "about:blank",
+    "https://app.fastmail.com/calendar", "https://mail.google.com/chat/"
+  ]) assert.equal(isWebmail(url), false, url);
+});
+
+test("LinkedIn sponsored endpoint matching respects URL boundaries, manual rules and resource settings", () => {
+  const config = { ...defaults(), enabled: true, mode: "listed" };
+  const reason = (raw, changes = {}) => evaluate({ ...config, ...changes }, source, raw).reason;
+  for (const url of ["https://www.linkedin.com/li/tscp/sct?sample=1", "http://linkedin.com:8000/li/tscp/sct/", "https://linkedin.com/li/tscp/sct#here"]) {
+    assert.equal(reason(url), "siteAd");
+    assert.equal(reason(url, { allowlist: ["linkedin.com"] }), "allowlist");
+    assert.equal(reason(url, { blocklist: ["linkedin.com"] }), "blocklist");
+    assert.equal(reason(url, { blockResources: false }), "unlisted");
+  }
+  for (const url of ["https://other.example/li/tscp/sct", "https://linkedin.com.example/li/tscp/sct",
+    "https://www.linkedin.com/jobs/view/1", "https://www.linkedin.com/li/tscp/sct-more",
+    "https://www.linkedin.com/jobs?next=/li/tscp/sct", "https://unused.linkedin.com/li/tscp/sct"]) {
+    assert.equal(reason(url), "unlisted");
+  }
+});

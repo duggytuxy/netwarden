@@ -1,0 +1,141 @@
+(() => {
+  "use strict";
+
+  const maxBytes = 32 * 1024 * 1024;
+  const maxEntries = 1_000_000;
+  const sinkholes = new Set(["0.0.0.0", "127.0.0.1", "::", "::1", "0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:1"]);
+  const localAliases = new Set([
+    "localhost", "localhost.localdomain", "localhost4", "localhost4.localdomain4",
+    "localhost6", "localhost6.localdomain6", "broadcasthost", "local", "ip6-localhost",
+    "ip6-loopback", "ip6-localnet", "ip6-mcastprefix", "ip6-allnodes", "ip6-allrouters",
+    "ip6-allhosts", "0.0.0.0", "[::]", "[::1]"
+  ]);
+  const domainRule = /^(@@)?\|\|([^\s|^$]+)\^$/;
+
+  function exceedsSizeLimit(text) {
+    if (text.length > maxBytes) return true;
+    if (text.length <= maxBytes / 3 || !/[^\x00-\x7f]/.test(text)) return false;
+    // Count UTF-8 bytes without allocating a second copy of a large subscription.
+    let bytes = 0;
+    for (const char of text) {
+      const code = char.codePointAt(0);
+      bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+      if (bytes > maxBytes) return true;
+    }
+    return false;
+  }
+
+  function importableHost(input) {
+    const host = globalThis.NetwardenPolicy.normalizeHost(input);
+    if (!host || localAliases.has(host) || host.endsWith(".localhost") || /^127(?:\.[0-9]+){3}$/.test(host)) return null;
+    // A standalone label in a file can be a heading or a whole top-level domain.
+    return host.includes(".") || host.startsWith("[") ? host : null;
+  }
+
+  function exactURL(line) {
+    if (!/^https?:\/\/[^/]/i.test(line) || /[\s\u0000-\u001f\u007f\\|^*$#]/u.test(line)) return null;
+    try {
+      const url = new URL(line);
+      if (url.username || url.password || !importableHost(url.hostname)) return null;
+      return url.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function* rules(text, result) {
+    let depth = 0;
+    let safariBlock = false;
+    let hinted = false;
+    let continued = false;
+    for (const match of text.matchAll(/[^\r\n]+/g)) {
+      const line = match[0].trim();
+      if (/^!#if\b/i.test(line)) { depth++; continue; }
+      if (/^!#endif\b/i.test(line)) { depth = Math.max(0, depth - 1); continue; }
+      if (/^!#else\b/i.test(line)) { depth = Math.max(1, depth); continue; }
+      if (/^!#safari_cb_affinity\b/i.test(line)) {
+        safariBlock = line.toLowerCase() !== "!#safari_cb_affinity";
+        continue;
+      }
+      if (line.startsWith("!+")) {
+        hinted = true;
+        continue;
+      }
+      if (!line || /^[!#;]/.test(line) || /^\[(?:adblock|adguard)\b/i.test(line)) continue;
+      const continuation = line.endsWith("\\");
+      if (depth || safariBlock || hinted || continued || continuation || line.length > 16384) {
+        hinted = false;
+        continued = continuation;
+        result.skipped++;
+        continue;
+      }
+      yield line;
+    }
+  }
+
+  function parse(text) {
+    if (typeof text !== "string") throw new TypeError("Expected filter list text");
+    if (exceedsSizeLimit(text)) throw new RangeError("Filter list exceeds 32 MiB");
+    const domains = new Set();
+    const exceptions = new Set();
+    const urls = new Set();
+    const disabled = new Set();
+    const tally = { skipped: 0 };
+    function add(set, value) {
+      set.add(value);
+      if (domains.size + exceptions.size + urls.size + disabled.size > maxEntries) {
+        throw new RangeError("Filter list exceeds one million entries");
+      }
+    }
+
+    // badfilter cancels the matching rule text, regardless of its position. A hosts-file
+    // mapping for the same name is a separate rule and stays effective.
+    if (/\$badfilter/i.test(text)) {
+      for (const line of rules(text, { skipped: 0 })) {
+        if (/\$badfilter$/i.test(line) && !/\s/.test(line)) {
+          add(disabled, line.slice(0, -"$badfilter".length));
+        }
+      }
+    }
+
+    for (const line of rules(text, tally)) {
+      if (disabled.has(line)) continue;
+      if (/\$badfilter$/i.test(line) && disabled.has(line.slice(0, -"$badfilter".length))) continue;
+      if (/^https?:\/\//i.test(line)) {
+        const url = exactURL(line);
+        if (url) add(urls, url);
+        else tally.skipped++;
+        continue;
+      }
+      const adblock = domainRule.exec(line);
+      if (adblock) {
+        const host = importableHost(adblock[2]);
+        if (host) add(adblock[1] ? exceptions : domains, host);
+        else tally.skipped++;
+        continue;
+      }
+      // Only domain and hosts formats permit a trailing comment. Keep cosmetic markers
+      // intact so that malformed or unsupported selectors cannot become a host rule.
+      const comment = line.search(/[ \t]#(?![#@%$?])/);
+      const row = comment < 0 ? line : line.slice(0, comment).trimEnd();
+      const fields = row.split(/[ \t]+/);
+      if (fields.length > 1 && !sinkholes.has(fields[0])) {
+        tally.skipped++;
+        continue;
+      }
+      const names = fields.length === 1 ? fields : fields.slice(1);
+      let accepted = false;
+      for (const name of names) {
+        const host = importableHost(name);
+        if (host) {
+          add(domains, host);
+          accepted = true;
+        }
+      }
+      if (!accepted) tally.skipped++;
+    }
+    return { domains: [...domains], exceptions: [...exceptions], urls: [...urls], skipped: tally.skipped };
+  }
+
+  globalThis.NetwardenListParser = Object.freeze({ parse, exceedsSizeLimit, importableHost, exactURL });
+})();
