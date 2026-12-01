@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Version 0.1.4 is the current release. Security fixes are maintained in the current development tree.
+Version 0.1.5 is the current release. Security fixes are maintained in the current development tree.
 
 ## Report a vulnerability
 
