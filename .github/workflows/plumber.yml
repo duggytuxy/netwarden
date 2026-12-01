@@ -43,18 +43,26 @@ jobs:
           pbom: plumber-evidence/pipeline.json
           pbom-cyclonedx: plumber-evidence/cyclonedx.json
           sarif: plumber-evidence/findings.sarif
-      - name: Send this revision's analysis to the installed Plumber Agent
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLUMBER_SCORE_PAYLOAD_OUT: plumber-evidence/agent-payload.json
+      - name: Send the revision-bound score payload to Plumber Agent
         run: |
-          set -o pipefail
-          status=0
-          plumber analyze --score-push --score-endpoint https://app.getplumber.tech/ingest \
-            --output plumber-evidence/agent-report.json > "$RUNNER_TEMP/plumber-agent.log" 2>&1 || status=$?
-          cat "$RUNNER_TEMP/plumber-agent.log"
-          if (( status > 1 )); then exit "$status"; fi
-          grep -Fq 'Plumber Score published: https://app.getplumber.tech/ingest/github.com/duggytuxy/netwarden' "$RUNNER_TEMP/plumber-agent.log"
+          set -euo pipefail
+          python3 .github/scripts/plumber-evidence.py --prepare-agent
+          audience=https://app.getplumber.tech/ingest
+          token=$(printf 'Authorization: Bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+            curl --proto '=https' --silent --show-error --fail --max-time 30 --header @- \
+              --get --data-urlencode "audience=$audience" "$ACTIONS_ID_TOKEN_REQUEST_URL" |
+            jq -er '.value | select(type == "string" and length > 0)')
+          status=$(printf 'Authorization: Bearer %s\n' "$token" |
+            curl --proto '=https' --silent --show-error --max-time 45 --header @- \
+              --header 'Content-Type: application/json' --data-binary @plumber-evidence/agent-payload.json \
+              --output "$RUNNER_TEMP/plumber-agent-response" --write-out '%{http_code}' \
+              "$audience/github.com/duggytuxy/netwarden")
+          if [[ $status != 2?? ]]; then
+            echo "Plumber Agent rejected the payload (HTTP $status)." >&2
+            exit 1
+          fi
+          jq -n --argjson status "$status" --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
+            '{httpStatus:$status, commit:$commit, ref:$ref}' > plumber-evidence/agent-acceptance.json
       - name: Summarize and validate the evidence
         if: ${{ !cancelled() && hashFiles('plumber-evidence/report.json') != '' }}
         run: python3 .github/scripts/plumber-evidence.py

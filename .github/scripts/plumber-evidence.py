@@ -4,9 +4,32 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
+import sys
 
 
 folder = Path("plumber-evidence")
+if sys.argv[1:] == ["--prepare-agent"]:
+    # Plumber v0.7.24 drops SHA-256 object names from headCommitSha because
+    # its artifact validator accepts at most 40 hex digits. Use its export-safe
+    # score payload and preserve the original bytes signed for the public badge.
+    payload = json.loads((folder / "score-payload.json").read_bytes())
+    sha = os.environ["GITHUB_SHA"]
+    head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^{commit}"], text=True).strip()
+    if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", sha) or sha != head:
+        raise SystemExit("The checked-out commit does not match the GitHub workflow revision.")
+    if (os.environ["GITHUB_REPOSITORY"] != "duggytuxy/netwarden"
+            or payload.get("projectPath") != os.environ["GITHUB_REPOSITORY"]
+            or os.environ["GITHUB_REF"] != "refs/heads/main" or payload.get("analyzeBranch") != "main"
+            or payload.get("ci", {}).get("runId") != os.environ["GITHUB_RUN_ID"]
+            or payload.get("ci", {}).get("runAttempt") != os.environ["GITHUB_RUN_ATTEMPT"]
+            or payload.get("headCommitSha", sha) != sha):
+        raise SystemExit("The Plumber payload does not identify this trusted main-branch run.")
+    payload["headCommitSha"] = sha
+    (folder / "agent-payload.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    sys.exit(0)
+
 report = json.loads((folder / "report.json").read_bytes())
 score = report.get("plumberScore") or {}
 grade = score.get("score")
@@ -21,7 +44,8 @@ lines = [
     "The full analyzer output, findings, controls and collection limitations are in `report.json`. "
     "The pipeline inventory is in `pipeline.json` and `cyclonedx.json`. "
     "Machine-readable findings are in `findings.sarif`. "
-    "The separate Agent invocation records `agent-report.json` and `agent-payload.json`.", "",
+    "The Agent receives `agent-payload.json`, with the full verified Git revision in `headCommitSha`. "
+    "An accepted POST records its HTTP status and revision in `agent-acceptance.json`.", "",
     "## Controls", "",
     "| Control | Collection | Reported issues |", "| --- | --- | ---: |",
 ]
@@ -45,7 +69,7 @@ with (folder / "SHA256SUMS").open("w", encoding="ascii") as checksums:
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             print(f"{digest}  {path.name}", file=checksums)
 
-for name in ("pipeline.json", "cyclonedx.json", "findings.sarif", "score-payload.json", "agent-report.json", "agent-payload.json"):
+for name in ("pipeline.json", "cyclonedx.json", "findings.sarif", "score-payload.json", "agent-payload.json"):
     json.loads((folder / name).read_bytes())
 if not has_score:
     raise SystemExit("Plumber did not produce a measurable score. See report.json for collection details.")
