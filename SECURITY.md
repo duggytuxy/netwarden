@@ -12,7 +12,7 @@ Include the affected version, browser version, filter mode, relevant protections
 
 ## Security by design
 
-Changes to permissions, message handlers, rule precedence, imported syntax or storage receive security review during design and code review before release. Treat imported lists as untrusted data. Review rule updates for accidental scope expansion, cross-source exception leakage and recovery after failed imports. Keep cosmetic selectors narrow enough to preserve ordinary page content. The [coverage and privacy notes](README.md#coverage-and-privacy) describe when the page guard and native network rules take effect.
+Changes to permissions, message handlers, rule precedence, imported syntax or storage receive security review during design and code review before release. Treat imported lists as untrusted data. Review rule updates for accidental scope expansion, cross-source exception leakage and recovery after failed imports. Keep cosmetic selectors narrow enough to preserve ordinary page content. The [coverage and privacy notes](docs/user-guide.md#coverage-and-privacy) describe when the page guard and native network rules take effect.
 
 ## Filter subscriptions and navigation rules
 
@@ -32,4 +32,4 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Release identity
 
-CRX updates use the same private extension key and a higher manifest version. The signing tool verifies the CRX3 with Chromium and compares each ZIP member with its source. A separate OpenPGP release key signs the version tag and the checksums of the published packages. Keep the private keys in owner-only storage and back them up separately. Chromium isolates extension storage by ID. Use the local configuration export to transfer preferences and filters between installation IDs. [Verify a release download](README.md#verify-your-download)
+CRX updates use the same private extension key and a higher manifest version. The signing tool verifies the CRX3 with Chromium and compares each ZIP member with its source. A separate OpenPGP release key signs the version tag and the checksums of the published packages. Keep the private keys in owner-only storage and back them up separately. Chromium isolates extension storage by ID. Use the local configuration export to transfer preferences and filters between installation IDs. [Verify a release download](docs/verify-releases.md)

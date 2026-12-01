@@ -1,0 +1,35 @@
+# NETwarden development
+
+## Test and package
+
+Run these commands from the repository root with Node.js 24. The browser test requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. Set `CHROMIUM` to the browser executable path if it differs from Fedora's `chromium-browser`.
+
+```sh
+node --test --test-isolation=none tests/*.test.cjs
+node --test tests/chromium.mjs
+```
+
+To build the ZIP and artwork kit, run `python3 scripts/package.py`. To produce and verify a Linux CRX3 with an existing release key, run `python3 scripts/sign_crx.py`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
+
+```sh
+NETWARDEN_CRX=dist/netwarden-0.1.3.crx node --test tests/chromium.mjs
+node --test tests/chromium-update.mjs
+```
+
+The update test uses the previous signed CRX and a fresh Chromium profile. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
+
+## Try it manually on Fedora 45
+
+1. Open a familiar page containing both a same-origin link and an external link. In the popup, enable protection with the default **External links** mode. The first link should open and the second should display a blocked notice. Try tabbing to the external link and pressing Enter.
+2. Open the gear and add the external hostname to **Allowed domains**. Save and try the link again. Add the same hostname to **Blocked domains** and save. It should now be blocked.
+3. Switch to **All links**. On a domain outside your allowlist, try an internal link. Disable protection and confirm it opens.
+4. In **Blocklist only** mode, import a text file containing the full HTTPS URL of a link on your test page. Follow that link, try another path on the same host, then remove the list and repeat.
+5. To check a resource block without contacting an advertising service, use a local test page with an image request to your own test server on a different hostname. Add the image hostname to **Blocked domains**, enable **Block ad and tracker requests** and reload. Chromium's Network panel should show a blocked request. Remove that hostname, reload and confirm the image loads.
+6. On a test page containing `<div data-ad-slot="sample">Ad slot</div>` next to ordinary content, toggle **Hide ad spaces**. The slot should collapse and return while the adjacent content stays visible.
+7. With protection off, open a recognized mailbox. Use the reminder to enable protection and confirm the popup shows **Protection on**. Change the interface language and appearance, save and reopen the popup.
+
+## WatchCat assets
+
+The WatchCat kit includes the avatar, light and dark repository banners, an interface preview and a 1280 × 640 social image for GitHub. [Brand assets](../branding/watchcat/) · [Interface preview](../branding/watchcat/interface-preview.png) · [GitHub social preview](../branding/watchcat/github-social.png)
+
+NETwarden uses the [MIT License](../LICENSE). See the [contribution guide](../CONTRIBUTING.md) and [security policy](../SECURITY.md).
