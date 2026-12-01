@@ -13,4 +13,6 @@ Describe the behavior you expected, what happened, the browser and extension ver
 
 Use GitHub Issues for bugs and feature requests. Submit changes through a pull request. [Issues](https://github.com/duggytuxy/netwarden/issues) · [Pull requests](https://github.com/duggytuxy/netwarden/pulls)
 
+Sign your commits with a key registered to your GitHub account. The default branch requires the **Verify extension** check. It runs the unit tests, checks the release package and runs the browser tests with Chrome for Testing. [GitHub commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
+
 By contributing, you agree to license your contribution under the project's [MIT License](LICENSE).
