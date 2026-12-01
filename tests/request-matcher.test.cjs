@@ -106,6 +106,16 @@ test("feed evidence enforces per-source exclusions, exact URLs, method and curre
   assert.equal(reads(), 2);
 });
 
+test("long URL hosts retain eligible suffixes and exact URL matching ignores fragments", async () => {
+  const {match, first} = setup();
+  const prefix = "a.".repeat(2048);
+  assert.equal(await match("https://" + prefix + "feed.test/a"), first[0].id);
+  assert.equal(await match("https://" + prefix + "safe.feed.test/a"), null);
+  assert.equal(await match("https://url.test/Exact?x=Yes#"), first[1].id);
+  assert.equal(await match("https://url.test/Exact?x=Yes#section"), first[1].id);
+  assert.equal(await match("https://url.test/Exact?x=Yes%23section"), null);
+});
+
 test("concurrent errors share one index and changing a source removes stale evidence", async () => {
   const {match, reads, replace, first} = setup();
   const prior = await Promise.all(Array.from({length: 100}, () => match("https://cdn.feed.test/")));

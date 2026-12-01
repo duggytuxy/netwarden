@@ -392,10 +392,13 @@ async function handle(message, source) {
       const restore = source.topLevelWebDocument && current.settings.enabled ?
         badges.restore(source.tabId).catch(() => {}) : undefined;
       await Promise.all([update(current, null, source.initiator), restore]);
+      // Most frames have already read settings locally. Avoid serializing both
+      // domain lists a second time when they only need registration and cached hosts.
+      const result = message.includeSettings === false ? { ok: true } : { ok: true, settings: current.settings };
       if (current.settings.enabled && source.topLevelWebDocument && source.initiator && !source.incognito) {
-        return { ok: true, settings: current.settings, autoNavigation: await automaticBlocks.projection(current.catalog.version) };
+        result.autoNavigation = await automaticBlocks.projection(current.catalog.version);
       }
-      break;
+      return result;
     }
     case "enableProtection":
       if (!source.mail || !current.settings.webmailPrompt) return { ok: false, error: "notAllowed" };
@@ -483,7 +486,27 @@ function reconcile() {
   }).then(() => feedRefresh.run()).catch(() => { /* The next alarm retries reconciliation. */ });
 }
 
-chrome.runtime.onInstalled.addListener(reconcile);
+async function restoreOpenDocuments() {
+  const [guard] = chrome.runtime.getManifest().content_scripts;
+  const tabs = await chrome.tabs.query({ url: guard.matches, discarded: false });
+  // Frozen documents may resume later. Start each tab independently so a closed,
+  // restricted or suspended tab cannot delay the guard in another document.
+  await Promise.allSettled(tabs.filter(tab => Number.isInteger(tab.id) && tab.id >= 0).map(tab =>
+    chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: guard.all_frames },
+      files: guard.js,
+      world: "ISOLATED",
+      injectImmediately: true
+    })
+  ));
+}
+
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  reconcile();
+  if (reason === "update") {
+    void restoreOpenDocuments().catch(() => { /* The browser may already be shutting down. */ });
+  }
+});
 // Some Chromium versions discard alarms on restart. A cold worker can restore
 // the timer from its catalog without downloading anything on a page event.
 void chrome.alarms.get(NetwardenFeedRefresh.alarmName).then(async alarm => {

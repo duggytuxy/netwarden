@@ -26,6 +26,70 @@
   // Flatten whitespace-only and ad-only shells. Any direct text stays in flow.
   const css = slot + ", " + wrappers + ":empty" + collapseSlot + adShell + " { display: contents !important; }";
   let sheet;
+  let stopWatchingFrame;
+  let filterEmbeddedCreative = false;
+
+  const linkedInOrigin = /^https?:\/\/(?:[a-z0-9-]+\.)*linkedin\.com(?::[0-9]+)?$/i;
+  const creative = '#ads-container[data-creative^="urn:li:sponsoredCreative:"]';
+  const card = ".da-card-creative";
+  const spotlightMeta = 'meta[name="adType"][content="spotlight-right-rail"]';
+  const frameMarker = "template[data-netwarden-spotlight]";
+  const hideCreative = creative + ":has(" + card + ")" + collapseSlot;
+  const spotlightRules = hideCreative + "iframe:has(> " + frameMarker + ")" + collapseSlot +
+    ":is(div, aside, section):has(> iframe:only-child > " + frameMarker + ", > " +
+    creative + ":only-child " + card + ") { display: contents !important; }";
+
+  function watchSpotlightFrame(frame) {
+    // Each document owns its marker in the iframe's inert fallback content.
+    // Reusing the frame or retiring an older guard cannot remove a newer marker.
+    const marker = frame.ownerDocument.createElement("template");
+    marker.setAttribute("data-netwarden-spotlight", "");
+    let watchedRoot, watchedHead, watchingCreative;
+    const observer = new MutationObserver(sync);
+    function sync() {
+      const { head, documentElement } = document;
+      const isAd = Boolean(head?.querySelector(spotlightMeta));
+      if (watchingCreative !== isAd || watchedHead !== head || watchedRoot !== documentElement) {
+        observer.disconnect();
+        if (isAd) {
+          observer.observe(document, { subtree: true, childList: true, attributes: true,
+            attributeFilter: ["id", "class", "data-creative", "name", "content"] });
+        } else {
+          // Ordinary LinkedIn frames only need to detect a new or replaced ad
+          // declaration in the head. Changes within their bodies do no work.
+          observer.observe(document, { childList: true });
+          if (documentElement) observer.observe(documentElement, { childList: true });
+          if (head) observer.observe(head, { childList: true, subtree: true, attributes: true,
+            attributeFilter: ["name", "content"] });
+        }
+        watchingCreative = isAd;
+        watchedHead = head;
+        watchedRoot = documentElement;
+      }
+      const container = isAd && document.getElementById("ads-container");
+      if (frame.contentDocument === document && container && container.matches(creative) && container.querySelector(card)) {
+        if (marker.parentNode !== frame) frame.append(marker);
+      } else {
+        marker.remove();
+      }
+    }
+    function start() {
+      watchingCreative = undefined;
+      sync();
+    }
+    function pause() {
+      observer.disconnect();
+      marker.remove();
+    }
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", start);
+    start();
+    return () => {
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("pageshow", start);
+      pause();
+    };
+  }
 
   function siteRules(host) {
     switch (host) {
@@ -71,13 +135,27 @@
     if (!active && !sheet) return;
     const installed = document.adoptedStyleSheets;
     if (active) {
-      if (!sheet) {
-        sheet = new CSSStyleSheet();
-        // Use the document's own hostname. An inherited frame or <base> cannot opt into a site's rules.
-        sheet.replaceSync(css + siteRules(location.hostname));
+      // Chromium supplies these origins even for same-origin srcdoc documents.
+      // A page-controlled base URL cannot opt into LinkedIn's rules.
+      const linkedIn = linkedInOrigin.test(globalThis.origin);
+      const parentOrigin = location.ancestorOrigins?.[0];
+      const filterEmbedded = !linkedIn && linkedInOrigin.test(parentOrigin) &&
+        globalThis.NetwardenPolicy.evaluate(settings, parentOrigin, parentOrigin, hostRules).reason !== "allowlist";
+      if (!sheet || filterEmbeddedCreative !== filterEmbedded) {
+        sheet ??= new CSSStyleSheet();
+        filterEmbeddedCreative = filterEmbedded;
+        let extra = "";
+        if (linkedIn) extra = spotlightRules;
+        if (filterEmbedded) extra = ":root:has(> head > " + spotlightMeta + ") " + hideCreative;
+        sheet.replaceSync(css + siteRules(location.hostname) + extra);
+        if (linkedIn && window.frameElement?.localName === "iframe") {
+          stopWatchingFrame = watchSpotlightFrame(window.frameElement);
+        }
       }
       if (!installed.includes(sheet)) document.adoptedStyleSheets = [...installed, sheet];
     } else {
+      stopWatchingFrame?.();
+      stopWatchingFrame = undefined;
       document.adoptedStyleSheets = installed.filter(item => item !== sheet);
       sheet = undefined;
     }

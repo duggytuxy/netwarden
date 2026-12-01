@@ -33,7 +33,8 @@ test("host entries canonicalize DNS names, IDNs and IP literals", () => {
   const cases = [
     [" Mail.Example.test. ", "mail.example.test"], ["localhost", "localhost"],
     ["bücher.example", "xn--bcher-kva.example"], ["[2001:0db8::1]", "[2001:db8::1]"],
-    ["127.0.0.1", "127.0.0.1"]
+    ["127.0.0.1", "127.0.0.1"], ["xn--bcher-kva.example", "xn--bcher-kva.example"],
+    ["1-a.2b.us-east-1.example", "1-a.2b.us-east-1.example"]
   ];
   for (const [input, expected] of cases) assert.equal(normalizeHost(input), expected, input);
 });
@@ -43,7 +44,9 @@ test("hostname entry rejects URLs, empty labels, wildcards, credentials and ambi
     "https://example.test", "safe.test/path", "example.test:443", "*.example.test",
     "-", ".test", "double..test", "example.test..", "test%2eexample", "user@example.test",
     "0x7f000001", "127.1", "0177.0.0.1", "[::1]:443", "127.0.0.1?q",
-    "a".repeat(64) + ".test", "name\\path", "a\u0000b", null
+    "a".repeat(64) + ".test", "a.0xff", "1.0xaa", "first-.example", "-first.example",
+    ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(63)].join("."),
+    "name\\path", "a\u0000b", null
   ]) assert.equal(normalizeHost(input), null, String(input));
 });
 

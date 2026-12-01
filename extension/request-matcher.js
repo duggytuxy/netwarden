@@ -11,20 +11,29 @@ globalThis.NetwardenRequestMatcher = (() => {
   let indexedVersion;
   let feedIndex;
 
-  function* suffixes(host) {
+  function hostSuffixes(host) {
+    const suffixes = [];
     while (host) {
-      yield host;
-      const dot = host.indexOf(".");
-      if (dot === -1) return;
+      suffixes.push(host);
+      // Keep the full host for first-party checks. Imported and manual DNS
+      // keys fit in 253 characters, even if a URL contains a much longer host.
+      const dot = host.indexOf(".", host.length - 254);
+      if (dot === -1) break;
       host = host.slice(dot + 1);
     }
+    return suffixes;
   }
 
-  function includesDomain(domains, host) {
-    for (const suffix of suffixes(host)) {
+  function includesDomain(domains, suffixes) {
+    for (const suffix of suffixes) {
       if (domains.has(suffix)) return true;
     }
     return false;
+  }
+
+  function lastTwoLabels(host) {
+    const lastDot = host.lastIndexOf(".");
+    return lastDot < 1 ? host : host.slice(host.lastIndexOf(".", lastDot - 1) + 1);
   }
 
   function definitelyThirdParty(source, host) {
@@ -33,7 +42,7 @@ globalThis.NetwardenRequestMatcher = (() => {
     // The local observer does not have Chromium's private/public suffix database.
     // Two distinct last-two-label suffixes prove distinct sites. A shared suffix
     // such as co.uk can cover two sites, so defer ambiguous cases to native DNR.
-    return source.split(".").slice(-2).join(".") !== host.split(".").slice(-2).join(".");
+    return lastTwoLabels(source) !== lastTwoLabels(host);
   }
 
   function compileCore(rule) {
@@ -50,13 +59,13 @@ globalThis.NetwardenRequestMatcher = (() => {
     const excluded = c.excludedInitiatorDomains && new Set(c.excludedInitiatorDomains);
     const regex = c.regexFilter && new RegExp(c.regexFilter, c.isUrlFilterCaseSensitive ? "" : "i");
     if (c.urlFilter && c.urlFilter !== "||facebook.com/tr^") return uncertain;
-    return (details, url, host, initiator) => {
+    return (details, url, requestSuffixes, initiatorSuffixes) => {
       if (types && !types.has(details.type)) return false;
-      if (domains && !includesDomain(domains, host)) return false;
-      if (exceptions && includesDomain(exceptions, host)) return false;
-      if (sources && !includesDomain(sources, initiator)) return false;
-      if (excluded && includesDomain(excluded, initiator)) return false;
-      if (c.domainType && !definitelyThirdParty(initiator, host)) return false;
+      if (domains && !includesDomain(domains, requestSuffixes)) return false;
+      if (exceptions && includesDomain(exceptions, requestSuffixes)) return false;
+      if (sources && !includesDomain(sources, initiatorSuffixes)) return false;
+      if (excluded && includesDomain(excluded, initiatorSuffixes)) return false;
+      if (c.domainType && !definitelyThirdParty(initiatorSuffixes[0], requestSuffixes[0])) return false;
       if (regex && !regex.test(url.href)) return false;
       if (c.urlFilter) {
         // The fixed domain anchor is immediately followed by /tr. A custom
@@ -104,23 +113,23 @@ globalThis.NetwardenRequestMatcher = (() => {
     return {domains, urls};
   }
 
-  function matchingCandidate(candidate, host, method) {
+  function matchingCandidate(candidate, requestSuffixes, method) {
     if (candidate.methods && !candidate.methods.has(method)) return null;
-    return candidate.excluded.size && includesDomain(candidate.excluded, host) ? null : candidate.id;
+    return candidate.excluded.size && includesDomain(candidate.excluded, requestSuffixes) ? null : candidate.id;
   }
 
-  function matchFeed(index, url, host, method) {
+  function matchFeed(index, url, requestSuffixes, method) {
     // When both scopes match, a verified domain is better cache evidence.
-    for (const suffix of suffixes(host)) {
+    for (const suffix of requestSuffixes) {
       const candidates = index.domains.get(suffix);
       if (!candidates) continue;
       if (Array.isArray(candidates)) {
         for (const candidate of candidates) {
-          const id = matchingCandidate(candidate, host, method);
+          const id = matchingCandidate(candidate, requestSuffixes, method);
           if (id !== null) return id;
         }
       } else {
-        const id = matchingCandidate(candidates, host, method);
+        const id = matchingCandidate(candidates, requestSuffixes, method);
         if (id !== null) return id;
       }
     }
@@ -144,14 +153,17 @@ globalThis.NetwardenRequestMatcher = (() => {
       if (details.initiator && details.initiator !== "null") initiator = new URL(details.initiator).hostname;
     } catch { return null; }
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    url.hash = "";
+    if (url.href.includes("#")) url.hash = "";
     // DNR treats trailing DNS dots differently across URL and domain conditions.
     // Leave those uncommon errors unattributed.
     const host = url.hostname;
     if (host.endsWith(".") || initiator.endsWith(".")) return null;
+    // The core rules and imported sources share the same DNS suffixes for this request.
+    const requestSuffixes = hostSuffixes(host);
+    const initiatorSuffixes = hostSuffixes(initiator);
     let navigationMode = null;
     for (const {rule, matches} of coreFor(current.rules)) {
-      if (!matches(details, url, host, initiator)) continue;
+      if (!matches(details, url, requestSuffixes, initiatorSuffixes)) continue;
       if (rule.action.type === "allow") return null;
       if (rule.action.type !== "block") continue;
       if (rule.priority >= 2) return rule.id;
@@ -175,7 +187,7 @@ globalThis.NetwardenRequestMatcher = (() => {
     }
     const raw = details.method?.toLowerCase();
     const method = raw && (knownMethods.has(raw) ? raw : "other");
-    return matchFeed(index, url, host, method) ?? navigationMode;
+    return matchFeed(index, url, requestSuffixes, method) ?? navigationMode;
   }
 
   return Object.freeze({match, clear});

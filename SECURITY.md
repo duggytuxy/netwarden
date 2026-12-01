@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Version 0.1.4 is the current release. Security fixes are maintained in the current development tree.
+Version 0.1.5 is the current release. Security fixes are maintained in the current development tree.
 
 ## Report a vulnerability
 
@@ -13,6 +13,8 @@ Include the affected version, browser version, filter mode, relevant protections
 ## Security by design
 
 Changes to permissions, message handlers, rule precedence, imported syntax or storage receive security review during design and code review before release. Treat imported lists as untrusted data. Review rule updates for accidental scope expansion, cross-source exception leakage and recovery after failed imports. Keep cosmetic selectors narrow enough to preserve ordinary page content. The [coverage and privacy notes](docs/user-guide.md#coverage-and-privacy) describe when the page guard and native network rules take effect.
+
+On extension updates, the service worker uses the `scripting` permission to restore the packaged content scripts to open tabs within the existing HTTP and HTTPS host permissions. Chromium runs the scripts in the extension's isolated world. The update handler does not read form contents, move the caret or navigate tabs. [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 
 ## Filter subscriptions and navigation rules
 

@@ -1,8 +1,13 @@
 (() => {
   "use strict";
 
+  // Static injection and update recovery can reach the same isolated world.
+  const installed = Symbol.for("NETwarden.content");
+  if (globalThis[installed]) return;
+
   const policy = globalThis.NetwardenPolicy;
   const i18n = globalThis.NetwardenI18n;
+  const cosmetic = globalThis.NetwardenCosmetic;
   const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
   const observedRoots = new WeakSet();
   const activationByEvent = new WeakMap();
@@ -37,7 +42,7 @@
     clearProjection();
     latestActivation = undefined;
     closeNotice();
-    globalThis.NetwardenCosmetic.apply({ enabled: false }, sourceURL());
+    cosmetic.apply({ enabled: false }, sourceURL());
   }
 
   function hasLiveContext() {
@@ -371,7 +376,7 @@
     settings = policy.normalizeSettings(value);
     hostRules = settings.enabled ? policy.compileHostRules(settings) : undefined;
     ready = true;
-    globalThis.NetwardenCosmetic.apply(settings, sourceURL(), hostRules);
+    cosmetic.apply(settings, sourceURL(), hostRules);
     if (settings.language !== previous.language || settings.enabled !== previous.enabled) closeNotice();
     if (!settings.enabled) {
       latestActivation = undefined;
@@ -387,7 +392,7 @@
     const epoch = registrationEpoch;
     // Register the frame's browser-authenticated initiator with the native navigation rules.
     try {
-      const response = await chrome.runtime.sendMessage({ type: "getSettings" });
+      const response = await chrome.runtime.sendMessage({ type: "getSettings", includeSettings: recoverSettings });
       if (!hasLiveContext()) return;
       if (recoverSettings && response?.ok && revision === before) applySettings(response.settings);
       if (response?.ok && settings.enabled && epoch === registrationEpoch && canReceiveProjection()) {
@@ -415,6 +420,7 @@
     }
   }
 
+  globalThis[installed] = true;
   for (const type of activationEvents) window.addEventListener(type, guard, capture);
   window.addEventListener("keyup", event => {
     if (event.isTrusted && latestActivation?.key === event.key && latestActivation.targets.has(event.target)) {

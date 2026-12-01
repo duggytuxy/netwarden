@@ -92,6 +92,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
         onChange({ settings: { newValue: settings } }, "local");
       }
       if (messages.length === 1 && initialReply) return initialReply;
+      if (message.type === "getSettings" && message.includeSettings === false) return { ok: true, autoNavigation };
       return { ok: true, settings, autoNavigation };
     } }
   };
@@ -99,7 +100,10 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     Date: class extends Date { static now() { return clock.now; } },
     HTMLElement: Element, Element, ShadowRoot, HTMLFormElement,
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout: () => 1, clearTimeout() {} });
-  for (const script of files) vm.runInContext(script, context);
+  function inject() {
+    for (const script of files) vm.runInContext(script, context);
+  }
+  inject();
 
   function make(tag, attributes = {}) {
     const Constructor = tag === "form" ? HTMLFormElement : Element;
@@ -110,7 +114,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   function activate(type, path, extra = {}) {
     return window.emit(type, { target: path[0], composedPath: () => path, ...extra });
   }
-  return { document, window, chrome, make, activate, messages, payloads, clock,
+  return { document, window, chrome, make, activate, inject, messages, payloads, clock,
     project(value) {
       autoNavigation = value;
       onChange({ autoNavigation: { newValue: value } }, "local");
@@ -122,6 +126,27 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     notice: () => document.documentElement.children.at(-1)
   };
 }
+
+test("overlapping injections register one guard and keep ownership of its cosmetic sheet", async () => {
+  const p = page();
+  p.inject();
+  await settle();
+  assert.deepEqual(p.messages, ["getSettings"]);
+  const [sheet] = p.document.adoptedStyleSheets;
+  assert.ok(sheet);
+  p.inject();
+  await settle();
+  assert.equal(p.window.listeners.get("click").length, 1);
+  assert.deepEqual(p.messages, ["getSettings"]);
+  p.change({ mode: "all" });
+  assert.deepEqual([...p.document.adoptedStyleSheets], [sheet]);
+  const link = p.make("a", { href: "/local" });
+  assert.ok(p.activate("click", [link], { isTrusted: true, button: 0 }).defaultPrevented);
+  assert.deepEqual(p.messages, ["getSettings", "blockedInteraction"]);
+  p.change({ enabled: false });
+  assert.equal(p.document.adoptedStyleSheets.length, 0);
+  assert.equal(p.activate("click", [link]).defaultPrevented, false);
+});
 
 test("capture handles dynamically added, nested and explicit button links", async () => {
   const p = page();
@@ -499,6 +524,19 @@ test("standby pages leave the worker asleep and restored active pages register a
   p.window.emit("pageshow", { persisted: true });
   await settle();
   assert.deepEqual(p.messages, ["getSettings", "getSettings"]);
+});
+
+test("page registration requests settings only when its local read fails", async () => {
+  const normal = page();
+  await settle();
+  assert.equal(normal.payloads[0].includeSettings, false);
+  const storageRead = Promise.withResolvers();
+  const recovered = page({ storageRead: storageRead.promise });
+  storageRead.reject(new Error("Local storage unavailable"));
+  await settle();
+  assert.equal(recovered.payloads[0].includeSettings, true);
+  const link = recovered.make("a", { href: "https://other.example/" });
+  assert.equal(recovered.activate("click", [link]).defaultPrevented, true);
 });
 
 test("only trusted activation in a recognized top-level mailbox enables protection", async () => {
