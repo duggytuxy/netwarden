@@ -12,10 +12,14 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 class EventSource {
   listeners = new Map();
-  addEventListener(type, handler) {
+  addEventListener(type, handler, options) {
+    if (options?.signal?.aborted) return;
     const listeners = this.listeners.get(type) ?? [];
     listeners.push(handler);
     this.listeners.set(type, listeners);
+    options?.signal?.addEventListener("abort", () => {
+      listeners.splice(listeners.indexOf(handler), 1);
+    }, { once: true });
   }
   emit(type, extra = {}) {
     const event = {
@@ -80,7 +84,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
         : { settings: storageRead ? await storageRead : settings } },
       onChanged: { addListener: listener => { onChange = listener; } }
     },
-    runtime: { async sendMessage(message) {
+    runtime: { id: "cabfdgebfbmllpfkbnjebfggmgidngkp", async sendMessage(message) {
       messages.push(message.type);
       payloads.push(message);
       if (message.type === "enableProtection") {
@@ -91,7 +95,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
       return { ok: true, settings, autoNavigation };
     } }
   };
-  const context = vm.createContext({ window, document, location: new URL(url), chrome, origin, URL,
+  const context = vm.createContext({ window, document, location: new URL(url), chrome, origin, URL, AbortController,
     Date: class extends Date { static now() { return clock.now; } },
     HTMLElement: Element, Element, ShadowRoot, HTMLFormElement,
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout: () => 1, clearTimeout() {} });
@@ -431,6 +435,37 @@ test("recognizes retargeted activation inside a closed shadow root during captur
   assert.equal(p.activate("click", [host]).stopped, false);
   const inside = shadow.emit("click", { target: link, composedPath: () => [link, shadow, host] });
   assert.equal(inside.defaultPrevented, true);
+});
+
+test("an invalidated extension context retires its page and closed-root guards", async () => {
+  for (const idCleared of [true, false]) {
+    const p = page();
+    await settle();
+    const host = p.make("div");
+    const shadow = host.attachShadow({ mode: "closed" });
+    const link = p.make("a", { href: "https://other.example/" });
+    const inside = () => shadow.emit("click", { target: link, composedPath: () => [link, shadow, host] });
+    p.activate("click", [host]);
+    assert.ok(inside().defaultPrevented);
+
+    if (idCleared) delete p.chrome.runtime.id;
+    p.chrome.dom.openOrClosedShadowRoot = () => { throw new Error("Extension context invalidated."); };
+    p.chrome.storage.local.get = () => { throw new Error("Extension context invalidated."); };
+    assert.equal(p.activate("click", [host]).defaultPrevented, false);
+    assert.equal(inside().defaultPrevented, false);
+    assert.equal(p.activate("click", [link]).defaultPrevented, false);
+    p.window.emit("pageshow", { persisted: true });
+    await settle();
+    assert.deepEqual(p.messages, ["getSettings"]);
+  }
+});
+
+test("ordinary links are still guarded when the live context lacks the shadow DOM API", async () => {
+  const p = page();
+  await settle();
+  delete p.chrome.dom;
+  assert.ok(p.activate("click", [p.make("a", { href: "https://other.example/" })]).defaultPrevented);
+  assert.equal(p.activate("click", [p.make("a", { href: "/local" })]).defaultPrevented, false);
 });
 
 test("uses the inherited origin in srcdoc frames independently of their base URL", async () => {

@@ -7,6 +7,8 @@
   const observedRoots = new WeakSet();
   const activationByEvent = new WeakMap();
   const activationEvents = ["click", "auxclick", "keydown", "contextmenu", "dragstart", "submit"];
+  const lifetime = new AbortController();
+  const capture = { capture: true, signal: lifetime.signal };
   let settings = policy.defaults();
   let hostRules;
   let revision = 0;
@@ -26,6 +28,25 @@
     if (location.protocol === "http:" || location.protocol === "https:") return location;
     // For inherited frames, a page-controlled <base> must never determine the source origin.
     return globalThis.origin === "null" ? location.href : globalThis.origin;
+  }
+
+  function retireDocument() {
+    if (lifetime.signal.aborted) return;
+    lifetime.abort();
+    revision++;
+    clearProjection();
+    latestActivation = undefined;
+    closeNotice();
+    globalThis.NetwardenCosmetic.apply({ enabled: false }, sourceURL());
+  }
+
+  function hasLiveContext() {
+    if (lifetime.signal.aborted) return false;
+    try {
+      if (chrome.runtime?.id) return true;
+    } catch { /* Chromium can invalidate the bindings while the document stays open. */ }
+    retireDocument();
+    return false;
   }
 
   function canReceiveProjection() {
@@ -108,12 +129,12 @@
   }
 
   function observeShadow(root) {
-    if (!root || observedRoots.has(root)) return;
+    if (!(root instanceof ShadowRoot) || observedRoots.has(root)) return;
     observedRoots.add(root);
     // Non-composed submissions stay inside a shadow root. A closed root also hides its inner
     // path until event dispatch reaches that root's own capturing listener.
     for (const type of root.mode === "open" ? ["submit"] : activationEvents) {
-      root.addEventListener(type, guard, true);
+      root.addEventListener(type, guard, capture);
     }
   }
 
@@ -171,11 +192,22 @@
     if (!settings.enabled || !event.cancelable) return;
     if (event.type === "keydown" && (event.isComposing || !["Enter", " "].includes(event.key))) return;
     if (event.type === "auxclick" && event.button !== 1) return;
+    if (!hasLiveContext()) return;
     const path = event.composedPath();
     if (path[0] === notice) return;
 
     if (path[0] instanceof HTMLElement) {
-      observeShadow(chrome.dom.openOrClosedShadowRoot(path[0]));
+      let root;
+      try {
+        root = chrome.dom?.openOrClosedShadowRoot?.(path[0]);
+      } catch (error) {
+        if (error?.message?.includes("Extension context invalidated")) {
+          retireDocument();
+          return;
+        }
+        // A live document can still check its visible event path and open root.
+      }
+      observeShadow(root === undefined ? path[0].shadowRoot : root);
     }
     for (const node of path) {
       if (node instanceof ShadowRoot) observeShadow(node);
@@ -265,15 +297,15 @@
       enable.textContent = t("enable");
       enable.addEventListener("click", async (event) => {
         event.stopPropagation();
-        if (!event.isTrusted || enable.disabled || notice !== host) return;
+        if (!event.isTrusted || enable.disabled || notice !== host || !hasLiveContext()) return;
         enable.disabled = true;
         const before = revision;
         try {
           const response = await chrome.runtime.sendMessage({ type: "enableProtection" });
           if (!response?.ok) throw new Error("Activation failed");
-          if (revision === before) applySettings(response.settings);
+          if (revision === before && hasLiveContext()) applySettings(response.settings);
         } catch {
-          body.textContent = t("updateError");
+          if (hasLiveContext()) body.textContent = t("updateError");
         } finally {
           enable.disabled = false;
         }
@@ -302,6 +334,7 @@
   }
 
   function refreshMailNotice() {
+    if (!hasLiveContext()) return;
     const shouldShow = ready && !settings.enabled && settings.webmailPrompt && !mailDismissed
       && window === window.top && policy.isWebmail(location.href);
     if (shouldShow && !notice) showNotice("webmail");
@@ -348,11 +381,14 @@
     refreshMailNotice();
   }
 
-  function registerDocument(recoverSettings = false) {
+  async function registerDocument(recoverSettings = false) {
+    if (!hasLiveContext()) return;
     const before = revision;
     const epoch = registrationEpoch;
     // Register the frame's browser-authenticated initiator with the native navigation rules.
-    chrome.runtime.sendMessage({ type: "getSettings" }).then(async (response) => {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: "getSettings" });
+      if (!hasLiveContext()) return;
       if (recoverSettings && response?.ok && revision === before) applySettings(response.settings);
       if (response?.ok && settings.enabled && epoch === registrationEpoch && canReceiveProjection()) {
         registered = acceptProjection(response.autoNavigation);
@@ -363,29 +399,31 @@
           if (registered && epoch === registrationEpoch) acceptProjection(current.autoNavigation);
         }
       }
-    }).catch(() => {});
+    } catch { /* The worker or the extension may have stopped. */ }
   }
 
-  function loadSettings() {
+  async function loadSettings() {
+    if (!hasLiveContext()) return;
     const before = revision;
-    chrome.storage.local.get("settings").then(({ settings: value }) => {
-      if (revision !== before) return;
+    try {
+      const { settings: value } = await chrome.storage.local.get("settings");
+      if (revision !== before || !hasLiveContext()) return;
       applySettings(value);
       if (settings.enabled) registerDocument();
-    }).catch(() => {
+    } catch {
       if (revision === before) registerDocument(true);
-    });
+    }
   }
 
-  for (const type of activationEvents) window.addEventListener(type, guard, true);
+  for (const type of activationEvents) window.addEventListener(type, guard, capture);
   window.addEventListener("keyup", event => {
     if (event.isTrusted && latestActivation?.key === event.key && latestActivation.targets.has(event.target)) {
       // Space activates buttons on release, including after a long key press.
       latestActivation.at = event.timeStamp;
     }
-  }, true);
+  }, capture);
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
+    if (area !== "local" || !hasLiveContext()) return;
     if (Object.hasOwn(changes, "settings")) {
       const wasEnabled = settings.enabled;
       revision++;
@@ -407,10 +445,10 @@
       clearProjection();
       loadSettings();
     }
-  });
+  }, { signal: lifetime.signal });
   if (window === window.top) {
-    document.addEventListener("DOMContentLoaded", refreshMailNotice, { once: true });
-    window.navigation?.addEventListener("navigatesuccess", refreshMailNotice);
+    document.addEventListener("DOMContentLoaded", refreshMailNotice, { once: true, signal: lifetime.signal });
+    window.navigation?.addEventListener("navigatesuccess", refreshMailNotice, { signal: lifetime.signal });
   }
   loadSettings();
 })();

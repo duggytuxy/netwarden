@@ -80,6 +80,7 @@
     localize();
     updateDirtyState();
     form.hidden = false;
+    save.hidden = false;
     loadStatus.hidden = true;
   }
 

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 // The debugging pipe stays private to this process. No debugging port is opened.
@@ -9,6 +9,7 @@ export function launchChromium(args, env = process.env) {
   });
   const exited = once(child, "close").catch(() => {});
   const pending = new Map();
+  const events = new EventEmitter();
   let nextId = 0;
   let buffer = "";
   let log = "";
@@ -30,6 +31,10 @@ export function launchChromium(args, env = process.env) {
     while ((end = buffer.indexOf("\0")) >= 0) {
       const packet = JSON.parse(buffer.slice(0, end));
       buffer = buffer.slice(end + 1);
+      if (packet.method) {
+        events.emit(packet.sessionId + ":" + packet.method, packet.params);
+        continue;
+      }
       const waiter = pending.get(packet.id);
       if (!waiter) continue;
       pending.delete(packet.id);
@@ -57,6 +62,11 @@ export function launchChromium(args, env = process.env) {
   async function page(targetId) {
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
+    function on(method, listener) {
+      const event = sessionId + ":" + method;
+      events.on(event, listener);
+      return () => events.off(event, listener);
+    }
 
     async function evaluate(expression) {
       const { result, exceptionDetails } = await call("Runtime.evaluate", {
@@ -83,7 +93,7 @@ export function launchChromium(args, env = process.env) {
     }
 
     const close = () => send("Target.closeTarget", { targetId });
-    return { call, evaluate, click, clickAt, close };
+    return { call, evaluate, click, clickAt, close, on };
   }
 
   async function close() {
