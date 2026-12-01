@@ -44,8 +44,8 @@ lines = [
     "The full analyzer output, findings, controls and collection limitations are in `report.json`. "
     "The pipeline inventory is in `pipeline.json` and `cyclonedx.json`. "
     "Machine-readable findings are in `findings.sarif`. "
-    "The Agent receives `agent-payload.json`, with the full verified Git revision in `headCommitSha`. "
-    "An accepted POST records its HTTP status and revision in `agent-acceptance.json`.", "",
+    "The optional Agent export sends `agent-payload.json` with the full verified Git revision. "
+    "Its HTTP status, acceptance or rejection and any diagnostic are in `agent-delivery.json`.", "",
     "## Controls", "",
     "| Control | Collection | Reported issues |", "| --- | --- | ---: |",
 ]
@@ -56,6 +56,12 @@ for key, result in sorted(report.items()):
     issues = result.get("issues")
     count = len(issues) if isinstance(issues, list) else "See JSON"
     lines.append(f"| `{key}` | {state} | {count} |")
+
+delivery_path = folder / "agent-delivery.json"
+if delivery_path.exists():
+    delivery = json.loads(delivery_path.read_bytes())
+    outcome = "Accepted" if delivery["accepted"] else "Rejected"
+    lines.extend(["", f"**Plumber Agent delivery** {outcome} (HTTP {delivery['httpStatus']})."])
 
 lines.extend(["", "## Verify", "",
               "Run `sha256sum -c SHA256SUMS` from the extracted bundle. "
