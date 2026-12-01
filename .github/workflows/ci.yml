@@ -28,10 +28,21 @@ jobs:
         run: |
           python3 scripts/package.py
           python3 .github/scripts/verify-package.py
+      - name: Install Chrome for Testing
+        env:
+          CHROME_VERSION: '158.0.8127.88'
+          CHROME_SHA256: 59e3b43f8b3aaa292238fbdcfb36a93127debd53e212510dcdc2cc8812b4b57e
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --proto '=https' --fail --silent --show-error --retry 3 \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip" \
+            --output chrome-linux64.zip
+          echo "$CHROME_SHA256  chrome-linux64.zip" | sha256sum --check
+          unzip -q chrome-linux64.zip
+          ./chrome-linux64/chrome --version
       - name: Run browser tests
         env:
-          CHROMIUM: /usr/bin/chromium
-          CHROME_DEVEL_SANDBOX: /opt/google/chrome/chrome-sandbox
+          CHROMIUM: ${{ runner.temp }}/chrome-linux64/chrome
         run: |
           sudo locale-gen fr_FR.UTF-8
           node --test tests/chromium.mjs
