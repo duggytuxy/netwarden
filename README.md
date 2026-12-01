@@ -9,7 +9,7 @@
 [![Plumber pipeline on main](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml?query=branch%3Amain)
 [![CI on main](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml?query=branch%3Amain)
 
-NETwarden is a Manifest V3 firewall for Chrome, Chromium and compatible desktop browsers. It can stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. The interface is available in English, French, Italian and Spanish.
+NETwarden is a mini firewall for Chrome, Chromium and compatible desktop browsers. It uses Manifest V3 to stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. The interface is available in English, French, Italian and Spanish.
 
 When Google removed the original uBlock Origin from the Chrome Web Store as part of the Manifest V2 phase-out, I decided to build my own little tool. I wanted to stop a suspicious link before it took me out of my inbox. [Chrome's Manifest V2 timeline](https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline) · [uBlock Origin](https://github.com/gorhill/uBlock)
 
