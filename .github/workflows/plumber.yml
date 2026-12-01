@@ -57,12 +57,7 @@ jobs:
               --header 'Content-Type: application/json' --data-binary @plumber-evidence/agent-payload.json \
               --output "$RUNNER_TEMP/plumber-agent-response" --write-out '%{http_code}' \
               "$audience/github.com/duggytuxy/netwarden")
-          if [[ $status != 2?? ]]; then
-            echo "Plumber Agent rejected the payload (HTTP $status)." >&2
-            exit 1
-          fi
-          jq -n --argjson status "$status" --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
-            '{httpStatus:$status, commit:$commit, ref:$ref}' > plumber-evidence/agent-acceptance.json
+          python3 .github/scripts/plumber-delivery.py "$status" "$RUNNER_TEMP/plumber-agent-response"
       - name: Summarize and validate the evidence
         if: ${{ !cancelled() && hashFiles('plumber-evidence/report.json') != '' }}
         run: python3 .github/scripts/plumber-evidence.py
