@@ -15,6 +15,7 @@ globalThis.NetwardenProtectionRules = (() => {
     "googlesyndication.com", "googletagservices.com", "pixel.rubiconproject.com",
     "script.hotjar.com", "snap.licdn.com", "static.hotjar.com"
   ];
+  const videoSites = ["youporn.com", "you-porn.com"];
 
   function build(settings) {
     const rules = [];
@@ -37,9 +38,13 @@ globalThis.NetwardenProtectionRules = (() => {
           regexFilter: "^https?://[^/]+/(pagead/|api/stats/ads([/?]|$)|youtubei/v1/player/ad_break([/?]|$))" }
       }, {
         id: 55, priority: 2, action: { type: "block" },
-        condition: { initiatorDomains: ["youporn.com"], resourceTypes,
+        condition: { initiatorDomains: videoSites, resourceTypes,
           requestDomains: ["trafficjunky.net", "trafficjunky.com", "adtng.com", "exoclick.com", "exosrv.com", "juicyads.com"],
           regexFilter: "^https?://" }
+      }, {
+        id: 58, priority: 2, action: { type: "block" },
+        condition: { requestDomains: videoSites, resourceTypes: ["main_frame", ...resourceTypes],
+          regexFilter: "^https?://[^/?#]+/_xa/ads(_batch)?/?([?]|$)", isUrlFilterCaseSensitive: true }
       });
     }
     if (settings.blockDeceptive) {

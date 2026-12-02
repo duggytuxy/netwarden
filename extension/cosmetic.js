@@ -159,7 +159,7 @@
   }
 
   function siteRules(host) {
-    switch (host) {
+    switch (/(^|\.)you-?porn\.com$/.test(host) ? "youporn.com" : host) {
       case "youtube.com":
       case "www.youtube.com":
       case "m.youtube.com": {
@@ -169,12 +169,21 @@
           card + ":has(> " + ad + ":only-child), " +
           card + ":has(> #content:only-child > " + ad + ":only-child)" + hide;
       }
-      case "youporn.com":
-      case "www.youporn.com": {
-        const ad = ':is(iframe[title="advertisement" i], div[id^="ts_ad_native_"], div[data-ad-zone])';
-        const adPanel = "aside:has(> a.ad-remove):not(:has(> :not(a.ad-remove, " + ad + ")))";
-        return ad + ", " + adPanel + ", " +
-          wrappers + ":has(> " + ad + ":only-child)" + hide;
+      case "youporn.com": {
+        const ad = ':is(iframe[title="advertisement" i], div[id^="ts_ad_native_"], div[data-ad-zone], ' +
+          'ins.adsbytrafficjunky, ins[data-spot-id][data-site-id])';
+        const other = ":not(" + ad + ", script, template)";
+        // Native tiles, side rails and footer reservations rotate their classes.
+        // Flatten only shells with explicit ad children, preserving any direct text.
+        const shell = ":is(div, aside):has(> " + ad + "):not(:has(> " + other + "))";
+        const nestedShell = ":is(div, aside):has(> div:only-child > " + ad + "):not(:has(> div > " + other + "))";
+        const adPanel = "aside:has(> a.ad-remove):not(:has(> :not(a.ad-remove, " + ad + ", script, template)))";
+        const paidTab = "li.js_paidTab:has(> a.js_tracking-link)";
+        const paidLink = "a:is(.js_tracking-link, .tabs_addon)";
+        const paidShell = paidTab + ":not(:has(> :not(" + paidLink + ", script, template)))";
+        const adWrapper = wrappers + ":has(> " + ad + ":only-child)";
+        return [ad, adPanel + " > a.ad-remove", paidTab + " > " + paidLink].join(", ") + collapseSlot +
+          [shell, nestedShell, adPanel, paidShell, adWrapper].join(", ") + " { display: contents !important; }";
       }
       default:
         return "";

@@ -40,6 +40,8 @@ async function localServer(temp) {
   const cert = await readFile(certFile);
   const der = new X509Certificate(cert).publicKey.export({ type: "spki", format: "der" });
   const spki = createHash("sha256").update(der).digest("base64");
+  // One second of locally generated black VP8 video, playable by Chromium.
+  const clip = await readFile(new URL("./fixtures/blank.webm", import.meta.url));
   const feeds = new Map();
   const files = [
     ["hagezi", "/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt"],
@@ -60,6 +62,11 @@ async function localServer(temp) {
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     hits.push({ host: req.headers.host, path: req.url });
     if (subscription.respond(req, res)) return;
+    if (req.url === "/media/blank.webm") {
+      res.writeHead(200, { "content-type": "video/webm", "content-length": clip.length });
+      res.end(clip);
+      return;
+    }
     if (foreignProfileAds.has(req.url)) {
       res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
       res.end(foreignProfileAds.get(req.url));
@@ -128,7 +135,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const site = await localServer(temp);
     server = site.server;
     const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
-      "www.linkedin.com", "www.youtube.com", "www.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", embeddedFixture, idnFixture]
+      "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", embeddedFixture, idnFixture]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
     // Chromium requires Developer mode to reload a command-line unpacked extension.
@@ -565,6 +572,46 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         assert.equal(await request(linkedin, "/li/tscp/sct?allowlist-test"), true);
       } finally { await linkedin.close(); }
       await set({ allowlist: [], cosmeticFiltering: true });
+    });
+
+    await t.test("first-party pre-roll and batch requests are blocked while a video plays", async () => {
+      const host = "fr.youporn.com";
+      await set({ enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [] });
+      const tab = await open("https://" + host + "/watch/local");
+      try {
+        await until("local player page", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+        await tab.call("Page.bringToFront");
+        const tabId = await popup.evaluate("chrome.tabs.query({active:true,currentWindow:true}).then(t => t[0].id)");
+        const request = path => tab.evaluate("fetch(" + JSON.stringify(path) + ",{cache:'no-store'}).then(r=>r.ok,()=>false)");
+        for (const path of ["/_xa/ads?placement=pre", "/_xa/ads_batch?slots=two"]) {
+          assert.equal(await request(path), false);
+          assert.ok(!site.hits.some(hit => hit.host === host && hit.path === path));
+        }
+        await until("both first-party ad requests are counted", async () =>
+          await popup.evaluate("chrome.action.getBadgeText({tabId:" + tabId + "})") === "2");
+        assert.equal(await request("/_xa/ads-info"), true);
+        assert.equal(await request("/_xa/tabinfo"), true);
+        await tab.evaluate(`(() => {
+          const video = document.createElement('video');
+          video.controls = true;
+          video.muted = true;
+          video.src = '/media/blank.webm';
+          document.body.append(video);
+          return video.play();
+        })()`);
+        await until("a visible player decodes a frame and advances", () => tab.evaluate(
+          "Array.from(document.querySelectorAll('video')).some(v => v.controls && v.videoWidth === 16 && v.currentTime > 0 && v.getBoundingClientRect().height > 0)"));
+        assert.ok(site.hits.some(hit => hit.host === host && hit.path === "/media/blank.webm"));
+        const { entries } = await options.evaluate("chrome.runtime.sendMessage({type:'getAutoBlocks'})");
+        assert.ok(!entries.some(entry => entry.host === host));
+        await set({ allowlist: [host] });
+        assert.equal(await request("/_xa/ads_batch?excepted"), true);
+        await set({ allowlist: [], blockResources: false });
+        assert.equal(await request("/_xa/ads?disabled"), true);
+      } finally {
+        await tab.close();
+        await set({ allowlist: [], blockResources: true });
+      }
     });
 
     await t.test("native lookalike rules block address-bar visits before loading and respect an explicit allow", async () => {

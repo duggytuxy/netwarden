@@ -171,6 +171,8 @@ test("site ad observations and threat matches remain local evidence without doma
   assert.equal(await api.recordSiteAd("www.linkedin.com", 1), true);
   assert.equal(await api.recordSiteAd("www.linkedin.com", 1), false);
   for (const id of [53, 54, 55, 56, 57]) await record(id, "https://rule" + id + ".test/path");
+  // A first-party ad fetch is counted without caching the site's playback hostname.
+  assert.equal(await record(58, "https://video.test/_xa/ads_batch", "xmlhttprequest"), false);
   assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "ad", "ad", "ad", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
 });

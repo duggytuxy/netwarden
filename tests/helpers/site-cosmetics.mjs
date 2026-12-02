@@ -51,14 +51,31 @@ const fixtures = [
       '<div class="ad-container" id="slot"><div data-ad-zone="local">Ad</div></div>' +
       '<aside id="panel"><a class="ad-remove">Ad settings</a><div data-ad-zone="sample">Ad</div></aside>' +
       '<aside id="mixed"><a class="ad-remove">Ad settings</a><a href="/content" id="ordinary">Page</a></aside>' +
-      '<div id="ts_ad_native_sample">Sponsored placement</div>',
-    hidden: ["slot", "panel", "ts_ad_native_sample"], visible: ["player", "mixed", "ordinary"]
+      '<div id="ts_ad_native_sample">Sponsored placement</div>' +
+      '<div class="playWrapper"><div id="videoWrapper"><video controls></video></div>' +
+      '<div id="beside-player"><ins class="adsbytrafficjunky">Sponsor</ins></div></div>' +
+      '<div id="rail"><div class="top_bottom_wrapper"><ins data-spot-id="a" data-site-id="b">Ad one</ins>' +
+      '<ins data-spot-id="c" data-site-id="b">Ad two</ins></div></div>' +
+      '<div class="full-row-thumbs" id="grid"><div class="video-box pc" id="paid-tile">' +
+      '<ins data-spot-id="demo" data-site-id="local">Promotion</ins></div>' +
+      '<article class="video-box pc" id="tile"><a href="/watch/local">Video</a></article></div>' +
+      '<ul><li class="js_paidTab" id="promo"><a class="js_tracking-link">Sponsor</a><a class="tabs_addon">Info</a></li>' +
+      '<li class="js_paidTab" id="menu"><a class="js_tracking-link" id="paid-link">Partner</a><a id="library" href="/browse">Library</a></li></ul>' +
+      '<ins data-spot-id="annotation" id="annotation">Updated description</ins>',
+    hidden: ["slot", "panel", "ts_ad_native_sample", "beside-player", "rail", "paid-tile", "promo", "paid-link"],
+    visible: ["player", "videoWrapper", "grid", "tile", "mixed", "ordinary", "menu", "library", "annotation"]
+  },
+  {
+    host: "fr.youporn.com",
+    markup: '<div id="tile" class="video-box pc"><ins id="inventory" data-spot-id="local" data-site-id="demo">Ad</ins></div>' +
+      '<article id="ordinary" class="video-box pc"><a href="/watch/local">Video</a></article>',
+    hidden: ["tile", "inventory"], visible: ["ordinary"]
   },
   {
     host: "first-load.example",
     markup: '<a href="/li/tscp/sct?sample=1" id="link">Link</a><ytd-ad-slot-renderer id="card">Card</ytd-ad-slot-renderer>' +
-      '<div data-ad-zone="sample" id="zone">Section</div>' + spotlight + workWithUs,
-    hidden: [], visible: ["link", "card", "zone", "ads-container", "wwu-container"]
+      '<div data-ad-zone="sample" id="zone">Section</div><ins data-spot-id="a" data-site-id="b" id="annotation">Update</ins>' + spotlight + workWithUs,
+    hidden: [], visible: ["link", "card", "zone", "annotation", "ads-container", "wwu-container"]
   }
 ];
 
@@ -77,6 +94,16 @@ export async function testSiteCosmetics(open, set) {
         "node => [node.id, node.getClientRects().length > 0]))");
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
+      if (host === "fr.youporn.com") {
+        const height = id => page.evaluate("document.getElementById(" + JSON.stringify(id) + ").getBoundingClientRect().height");
+        await page.evaluate("document.getElementById('tile').insertAdjacentHTML('beforeend', '<a id=\"next\" href=\"/next\">Play next</a>')");
+        await until("a reused tile keeps its new navigation link while the ad stays hidden", async () =>
+          await height("next") > 0 && await height("inventory") === 0);
+        await set({allowlist: [host]});
+        await until("allowlisting restores the ad inventory", async () => await height("inventory") > 0);
+        await set({allowlist: []});
+        await until("removing the exception hides the inventory again", async () => await height("inventory") === 0);
+      }
     } finally {
       await page.close();
     }

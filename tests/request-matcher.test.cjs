@@ -6,12 +6,12 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup() {
+function setup(preferences = {}) {
   const ctx = vm.createContext({URL});
   for (const file of ["threats.js", "policy.js", "protection-rules.js", "import-rules.js", "request-matcher.js"]) {
     vm.runInContext(readFileSync(path.join(__dirname, "../extension", file), "utf8"), ctx, {filename: file});
   }
-  const settings = { ...ctx.NetwardenPolicy.defaults(), enabled: true };
+  const settings = { ...ctx.NetwardenPolicy.defaults(), enabled: true, ...preferences };
   const make = (id, priority, action, condition) => ({id, priority, action: {type: action}, condition});
   const main = ["main_frame"];
   const rules = [
@@ -83,6 +83,25 @@ test("direct navigation enforces explicit blocks while link modes require a regi
   assert.equal(await match("https://sub.source.test/path", {type: "main_frame"}), null);
   assert.equal(await match("https://different.example/path", {type: "main_frame"}), 1);
   assert.equal(await match("https://same.co.uk/path", {type: "main_frame", initiator: "https://other.co.uk"}), null);
+});
+
+test("first-party video ad requests retain endpoint, hostname and settings scope", async () => {
+  const {match} = setup();
+  for (const host of ["www.youporn.com", "you-porn.com"]) {
+    const origin = "https://" + host;
+    for (const path of ["/_xa/ads", "/_xa/ads_batch/?local=1"]) {
+      for (const type of ["xmlhttprequest", "sub_frame", "main_frame"]) {
+        assert.equal(await match(origin + path, {initiator: origin, type}), 58);
+      }
+    }
+    for (const path of ["/_xa/ads_info", "/_xa/ads_batch_old", "/_xa/tabinfo", "/embed/1", "/media/file.mp4?next=/_xa/ads"]) {
+      assert.equal(await match(origin + path, {initiator: origin}), null);
+    }
+    assert.equal(await match("https://static.trafficjunky.com/invocation/popunder/script.js", {initiator: origin, type: "script"}), 55);
+  }
+  assert.equal(await match("https://unrelated.test/_xa/ads"), null);
+  const disabled = setup({blockResources: false});
+  assert.equal(await disabled.match("https://www.youporn.com/_xa/ads"), null);
 });
 
 test("feed evidence enforces per-source exclusions, exact URLs, method and current resource scope", async () => {
