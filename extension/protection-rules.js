@@ -35,7 +35,7 @@ globalThis.NetwardenProtectionRules = (() => {
         id: 54, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["youtube.com", "youtube-nocookie.com", "youtubei.googleapis.com"],
           resourceTypes: ["main_frame", ...resourceTypes], isUrlFilterCaseSensitive: true,
-          regexFilter: "^https?://[^/]+/(pagead/|api/stats/ads([/?]|$)|youtubei/v1/player/ad_break([/?]|$))" }
+          regexFilter: "^https?://[^/?#]+/(pagead/|get_midroll_info/?([?]|$)|api/stats/ads([/?]|$)|youtubei/v1/player/ad_break([/?]|$))" }
       }, {
         id: 55, priority: 2, action: { type: "block" },
         condition: { initiatorDomains: videoSites, resourceTypes,

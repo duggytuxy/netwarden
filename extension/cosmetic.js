@@ -30,6 +30,7 @@
   let stopWatchingFrame;
   let stopWatchingCreatives;
   const videoSite = /(^|\.)you-?porn\.com$/;
+  const youtubeSite = /^(?:(?:www|m)\.)?youtube\.com$/;
   const inlineAd = "data-netwarden-inline-ad";
 
   const linkedInOrigin = /^https?:\/\/(?:[a-z0-9-]+\.)*linkedin\.com(?::[0-9]+)?$/i;
@@ -237,12 +238,101 @@
     };
   }
 
+  function watchYouTubePlayer() {
+    const skipControls = "button:is(.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern)";
+    const discovery = new MutationObserver(findPlayer);
+    const controls = new MutationObserver(sync);
+    const playerPath = new Set();
+    let player;
+    let showingAd;
+    let lastButton;
+    let frame;
+
+    function skip() {
+      frame = undefined;
+      if (!player?.isConnected || !player.matches("#movie_player.html5-video-player.ad-showing")) return;
+      for (const button of player.querySelectorAll(skipControls)) {
+        if (button.matches(":disabled") || button.closest("a, [hidden], [inert], [aria-hidden=true i], [aria-disabled=true i]") ||
+            (button.form && button.type !== "button") || !button.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        if (!rect.width || !rect.height || !button.contains(hit)) continue;
+        if (button !== lastButton) {
+          lastButton = button;
+          button.click();
+        }
+        return;
+      }
+      lastButton = undefined;
+    }
+
+    function schedule() {
+      if (showingAd && frame === undefined) frame = requestAnimationFrame(skip);
+    }
+
+    function sync() {
+      if (player.id !== "movie_player") return findPlayer();
+      const active = player.matches(".html5-video-player.ad-showing");
+      if (active !== showingAd) {
+        showingAd = active;
+        lastButton = undefined;
+        controls.disconnect();
+        if (active) {
+          // A transition can reveal the button between DOM mutations during an ad.
+          player.addEventListener("timeupdate", schedule, true);
+          controls.observe(player, {subtree: true, childList: true, attributes: true,
+            attributeFilter: ["id", "class", "style", "disabled", "hidden", "inert", "aria-disabled", "aria-hidden"]});
+        } else {
+          player.removeEventListener("timeupdate", schedule, true);
+          controls.observe(player, {attributes: true, attributeFilter: ["id", "class"]});
+        }
+      }
+      schedule();
+    }
+
+    function findPlayer(records = []) {
+      const next = document.getElementById("movie_player");
+      if (next === player && (!next || !records.some(({removedNodes}) =>
+        Array.from(removedNodes).some(node => playerPath.has(node))))) return;
+      discovery.disconnect();
+      playerPath.clear();
+      if (next) {
+        // Watch the path to the player for replacement during single-page navigation.
+        // Changes inside recommendations, comments or the playing video stay local.
+        for (let node = next; node.parentNode; node = node.parentNode) {
+          playerPath.add(node);
+          discovery.observe(node.parentNode, {childList: true});
+        }
+      } else {
+        discovery.observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ["id"]});
+      }
+      if (next === player) return;
+      player?.removeEventListener("timeupdate", schedule, true);
+      controls.disconnect();
+      player = next;
+      showingAd = undefined;
+      lastButton = undefined;
+      if (player) sync();
+    }
+
+    findPlayer();
+    return () => {
+      discovery.disconnect();
+      controls.disconnect();
+      player?.removeEventListener("timeupdate", schedule, true);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }
+
   function siteRules(host) {
     switch (videoSite.test(host) ? "youporn.com" : host) {
       case "youtube.com":
       case "www.youtube.com":
       case "m.youtube.com": {
-        const ad = ":is(ytd-ad-slot-renderer, ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytm-companion-ad-renderer)";
+        const ad = ":is(ytd-ad-slot-renderer, ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, " +
+          "ytd-action-companion-ad-renderer, ytm-companion-ad-renderer, ytd-promoted-sparkles-web-renderer, " +
+          "ytd-promoted-sparkles-text-search-renderer, ytd-promoted-video-renderer, ytd-compact-promoted-video-renderer, " +
+          "ytd-video-masthead-ad-v3-renderer, ytd-player-legacy-desktop-watch-ads-renderer)";
         const card = ":is(ytd-rich-item-renderer, ytm-rich-item-renderer)";
         return ad + ", #player-ads, #masthead-ad, .ytp-ad-overlay-container, " +
           card + ":has(> " + ad + ":only-child), " +
@@ -297,6 +387,7 @@
         sheet = new CSSStyleSheet();
         let extra = siteRules(location.hostname);
         if (videoSite.test(location.hostname)) stopWatchingCreatives = watchInlineCreatives();
+        if (youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
         if (linkedIn || filterEmbedded) {
           const ads = linkedInAds(linkedIn, linkedInParent);
           extra += linkedIn ? ads.local : ads.embedded;

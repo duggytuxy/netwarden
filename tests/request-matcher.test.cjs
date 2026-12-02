@@ -101,6 +101,21 @@ test("direct navigation enforces explicit blocks while link modes require a regi
   assert.equal(await match("https://same.co.uk/path", {type: "main_frame", initiator: "https://other.co.uk"}), null);
 });
 
+test("YouTube mid-roll requests match only the dedicated endpoint", async () => {
+  const {match} = setup();
+  const request = {type: "xmlhttprequest", initiator: "https://www.youtube.com"};
+  for (const host of ["www.youtube.com", "m.youtube.com", "www.youtube-nocookie.com"]) {
+    assert.equal(await match("https://" + host + "/get_midroll_info?m_pos=1", request), 54);
+  }
+  for (const url of ["https://www.youtube.com/get_midroll_info_extra", "https://www.youtube.com/feed/get_midroll_info",
+    "https://www.youtube.com/watch?v=local&next=/get_midroll_info", "https://www.youtube.com/youtubei/v1/player",
+    "https://www.youtube.com/api/timedtext", "https://media.googlevideo.com/videoplayback",
+    "https://unrelated.example/get_midroll_info"]) {
+    assert.equal(await match(url, request), null, url);
+  }
+  assert.equal(await setup({blockResources: false}).match("https://www.youtube.com/get_midroll_info", request), null);
+});
+
 test("first-party video ad requests retain endpoint, hostname and settings scope", async () => {
   const {match} = setup();
   for (const host of ["www.youporn.com", "you-porn.com"]) {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
 import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
+import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
@@ -550,6 +551,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         ["www.linkedin.com", "/li/tscp/sct?destinationUrl=local&trackingEvent=test", "/jobs/view/local"],
         ["www.youtube.com", "/youtubei/v1/player/ad_break?local=1", "/youtubei/v1/player?local=1"],
         ["www.youtube.com", "/api/stats/ads?local=1", "/api/stats/watchtime?local=1"],
+        ["www.youtube.com", "/get_midroll_info?local=1", "/watch?v=local&list=test"],
         ["www.youporn.com", "https://delivery.trafficjunky.net/creative", "/media/local"]
       ]) {
         const origin = "https://" + siteHost;
@@ -699,6 +701,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("site-specific ad slots collapse while adjacent content and players stay visible", () => testSiteCosmetics(open, set));
+    await t.test("YouTube activates available ad skip controls and preserves ordinary playback", () => testYouTubePlayer(open, set));
     await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
     await t.test("the options page exports and restores a complete local settings file", () =>
       testSettingsTransfer(browser, options, set, temp));
