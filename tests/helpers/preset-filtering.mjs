@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import "../../extension/policy.js";
+import "../../extension/list-parser.js";
+import "../../extension/list-sources.js";
+import { until } from "./chromium.mjs";
+
+const neutral = "preset-control.test";
+
+function suffixes(host) {
+  const labels = host.split(".");
+  return labels.map((_, i) => labels.slice(i).join("."));
+}
+
+function probes(text, dnsEndAnchors) {
+  const parsed = NetwardenListParser.parse(text, {dnsEndAnchors});
+  const listed = new Set(parsed.domains);
+  const exceptions = new Set(parsed.exceptions);
+  // Only DNS hostnames can be routed to the loopback HTTPS fixture by name.
+  const usable = host => /^[a-z][a-z0-9.-]*\.[a-z]+$/.test(host) &&
+    !host.endsWith(".onion") && !suffixes(host).some(name => exceptions.has(name));
+  assert.ok(!suffixes(neutral).some(name => listed.has(name)), "Neutral witness must be outside the list");
+  // Prefer a DNS-specific exception so a generic import of this preset fails the probe.
+  const anchored = dnsEndAnchors ? [...text.matchAll(/^@@\|\|([a-z0-9.-]+)\^\|\r?$/gm)].map(match => match[1]) : [];
+  for (const excepted of [...anchored, ...exceptions]) {
+    if (!exceptions.has(excepted)) continue;
+    const ancestor = suffixes(excepted).slice(1).find(name => listed.has(name) && usable(name));
+    if (ancestor) return {blocked: ancestor, excepted};
+  }
+  const blocked = parsed.domains.find(usable);
+  assert.ok(blocked, "Preset must supply a blockable DNS name");
+  return {blocked};
+}
+
+export async function presetFixtures(directory) {
+  const fixtures = [];
+  for (const [id, address] of Object.entries(NetwardenListSources.presets)) {
+    let text;
+    if (directory) text = await readFile(join(directory, id + ".txt"), "utf8");
+    else if (id === "adguard") text = "||ads.adguard.example^\n@@||safe.ads.adguard.example^|\n";
+    else text = Array.from({length: 300}, (_, i) => "entry" + i + "." + id + ".example").join("\n");
+    fixtures.push({id, address, text, ...probes(text, id === "adguard")});
+  }
+  return fixtures;
+}
+
+export function presetHosts(presets) {
+  return [neutral, ...presets.flatMap(p => [p.blocked, p.excepted].filter(Boolean))];
+}
+
+export async function testPresetFiltering(preset, site, open, options, selectValue, listRecords) {
+  const source = new URL(preset.address);
+  const probe = await open("https://destination.test/preset-origin");
+  const navigation = await open("about:blank");
+  async function check(host, stage, allow) {
+    const path = "/preset-probe/" + preset.id + "/" + stage + "/";
+    const address = "https://" + host + path;
+    const seen = kind => site.hits.some(hit => hit.host === host && hit.path === path + kind);
+    const fetched = await probe.evaluate("fetch(" + JSON.stringify(address + "resource") +
+      ", {cache:'no-store'}).then(r => r.text()).catch(() => null)");
+    assert.equal(fetched, allow ? "Preset probe" : null, "Subresource " + stage + " at " + host);
+    assert.equal(seen("resource"), allow, "Subresource server receipt at " + host);
+    const result = await navigation.call("Page.navigate", {url: address + "navigation"});
+    assert.equal(result.errorText, allow ? undefined : "net::ERR_BLOCKED_BY_CLIENT", "Navigation " + stage + " at " + host);
+    assert.equal(seen("navigation"), allow, "Navigation server receipt at " + host);
+  }
+  try {
+    assert.deepEqual(await listRecords(), []);
+    await until("neutral page for subresource requests", () => probe.evaluate("document.title === 'Local inbox fixture'"));
+    await check(preset.blocked, "before", true);
+    await check(neutral, "before", true);
+    await selectValue("#list-source", preset.id);
+    await options.click("#import-list");
+    await until("isolated import of " + preset.id, () => options.evaluate(
+      "document.querySelectorAll('#imported-lists li').length === 1 && !document.getElementById('import-editor').disabled"), 60000);
+    const [record] = await listRecords();
+    assert.equal(record.name, source.host + source.pathname);
+    await check(preset.blocked, "installed", false);
+    await check(neutral, "installed", true);
+    if (preset.excepted) await check(preset.excepted, "exception", true);
+    await options.click("#imported-lists button");
+    await until("removal of " + preset.id, () => options.evaluate(
+      "document.querySelectorAll('#imported-lists li').length === 0 && !document.getElementById('import-editor').disabled"), 60000);
+    await check(preset.blocked, "removed", true);
+    await check(neutral, "removed", true);
+  } finally {
+    await probe.close();
+    await navigation.close();
+  }
+}

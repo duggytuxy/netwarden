@@ -70,6 +70,32 @@ test("only exact preset labels are reconnected during migration and each source 
   }
 });
 
+test("legacy and restored DNS presets schedule a fresh download while named snapshots retain their provenance", async () => {
+  const {feeds, sources} = fixture();
+  sources.presets.adguard = "https://lists.example.test/dns.txt";
+  const summary = {name: "lists.example.test/dns.txt", blocked: 2};
+  const preset = await feeds.forImport({type: "https", url: sources.presets.adguard, validators: {etag: '"dns"'}});
+  assert.equal(preset.dnsEndAnchors, true);
+  assert.equal(preset.validators.etag, '"dns"');
+  for (const source of [undefined, {type: "https", url: sources.presets.adguard, id: "restored",
+    status: "current", lastChecked: null, lastUpdated: null}]) {
+    const entry = {summary, source, ids: [100], fingerprint: "old"};
+    assert.equal(feeds.migrate(entry), true);
+    assert.equal(entry.source.dnsEndAnchors, true);
+    assert.equal(entry.source.lastChecked, null);
+    assert.deepEqual({...entry.source.validators}, {});
+    assert.equal(entry.fingerprint, undefined);
+    assert.deepEqual(entry.ids, [100]);
+    assert.equal(feeds.migrate(entry), false);
+  }
+  for (const source of [await feeds.forImport(), await feeds.forImport({type: "https", url: sources.presets.adguard + "?copy=1"})]) {
+    const entry = {summary, source, fingerprint: "generic"};
+    assert.equal(feeds.migrate(entry), false);
+    assert.equal(entry.source.dnsEndAnchors, undefined);
+    assert.equal(entry.fingerprint, "generic");
+  }
+});
+
 test("a revoked file requires reconnection without prompting and asynchronous failures leave later sources eligible", async () => {
   const f = fixture();
   const file = (name, permission) => ({kind: "file", name,

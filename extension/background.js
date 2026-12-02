@@ -68,11 +68,22 @@ function ruleSignature(value) {
 }
 
 async function applyRules(current, desired, removeFeedIds = [], addFeedRules = []) {
-  const changed = ruleSignature(current) !== ruleSignature(desired);
-  if (!changed && !removeFeedIds.length && !addFeedRules.length) return;
+  const previous = new Map(current.map(rule => [rule.id, rule]));
+  const addRules = [];
+  for (const rule of desired) {
+    const installed = previous.get(rule.id);
+    if (installed && ruleSignature(installed) === ruleSignature(rule)) {
+      previous.delete(rule.id);
+    } else {
+      addRules.push(rule);
+    }
+  }
+  // Replace only changed IDs. A document registering a new initiator usually
+  // changes just the navigation rule, even with large domain lists installed.
+  if (!previous.size && !addRules.length && !removeFeedIds.length && !addFeedRules.length) return;
   await dnr.updateSessionRules({
-    removeRuleIds: changed ? [...current.map(rule => rule.id), ...removeFeedIds] : removeFeedIds,
-    addRules: changed ? [...desired, ...addFeedRules] : addFeedRules
+    removeRuleIds: [...previous.keys(), ...removeFeedIds],
+    addRules: [...addRules, ...addFeedRules]
   });
 }
 
@@ -221,14 +232,15 @@ async function changeList(current, message, refreshedSource) {
     if (NetwardenListParser.exceedsSizeLimit(message.text)) return {ok: false, error: "ruleLimit"};
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(message.text)));
     const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-    if (old?.fingerprint === fingerprint) {
+    const dnsEndAnchors = source.dnsEndAnchors === true;
+    if (old?.fingerprint === fingerprint && (old.source?.dnsEndAnchors === true) === dnsEndAnchors) {
       if (refreshedSource) source.lastUpdated = old.source.lastUpdated;
       await setSource(old, source);
       return refreshedSource ? {ok: true} : listResponse(current.catalog);
     }
     let parsed;
     try {
-      parsed = NetwardenListParser.parse(message.text);
+      parsed = NetwardenListParser.parse(message.text, {dnsEndAnchors});
     } catch (error) {
       return { ok: false, error: error.name === "RangeError" ? "ruleLimit" : "invalidList" };
     }

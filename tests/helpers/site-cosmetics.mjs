@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { until } from "./chromium.mjs";
 
 // The browser suite maps these hostnames to its own loopback HTTPS fixture.
@@ -7,14 +8,24 @@ const spotlight = '<div id="ads-container" data-creative="urn:li:sponsoredCreati
   '<a href="/li/tscp/sct?test=1">Ad destination</a></section></div>';
 const spotlightDocument = '<!doctype html><meta name="adType" content="spotlight-right-rail">' +
   '<meta name="pageKey" content="d_flagship3_profile_view_base">' + spotlight;
-// This local child can report its own layout across the browser's origin boundary.
-export const foreignSpotlightFixture = spotlightDocument + `<script>
+const workWithUs = `<div id="react-root" data-ssr-props='{"contentType":"SAS_DYNAMIC_AD_FOLLOW_COMPANY","creative":"urn:li:sponsoredCreative:42"}'>` +
+  '<main id="wwu-container" data-testid="wwu-profile-and-company-container" aria-label="Work With Us Container" style="width:300px;height:250px">' +
+  '<p>Company updates</p><a data-testid="wwu-profile-and-company-container__cta" href="https://www.linkedin.com/li/tscp/sct?test=1">Follow</a>' +
+  '<div data-testid="promoted-badge"><button data-testid="promoted-badge__button">Ad options</button></div></main></div>';
+const workWithUsDocument = '<!doctype html><title>Work With Us</title>' + workWithUs;
+const profileAds = [
+  {name: "Spotlight", cardId: "ads-container", path: "/local-spotlight-frame", document: spotlightDocument},
+  {name: "Work With Us", cardId: "wwu-container", path: "/local-work-with-us-frame", document: workWithUsDocument}
+];
+
+// Each local child reports its own card height across the browser's origin boundary.
+export const foreignProfileAds = new Map(profileAds.map(ad => [ad.path, ad.document + `<script>
   window.addEventListener('message', event => {
     if (event.source === parent && event.origin === 'https://www.linkedin.com' && event.data === 'measure') {
-      parent.postMessage({ height: document.querySelector('#ads-container').getBoundingClientRect().height }, event.origin);
+      parent.postMessage({ height: document.getElementById(${JSON.stringify(ad.cardId)}).getBoundingClientRect().height }, event.origin);
     }
   });
-</script>`;
+</script>`]));
 const fixtures = [
   {
     host: "www.linkedin.com",
@@ -23,8 +34,9 @@ const fixtures = [
       '<a id="job" href="/jobs/view/1">Job</a></aside>' +
       '<a id="other" href="/li/tscp/sct-more?example=1">Other path</a>' +
       '<a id="foreign" href="https://other.example/li/tscp/sct?example=1">Another service</a>' + spotlight +
-      '<section id="profile"><h2>Profile language</h2><a href="/public-profile">Public profile and URL</a></section>',
-    hidden: ["slot", "sponsor", "ads-container"], visible: ["mixed", "job", "other", "foreign", "profile"]
+      workWithUs + '<section id="profile"><h2>Profile language</h2><a href="/public-profile">Public profile and URL</a>' +
+      '<a id="follow" href="/company/example/">Follow</a><span id="badge" data-testid="promoted-badge">Label</span></section>',
+    hidden: ["slot", "sponsor", "ads-container", "wwu-container"], visible: ["mixed", "job", "other", "foreign", "profile", "follow", "badge"]
   },
   {
     host: "www.youtube.com",
@@ -40,21 +52,43 @@ const fixtures = [
       '<div class="ad-container" id="slot"><div data-ad-zone="local">Ad</div></div>' +
       '<aside id="panel"><a class="ad-remove">Ad settings</a><div data-ad-zone="sample">Ad</div></aside>' +
       '<aside id="mixed"><a class="ad-remove">Ad settings</a><a href="/content" id="ordinary">Page</a></aside>' +
-      '<div id="ts_ad_native_sample">Sponsored placement</div>',
-    hidden: ["slot", "panel", "ts_ad_native_sample"], visible: ["player", "mixed", "ordinary"]
+      '<div id="ts_ad_native_sample">Sponsored placement</div>' +
+      '<div class="playWrapper"><div id="videoWrapper" style="position:relative;width:320px;height:180px"><video controls></video>' +
+      '<button id="player-control" style="position:absolute;bottom:0;left:0">Player control</button>' +
+      '<div id="pb_template" hidden style="position:absolute;inset:0;background:#111"><div id="pb_block" style="height:100%">' +
+      '<div id="pb_top"><button id="pb_close_button">Close</button></div>' +
+      '<div id="pb_content"><iframe class="pb_iframe" width="300" height="60"></iframe></div>' +
+      '<button id="pb_bottom" class="resume_button">Resume</button></div></div></div>' +
+      '<div id="beside-player"><ins class="adsbytrafficjunky">Sponsor</ins></div></div>' +
+      '<div id="rail"><div class="top_bottom_wrapper"><ins data-spot-id="a" data-site-id="b">Ad one</ins>' +
+      '<ins data-spot-id="c" data-site-id="b">Ad two</ins></div></div>' +
+      '<div class="full-row-thumbs" id="grid"><div class="video-box pc" id="paid-tile">' +
+      '<ins data-spot-id="demo" data-site-id="local">Promotion</ins></div>' +
+      '<article class="video-box pc" id="tile"><a href="/watch/local">Video</a></article></div>' +
+      '<ul><li class="js_paidTab" id="promo"><a class="js_tracking-link">Sponsor</a><a class="tabs_addon">Info</a></li>' +
+      '<li class="js_paidTab" id="menu"><a class="js_tracking-link" id="paid-link">Partner</a><a id="library" href="/browse">Library</a></li></ul>' +
+      '<ins data-spot-id="annotation" id="annotation">Updated description</ins>',
+    hidden: ["slot", "panel", "ts_ad_native_sample", "beside-player", "rail", "paid-tile", "promo", "paid-link"],
+    visible: ["player", "videoWrapper", "grid", "tile", "mixed", "ordinary", "menu", "library", "annotation"]
+  },
+  {
+    host: "fr.youporn.com",
+    markup: '<div id="tile" class="video-box pc"><ins id="inventory" data-spot-id="local" data-site-id="demo">Ad</ins></div>' +
+      '<article id="ordinary" class="video-box pc"><a href="/watch/local">Video</a></article>',
+    hidden: ["tile", "inventory"], visible: ["ordinary"]
   },
   {
     host: "first-load.example",
     markup: '<a href="/li/tscp/sct?sample=1" id="link">Link</a><ytd-ad-slot-renderer id="card">Card</ytd-ad-slot-renderer>' +
-      '<div data-ad-zone="sample" id="zone">Section</div>' + spotlight,
-    hidden: [], visible: ["link", "card", "zone", "ads-container"]
+      '<div data-ad-zone="sample" id="zone">Section</div><ins data-spot-id="a" data-site-id="b" id="annotation">Update</ins>' + spotlight + workWithUs,
+    hidden: [], visible: ["link", "card", "zone", "annotation", "ads-container", "wwu-container"]
   }
 ];
 
 export async function testSiteCosmetics(open, set) {
   await set({ enabled: true, mode: "listed", cosmeticFiltering: true, allowlist: [], blocklist: [] });
   for (const { host, markup, hidden, visible } of fixtures) {
-    const url = "https://" + host + "/local-cosmetic-test";
+    const url = "https://" + host + (host === "www.linkedin.com" ? "/in/example-owner/" : "/local-cosmetic-test");
     const page = await open(url);
     try {
       await until("local fixture on " + host, () => page.evaluate(
@@ -66,14 +100,140 @@ export async function testSiteCosmetics(open, set) {
         "node => [node.id, node.getClientRects().length > 0]))");
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
+      if (host === "first-load.example") {
+        await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
+          '<amp-sticky-ad id="sticky" style="display:block;min-height:90px"><style></style>' +
+          '<amp-embed type="doubleclick">Ad</amp-embed></amp-sticky-ad><div class="ad-slot">' +
+          '<ins id="responsive" data-ad-client="ca-pub-42" data-ad-slot="sample">Ad</ins>' +
+          '<a id="editorial" href="/articles">More articles</a></div>' +
+          '<amp-embed type="video" id="embed">Video</amp-embed><ins data-ad-slot="note" id="revision">Amendment</ins>')`);
+        assert.deepEqual(await page.evaluate(`["sticky", "responsive", "editorial", "embed", "revision"]
+          .map(id => !!document.getElementById(id).getClientRects().length)`), [false, false, true, true, true]);
+      }
+      if (host === "www.youporn.com") {
+        await page.evaluate(`(() => {
+          const panel = document.getElementById("pb_template");
+          window.showPauseAd = () => { panel.hidden = false; };
+          for (const id of ["player-control", "pb_close_button", "pb_bottom"]) {
+            document.getElementById(id).onclick = () => { document.body.dataset.clicked = id; panel.hidden = true; };
+          }
+        })()`);
+        for (const id of ["player-control", "pb_close_button", "pb_bottom"]) {
+          assert.ok(await page.evaluate("document.getElementById('pb_bottom').getClientRects().length === 0"));
+          await page.evaluate("showPauseAd()");
+          assert.ok(await page.evaluate("document.getElementById('pb_content').getClientRects().length === 0"));
+          await page.click("#" + id);
+          assert.equal(await page.evaluate("document.body.dataset.clicked"), id);
+        }
+        await set({cosmeticFiltering: false});
+        await page.evaluate("showPauseAd()");
+        await until("disabling cosmetics restores the pause ad frame", () => page.evaluate(
+          "document.querySelector('#pb_content .pb_iframe').getBoundingClientRect().height >= 60"));
+        await set({cosmeticFiltering: true});
+        await testEmbeddedCreatives(page, set);
+      }
+      if (host === "fr.youporn.com") {
+        const height = id => page.evaluate("document.getElementById(" + JSON.stringify(id) + ").getBoundingClientRect().height");
+        await page.evaluate("document.getElementById('tile').insertAdjacentHTML('beforeend', '<a id=\"next\" href=\"/next\">Play next</a>')");
+        await until("a reused tile keeps its new navigation link while the ad stays hidden", async () =>
+          await height("next") > 0 && await height("inventory") === 0);
+        await set({allowlist: [host]});
+        await until("allowlisting restores the ad inventory", async () => await height("inventory") > 0);
+        await set({allowlist: []});
+        await until("removing the exception hides the inventory again", async () => await height("inventory") === 0);
+      }
     } finally {
       await page.close();
     }
   }
-  await testSpotlightFrame(open, set);
+  for (const ad of profileAds) await testProfileFrame(open, set, ad);
 }
 
-async function testSpotlightFrame(open, set) {
+async function testEmbeddedCreatives(page, set) {
+  const clip = await readFile(new URL("../fixtures/blank.webm", import.meta.url), "base64");
+  const image = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  function creative(tag, surface, content) {
+    return "<" + tag + "><div><style>." + surface + "{width:160px;height:90px;display:block}</style>" +
+      '<div class="' + surface + '">' + content + "</div></div></" + tag + ">";
+  }
+  const imageCreative = creative("qzvte", "slotA1700000000000",
+    '<style>.slotA1700000000000::before{content:"";display:block;width:160px;height:90px;background-image:url(' +
+    image + ')}</style>');
+  const ordinaryClip = creative("kxzvt", "unrelated1700000000000", "<video loop muted></video>");
+  const videoCreative = creative("zqvta", "slotB1700000000000", "");
+  const railCreative = creative("qvxyz", "sideRail1700000000000", "<video loop muted></video>");
+  const height = selector => page.evaluate("document.querySelector(" + JSON.stringify(selector) + ").getBoundingClientRect().height");
+  await set({cosmeticFiltering: false});
+  try {
+    await page.evaluate("document.body.innerHTML = " + JSON.stringify(
+      '<div id="slotA" style="min-height:90px">' + imageCreative + '</div>' +
+      '<div id="slotB"><ins data-spot-id="a" data-site-id="b"></ins><a id="sibling" href="/browse">Browse</a></div>' +
+      '<div id="sideRail" style="min-height:180px">' + railCreative + railCreative + '</div>' +
+      '<div id="preview">' + ordinaryClip + '</div>'));
+    await page.evaluate(`(() => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(clip)}), c => c.charCodeAt(0));
+      window.previewClip = URL.createObjectURL(new Blob([bytes], {type:"video/webm"}));
+      document.querySelector('#preview video').src = window.previewClip;
+    })()`);
+    await until("a locally embedded image creative is visible with cosmetics off", async () =>
+      await height(".slotA1700000000000") >= 90);
+    await set({cosmeticFiltering: true});
+    await until("an already mounted image creative and its reservation collapse", async () =>
+      await height(".slotA1700000000000") === 0 && await height("#slotA") === 0);
+    assert.ok(await page.evaluate(`(() => {
+      const rail = document.getElementById('sideRail');
+      const videos = rail.querySelectorAll('video');
+      return rail.getBoundingClientRect().height === 0 && videos.length === 2 &&
+        Array.from(videos).every(video => !video.getClientRects().length);
+    })()`));
+
+    await page.evaluate("document.querySelector('#slotB ins').outerHTML = " + JSON.stringify(videoCreative));
+    await page.evaluate(`(() => {
+      const video = document.createElement('video');
+      video.loop = true;
+      video.muted = true;
+      document.querySelector('.slotB1700000000000').append(video);
+      video.src = window.previewClip;
+    })()`);
+    await until("a late blob creative collapses while ordinary media and its neighboring link remain visible", async () =>
+      await height(".slotB1700000000000") === 0 && await height("#sibling") > 0 && await height("#preview video") > 0);
+    await page.evaluate(`(async () => {
+      const ad = document.querySelector('#slotB video');
+      ad.addEventListener('play', () => { window.attemptedAdPlayback = true; }, { once: true });
+      ad.play().catch(() => {});
+      await document.querySelector('#preview video').play();
+    })()`);
+    await until("only the confirmed ad video pauses", () => page.evaluate(
+      "window.attemptedAdPlayback && document.querySelector('#slotB video').paused && document.querySelector('#preview video').currentTime > 0"));
+    await set({cosmeticFiltering: false});
+    await until("disabling cosmetics restores both embedded creatives", async () =>
+      await height(".slotB1700000000000") >= 90 && await height(".slotA1700000000000") >= 90);
+    await set({cosmeticFiltering: true});
+    await until("re-enabling cosmetics recognizes both mounted creatives", async () =>
+      await height(".slotB1700000000000") === 0 && await height(".slotA1700000000000") === 0);
+    await page.evaluate("document.querySelector('.slotA1700000000000').className = 'reader-panel'");
+    await until("reusing a sponsored card for ordinary content restores its layout", async () => await height("#slotA") >= 90);
+    // A publisher policy can reject the inline sheet while still displaying
+    // the ad content. A failed sheet must also lead to checking the slot.
+    await page.evaluate(`(() => {
+      const policy = document.createElement('meta');
+      policy.httpEquiv = 'Content-Security-Policy';
+      policy.content = "style-src 'none'";
+      document.head.append(policy);
+      const slot = document.createElement('div');
+      slot.id = 'slotC';
+      slot.innerHTML = ${JSON.stringify(creative("qvzet", "slotC1700000000000", "Sponsored content"))};
+      document.body.append(slot);
+    })()`);
+    await until("a rejected inline stylesheet still identifies the embedded ad", async () =>
+      await height(".slotC1700000000000") === 0);
+  } finally {
+    await page.evaluate("if (window.previewClip) URL.revokeObjectURL(window.previewClip)");
+    await set({cosmeticFiltering: true});
+  }
+}
+
+async function testProfileFrame(open, set, ad) {
   const page = await open("https://www.linkedin.com/in/example-owner/");
   try {
     await until("LinkedIn layout fixture", () => page.evaluate("document.title === 'Local inbox fixture'"));
@@ -82,36 +242,36 @@ async function testSpotlightFrame(open, set) {
         '<a href="/public-profile">Public profile and URL</a></section>' +
         '<div id="reservation" style="min-height:250px"><iframe id="rail-frame" width="300" height="250"></iframe></div>' +
         '<div id="following">Account settings</div></aside>';
-      document.getElementById('rail-frame').srcdoc = ${JSON.stringify(spotlightDocument)};
+      document.getElementById('rail-frame').srcdoc = ${JSON.stringify(ad.document)};
     })()`);
     const layout = () => page.evaluate(`(() => {
       const rect = id => document.getElementById(id).getBoundingClientRect();
       const frame = document.getElementById('rail-frame');
       return {
         profile: rect('profile').height, gap: rect('following').top - rect('profile').bottom,
-        frame: rect('rail-frame').height, creativeLoaded: !!frame.contentDocument?.querySelector('.da-card-creative')
+        frame: rect('rail-frame').height, childLoaded: !!frame.contentDocument?.body?.firstElementChild
       };
     })()`);
     const collapsed = async () => {
       const s = await layout();
-      return s.creativeLoaded && s.profile > 0 && s.gap < 1 && s.frame === 0;
+      return s.childLoaded && s.profile > 0 && s.gap < 1 && s.frame === 0;
     };
     const shown = async () => {
       const s = await layout();
       return s.profile > 0 && s.gap >= 250 && s.frame >= 250;
     };
-    await until("Spotlight card and its late iframe reservation disappear", collapsed);
+    await until(ad.name + " card and its iframe reservation disappear on the owner profile", collapsed);
     await page.evaluate(`(() => {
       history.pushState({}, '', '/in/example-member/');
       const replacement = document.createElement('iframe');
       replacement.id = 'rail-frame';
       replacement.width = '300';
       replacement.height = '250';
-      replacement.srcdoc = ${JSON.stringify(spotlightDocument)};
+      replacement.srcdoc = ${JSON.stringify(ad.document)};
       document.getElementById('rail-frame').replaceWith(replacement);
       document.querySelector('#profile h2').textContent = 'Member profile';
     })()`);
-    await until("a second profile's new Spotlight frame collapses after same-tab navigation", collapsed);
+    await until(ad.name + " frame collapses after same-tab navigation to another profile", collapsed);
     assert.ok(await page.evaluate("document.querySelector('#profile a').getClientRects().length > 0 && location.pathname === '/in/example-member/'"));
     await set({allowlist: ["www.linkedin.com"]});
     await until("allowlisting restores the ad frame and its reservation", shown);
@@ -121,6 +281,40 @@ async function testSpotlightFrame(open, set) {
     await until("turning off cosmetic filtering restores the frame", shown);
     await set({cosmeticFiltering: true});
     await until("turning cosmetics back on hides the ad again", collapsed);
+    const inChild = body => page.evaluate(`(child => { ${body} })(document.getElementById('rail-frame').contentDocument)`);
+    const card = "child.getElementById(" + JSON.stringify(ad.cardId) + ")";
+    await inChild(card + `.insertAdjacentHTML('afterend', '<a id="settings" href="/settings">Profile settings</a>')`);
+    await until(ad.name + " preserves adjacent settings in a mixed frame", async () =>
+      await shown() && await inChild("return child.getElementById('settings').getClientRects().length > 0 && !" + card + ".getClientRects().length"));
+    await inChild("child.getElementById('settings').remove()");
+    await until(ad.name + " collapses the frame again when it contains only the ad", collapsed);
+    if (ad.cardId === "wwu-container") {
+      await inChild(`child.body.innerHTML = '<div id="react-root"><main id="wwu-container">' +
+        '<a id="follow" href="/company/example/">Follow</a><span id="label">Label</span></main></div>';`);
+      await until("the reused ad frame restores an ordinary follow action", async () =>
+        await shown() && await inChild("return child.getElementById('follow').getClientRects().length > 0"));
+
+      await inChild("child.getElementById('label').dataset.testid = 'promoted-badge'");
+      await until("the container ID and a late promoted badge identify the card", collapsed);
+      await inChild(`const main = child.querySelector('main');
+        main.removeAttribute('id');
+        main.dataset.testid = 'wwu-profile-and-company-container';
+        child.getElementById('label').removeAttribute('data-testid');
+        child.getElementById('follow').href = '/li/tscp/sct-more?test=1';`);
+      await until("the endpoint prefix alone leaves the follow card visible", async () =>
+        await shown() && await inChild("return child.getElementById('follow').getClientRects().length > 0"));
+      await inChild("child.getElementById('follow').href = 'https://www.linkedin.com/li/tscp/sct?test=1'");
+      await until("the container test ID and an updated sponsored URL identify the card", collapsed);
+
+      await inChild(`child.querySelector('main').removeAttribute('data-testid');
+        child.getElementById('follow').dataset.testid = 'company-actions__cta';`);
+      await until("an anonymous main with only a paid destination stays visible", shown);
+      await inChild("child.getElementById('label').dataset.testid = 'promoted-badge'");
+      await until("a direct promoted badge and paid CTA identify a dedicated ad after its container hooks change", collapsed);
+      await inChild(`child.querySelector('main').insertAdjacentHTML('beforeend', '<a id="news" href="/news">Company news</a>')`);
+      await until("a regular destination inside an anonymous main preserves the mixed content", async () =>
+        await shown() && await inChild("return child.getElementById('news').getClientRects().length > 0"));
+    }
     await page.evaluate("document.getElementById('rail-frame').srcdoc = '<!doctype html><h2>Profile settings</h2>'");
     await until("a reused frame displaying ordinary settings is visible", async () =>
       await shown() && await page.evaluate("document.getElementById('rail-frame').contentDocument?.querySelector('h2')?.textContent === 'Profile settings'"));
@@ -133,10 +327,10 @@ async function testSpotlightFrame(open, set) {
         }
       });
       frame.removeAttribute('srcdoc');
-      frame.src = 'https://destination.test/local-spotlight-frame';
+      frame.src = ${JSON.stringify("https://destination.test" + ad.path)};
     })()`);
     const foreignHeight = () => page.evaluate("measureForeign(); window.foreignHeight");
-    await until("the confirmed creative inside a third-party iframe is hidden", async () => await foreignHeight() === 0);
+    await until(ad.name + " creative inside a third-party iframe is hidden", async () => await foreignHeight() === 0);
     await set({allowlist: ["www.linkedin.com"]});
     await until("allowlisting the LinkedIn parent restores the third-party card", async () => await foreignHeight() > 0);
     await set({allowlist: []});

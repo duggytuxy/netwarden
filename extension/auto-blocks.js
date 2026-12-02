@@ -226,7 +226,7 @@ globalThis.NetwardenAutoBlocks = (() => {
 
   function record({ruleId, url: input, type, incognito, version}) {
     if (privateContext(incognito) || !Number.isInteger(ruleId) || ruleId < 50 ||
-        (ruleId > 57 && ruleId < 100)) return Promise.resolve(false);
+        (ruleId > 57 && ruleId < 100 && ruleId !== 60)) return Promise.resolve(false);
     let url;
     try { url = new URL(input); } catch { return Promise.resolve(false); }
     if (!["https:", "http:"].includes(url.protocol)) return Promise.resolve(false);
@@ -242,7 +242,7 @@ globalThis.NetwardenAutoBlocks = (() => {
       }
       let kind = "ad";
       if ([52, 56, 57].includes(ruleId)) kind = "deceptive";
-      else if (ruleId === 51 || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain)))) kind = "tracker";
+      else if (ruleId === 51 || ruleId === 60 || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain)))) kind = "tracker";
       return remember(host, {kind});
     });
   }

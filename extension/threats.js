@@ -4,6 +4,7 @@ globalThis.NetwardenThreats = (() => {
   const comBrands = ["apple", "github", "google", "microsoft", "outlook", "paypal"];
   const proton = "proton.me";
   const official = [...comBrands.map(name => name + ".com"), proton];
+  const suffixes = new Set(official.map(domain => domain.slice(domain.lastIndexOf(".") + 1)));
   const brand = "((" + comBrands.join("|") + ")[.]com|" + proton.replace(".", "[.]") + ")";
   const label = "[a-z0-9_-]+";
   // Two labels must follow the complete official name. Regional addresses such
@@ -11,8 +12,7 @@ globalThis.NetwardenThreats = (() => {
   const embedded = brand + "[.]" + label + "[.]" + label + "([.]" + label + ")*";
   const embeddedHost = new RegExp("(^|[.])" + embedded + "$");
   const embeddedUrl = "^https?://([^/?#]*[.@])?" + embedded + "[.]?(:[0-9]+)?/";
-  // Selected Cyrillic and Greek lookalikes of Latin letters. Each candidate
-  // substitutes exactly one code point and keeps the remaining Latin spelling.
+  // Selected Cyrillic and Greek lookalikes of Latin letters in the brand label.
   const confusables = {
     a: "\u0430", c: "\u0441", e: "\u0435", i: "\u0456", j: "\u0458", o: "\u043e\u03bf",
     p: "\u0440\u03c1", s: "\u0455", x: "\u0445", y: "\u0443"
@@ -22,14 +22,16 @@ globalThis.NetwardenThreats = (() => {
   function idnDomains() {
     if (lookalikes) return lookalikes;
     lookalikes = new Set();
-    for (const domain of official) {
-      for (let i = 0; i < domain.indexOf("."); i++) {
+    function addVariants(domain, start, remaining) {
+      for (let i = start, end = domain.indexOf("."); i < end; i++) {
         for (const alternate of confusables[domain[i]] || "") {
           const mixed = domain.slice(0, i) + alternate + domain.slice(i + 1);
           lookalikes.add(new URL("https://" + mixed).hostname);
+          if (remaining > 1) addVariants(mixed, i + 1, remaining - 1);
         }
       }
     }
+    for (const domain of official) addVariants(domain, 0, 2);
     return lookalikes;
   }
 
@@ -37,8 +39,10 @@ globalThis.NetwardenThreats = (() => {
     const host = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
     if (host.includes("xn--")) {
       // Configured brands have one label before the public suffix.
-      const start = host.lastIndexOf(".", host.lastIndexOf(".") - 1) + 1;
-      if (idnDomains().has(host.slice(start))) return true;
+      const suffix = host.lastIndexOf(".");
+      const start = host.lastIndexOf(".", suffix - 1) + 1;
+      if (host.startsWith("xn--", start) && suffixes.has(host.slice(suffix + 1)) &&
+          idnDomains().has(host.slice(start))) return true;
     }
     return embeddedHost.test(host) && !official.some(domain => host.endsWith("." + domain));
   }

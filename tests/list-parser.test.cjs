@@ -41,6 +41,15 @@ test("URL entries retain their exact path, case and query and never become domai
     skipped: 10 });
 });
 
+test("DNS end anchors apply only to whole-host rules in the AdGuard DNS preset", () => {
+  const text = ["||ads.test^|", "@@||safe.ads.test^|", "@@|exact.ads.test^|", "@@-suffix.ads.test^|",
+    "@@||wild-*.ads.test^|", "@@||scoped.ads.test^|$dnstype=A", "||cancel.test^|", "||cancel.test^|$badfilter"].join("\n");
+  assert.deepEqual(parse(text, {dnsEndAnchors: true}), {
+    domains: ["ads.test"], exceptions: ["safe.ads.test"], urls: [], skipped: 4
+  });
+  assert.deepEqual(parse(text), {domains: [], exceptions: [], urls: [], skipped: 6});
+});
+
 test("skips conditional branches, hints, Safari sections and continuation lines", () => {
   const result = parse([
     "!#if adguard", "||never.test^", "!#if nested", "nested.test", "!#else", "also.test", "!#endif",
