@@ -43,8 +43,12 @@ const fixtures = [
     markup: '<video id="player" controls></video>' +
       '<ytd-rich-item-renderer id="slot"><div id="content"><ytd-ad-slot-renderer>Ad</ytd-ad-slot-renderer></div></ytd-rich-item-renderer>' +
       '<ytd-rich-item-renderer id="mixed"><a id="video" href="/watch?v=sample">Video</a>' +
-      '<ytd-ad-slot-renderer id="sponsor">Ad</ytd-ad-slot-renderer></ytd-rich-item-renderer>',
-    hidden: ["slot", "sponsor"], visible: ["player", "mixed", "video"]
+      '<ytd-ad-slot-renderer id="sponsor">Ad</ytd-ad-slot-renderer></ytd-rich-item-renderer>' +
+      '<ytd-rich-item-renderer id="paid-card"><ytd-promoted-video-renderer>Ad</ytd-promoted-video-renderer></ytd-rich-item-renderer>' +
+      '<ytd-promoted-sparkles-text-search-renderer id="paid-search">Ad</ytd-promoted-sparkles-text-search-renderer>' +
+      '<ytd-companion-slot-renderer id="rail"><ytd-action-companion-ad-renderer id="companion">Ad</ytd-action-companion-ad-renderer>' +
+      '<button id="playlist">Playlist</button></ytd-companion-slot-renderer>',
+    hidden: ["slot", "sponsor", "paid-card", "paid-search", "companion"], visible: ["player", "mixed", "video", "rail", "playlist"]
   },
   {
     host: "www.youporn.com",

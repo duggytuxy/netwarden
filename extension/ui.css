@@ -200,7 +200,7 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 
 .preference-label { margin-top: 16px; }
 .lists-panel { margin-top: 30px; }
-.backup-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.backup-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-block-start: 16px; }
 #backup-name { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .lists-panel h2 { margin-bottom: 7px; }
 .import-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 20px; margin-top: 20px; }
