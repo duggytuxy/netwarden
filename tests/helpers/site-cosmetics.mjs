@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { until } from "./chromium.mjs";
 
 // The browser suite maps these hostnames to its own loopback HTTPS fixture.
@@ -52,7 +53,12 @@ const fixtures = [
       '<aside id="panel"><a class="ad-remove">Ad settings</a><div data-ad-zone="sample">Ad</div></aside>' +
       '<aside id="mixed"><a class="ad-remove">Ad settings</a><a href="/content" id="ordinary">Page</a></aside>' +
       '<div id="ts_ad_native_sample">Sponsored placement</div>' +
-      '<div class="playWrapper"><div id="videoWrapper"><video controls></video></div>' +
+      '<div class="playWrapper"><div id="videoWrapper" style="position:relative;width:320px;height:180px"><video controls></video>' +
+      '<button id="player-control" style="position:absolute;bottom:0;left:0">Player control</button>' +
+      '<div id="pb_template" hidden style="position:absolute;inset:0;background:#111"><div id="pb_block" style="height:100%">' +
+      '<div id="pb_top"><button id="pb_close_button">Close</button></div>' +
+      '<div id="pb_content"><iframe class="pb_iframe" width="300" height="60"></iframe></div>' +
+      '<button id="pb_bottom" class="resume_button">Resume</button></div></div></div>' +
       '<div id="beside-player"><ins class="adsbytrafficjunky">Sponsor</ins></div></div>' +
       '<div id="rail"><div class="top_bottom_wrapper"><ins data-spot-id="a" data-site-id="b">Ad one</ins>' +
       '<ins data-spot-id="c" data-site-id="b">Ad two</ins></div></div>' +
@@ -94,6 +100,38 @@ export async function testSiteCosmetics(open, set) {
         "node => [node.id, node.getClientRects().length > 0]))");
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
+      if (host === "first-load.example") {
+        await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
+          '<amp-sticky-ad id="sticky" style="display:block;min-height:90px"><style></style>' +
+          '<amp-embed type="doubleclick">Ad</amp-embed></amp-sticky-ad><div class="ad-slot">' +
+          '<ins id="responsive" data-ad-client="ca-pub-42" data-ad-slot="sample">Ad</ins>' +
+          '<a id="editorial" href="/articles">More articles</a></div>' +
+          '<amp-embed type="video" id="embed">Video</amp-embed><ins data-ad-slot="note" id="revision">Amendment</ins>')`);
+        assert.deepEqual(await page.evaluate(`["sticky", "responsive", "editorial", "embed", "revision"]
+          .map(id => !!document.getElementById(id).getClientRects().length)`), [false, false, true, true, true]);
+      }
+      if (host === "www.youporn.com") {
+        await page.evaluate(`(() => {
+          const panel = document.getElementById("pb_template");
+          window.showPauseAd = () => { panel.hidden = false; };
+          for (const id of ["player-control", "pb_close_button", "pb_bottom"]) {
+            document.getElementById(id).onclick = () => { document.body.dataset.clicked = id; panel.hidden = true; };
+          }
+        })()`);
+        for (const id of ["player-control", "pb_close_button", "pb_bottom"]) {
+          assert.ok(await page.evaluate("document.getElementById('pb_bottom').getClientRects().length === 0"));
+          await page.evaluate("showPauseAd()");
+          assert.ok(await page.evaluate("document.getElementById('pb_content').getClientRects().length === 0"));
+          await page.click("#" + id);
+          assert.equal(await page.evaluate("document.body.dataset.clicked"), id);
+        }
+        await set({cosmeticFiltering: false});
+        await page.evaluate("showPauseAd()");
+        await until("disabling cosmetics restores the pause ad frame", () => page.evaluate(
+          "document.querySelector('#pb_content .pb_iframe').getBoundingClientRect().height >= 60"));
+        await set({cosmeticFiltering: true});
+        await testEmbeddedCreatives(page, set);
+      }
       if (host === "fr.youporn.com") {
         const height = id => page.evaluate("document.getElementById(" + JSON.stringify(id) + ").getBoundingClientRect().height");
         await page.evaluate("document.getElementById('tile').insertAdjacentHTML('beforeend', '<a id=\"next\" href=\"/next\">Play next</a>')");
@@ -109,6 +147,90 @@ export async function testSiteCosmetics(open, set) {
     }
   }
   for (const ad of profileAds) await testProfileFrame(open, set, ad);
+}
+
+async function testEmbeddedCreatives(page, set) {
+  const clip = await readFile(new URL("../fixtures/blank.webm", import.meta.url), "base64");
+  const image = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  function creative(tag, surface, content) {
+    return "<" + tag + "><div><style>." + surface + "{width:160px;height:90px;display:block}</style>" +
+      '<div class="' + surface + '">' + content + "</div></div></" + tag + ">";
+  }
+  const imageCreative = creative("qzvte", "slotA1700000000000",
+    '<style>.slotA1700000000000::before{content:"";display:block;width:160px;height:90px;background-image:url(' +
+    image + ')}</style>');
+  const ordinaryClip = creative("kxzvt", "unrelated1700000000000", "<video loop muted></video>");
+  const videoCreative = creative("zqvta", "slotB1700000000000", "");
+  const railCreative = creative("qvxyz", "sideRail1700000000000", "<video loop muted></video>");
+  const height = selector => page.evaluate("document.querySelector(" + JSON.stringify(selector) + ").getBoundingClientRect().height");
+  await set({cosmeticFiltering: false});
+  try {
+    await page.evaluate("document.body.innerHTML = " + JSON.stringify(
+      '<div id="slotA" style="min-height:90px">' + imageCreative + '</div>' +
+      '<div id="slotB"><ins data-spot-id="a" data-site-id="b"></ins><a id="sibling" href="/browse">Browse</a></div>' +
+      '<div id="sideRail" style="min-height:180px">' + railCreative + railCreative + '</div>' +
+      '<div id="preview">' + ordinaryClip + '</div>'));
+    await page.evaluate(`(() => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(clip)}), c => c.charCodeAt(0));
+      window.previewClip = URL.createObjectURL(new Blob([bytes], {type:"video/webm"}));
+      document.querySelector('#preview video').src = window.previewClip;
+    })()`);
+    await until("a locally embedded image creative is visible with cosmetics off", async () =>
+      await height(".slotA1700000000000") >= 90);
+    await set({cosmeticFiltering: true});
+    await until("an already mounted image creative and its reservation collapse", async () =>
+      await height(".slotA1700000000000") === 0 && await height("#slotA") === 0);
+    assert.ok(await page.evaluate(`(() => {
+      const rail = document.getElementById('sideRail');
+      const videos = rail.querySelectorAll('video');
+      return rail.getBoundingClientRect().height === 0 && videos.length === 2 &&
+        Array.from(videos).every(video => !video.getClientRects().length);
+    })()`));
+
+    await page.evaluate("document.querySelector('#slotB ins').outerHTML = " + JSON.stringify(videoCreative));
+    await page.evaluate(`(() => {
+      const video = document.createElement('video');
+      video.loop = true;
+      video.muted = true;
+      document.querySelector('.slotB1700000000000').append(video);
+      video.src = window.previewClip;
+    })()`);
+    await until("a late blob creative collapses while ordinary media and its neighboring link remain visible", async () =>
+      await height(".slotB1700000000000") === 0 && await height("#sibling") > 0 && await height("#preview video") > 0);
+    await page.evaluate(`(async () => {
+      const ad = document.querySelector('#slotB video');
+      ad.addEventListener('play', () => { window.attemptedAdPlayback = true; }, { once: true });
+      ad.play().catch(() => {});
+      await document.querySelector('#preview video').play();
+    })()`);
+    await until("only the confirmed ad video pauses", () => page.evaluate(
+      "window.attemptedAdPlayback && document.querySelector('#slotB video').paused && document.querySelector('#preview video').currentTime > 0"));
+    await set({cosmeticFiltering: false});
+    await until("disabling cosmetics restores both embedded creatives", async () =>
+      await height(".slotB1700000000000") >= 90 && await height(".slotA1700000000000") >= 90);
+    await set({cosmeticFiltering: true});
+    await until("re-enabling cosmetics recognizes both mounted creatives", async () =>
+      await height(".slotB1700000000000") === 0 && await height(".slotA1700000000000") === 0);
+    await page.evaluate("document.querySelector('.slotA1700000000000').className = 'reader-panel'");
+    await until("reusing a sponsored card for ordinary content restores its layout", async () => await height("#slotA") >= 90);
+    // A publisher policy can reject the inline sheet while still displaying
+    // the ad content. A failed sheet must also lead to checking the slot.
+    await page.evaluate(`(() => {
+      const policy = document.createElement('meta');
+      policy.httpEquiv = 'Content-Security-Policy';
+      policy.content = "style-src 'none'";
+      document.head.append(policy);
+      const slot = document.createElement('div');
+      slot.id = 'slotC';
+      slot.innerHTML = ${JSON.stringify(creative("qvzet", "slotC1700000000000", "Sponsored content"))};
+      document.body.append(slot);
+    })()`);
+    await until("a rejected inline stylesheet still identifies the embedded ad", async () =>
+      await height(".slotC1700000000000") === 0);
+  } finally {
+    await page.evaluate("if (window.previewClip) URL.revokeObjectURL(window.previewClip)");
+    await set({cosmeticFiltering: true});
+  }
 }
 
 async function testProfileFrame(open, set, ad) {

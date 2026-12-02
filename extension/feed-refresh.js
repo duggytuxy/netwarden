@@ -17,8 +17,12 @@ globalThis.NetwardenFeedRefresh = (() => {
     const now = Date.now();
     const common = {id: crypto.randomUUID(), lastChecked: now, lastUpdated: now, status: "current"};
     if (!input) return {...common, type: "snapshot", status: "needsReconnect"};
-    if (input.type === "https") return {...common, type: "https", url: NetwardenListSources.normalizeUrl(input.url),
-      validators: validators(input.validators)};
+    if (input.type === "https") {
+      const url = NetwardenListSources.normalizeUrl(input.url);
+      const source = {...common, type: "https", url, validators: validators(input.validators)};
+      if (url === NetwardenListSources.presets.adguard) source.dnsEndAnchors = true;
+      return source;
+    }
     if (input.type !== "file" || !NetwardenSettingsBackup.validFileName(input.filename)) throw new Error("invalidList");
     let handle;
     if (input.token !== undefined) {
@@ -33,15 +37,26 @@ globalThis.NetwardenFeedRefresh = (() => {
   }
 
   function migrate(entry) {
-    if (entry.source?.id) return false;
-    const preset = Object.values(NetwardenListSources.presets).find(address => {
-      const url = new URL(address);
-      return entry.summary.name === url.host + url.pathname;
-    });
-    const common = {id: crypto.randomUUID(), lastChecked: null, lastUpdated: null};
-    entry.source = preset ? {...common, type: "https", url: preset, status: "current", validators: {}} :
-      {...common, type: "snapshot", status: "needsReconnect"};
-    return true;
+    let changed = false;
+    if (!entry.source?.id) {
+      const preset = Object.values(NetwardenListSources.presets).find(address => {
+        const url = new URL(address);
+        return entry.summary.name === url.host + url.pathname;
+      });
+      const common = {id: crypto.randomUUID(), lastChecked: null, lastUpdated: null};
+      entry.source = preset ? {...common, type: "https", url: preset, status: "current", validators: {}} :
+        {...common, type: "snapshot", status: "needsReconnect"};
+      changed = true;
+    }
+    if (entry.source.type === "https" && entry.source.url === NetwardenListSources.presets.adguard &&
+        !entry.source.dnsEndAnchors) {
+      // Re-read the same bytes once under DNS syntax. Installed rules remain
+      // active until a valid replacement commits, including across restarts.
+      delete entry.fingerprint;
+      entry.source = {...entry.source, dnsEndAnchors: true, validators: {}, lastChecked: null};
+      changed = true;
+    }
+    return changed;
   }
 
   function info(entries) {

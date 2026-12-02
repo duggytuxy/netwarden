@@ -45,6 +45,18 @@ globalThis.NetwardenProtectionRules = (() => {
         id: 58, priority: 2, action: { type: "block" },
         condition: { requestDomains: videoSites, resourceTypes: ["main_frame", ...resourceTypes],
           regexFilter: "^https?://[^/?#]+/_xa/ads(_batch)?/?([?]|$)", isUrlFilterCaseSensitive: true }
+      }, {
+        // Embedded creatives and popunders can navigate without fetching an ad manifest.
+        id: 59, priority: 2, action: { type: "block" },
+        condition: { initiatorDomains: videoSites, requestDomains: ["flffetre.net"],
+          resourceTypes: ["main_frame", ...resourceTypes], regexFilter: "^https?://[^/?#]+/_[xz]/", isUrlFilterCaseSensitive: true }
+      }, {
+        // Conversion tags also send events directly, without their loader script.
+        id: 60, priority: 2, action: { type: "block" },
+        condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com"],
+          resourceTypes: ["image", "ping", "script", "xmlhttprequest"],
+          regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
+            "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
       });
     }
     if (settings.blockDeceptive) {

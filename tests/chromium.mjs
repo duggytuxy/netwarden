@@ -14,6 +14,7 @@ import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
 import { registerPackage } from "./helpers/packed-profile.mjs";
+import { presetFixtures, presetHosts, testPresetFiltering } from "./helpers/preset-filtering.mjs";
 
 const extension = fileURLToPath(new URL("../extension", import.meta.url));
 const packed = process.env.NETWARDEN_CRX;
@@ -21,6 +22,12 @@ const inbox = "https://mail.google.com/mail/u/0/";
 const other = "https://destination.test";
 const embeddedFixture = "paypal.com.account.test";
 const idnFixture = new URL("https://g\u043eogle.com").hostname;
+const doubleIdnFixture = new URL("https://g\u043e\u03bfgle.com").hostname;
+const conversionPixels = [
+  ["px.ads.linkedin.com", "/collect/?pid=fixture", "/collection"],
+  ["ct.pinterest.com", "/v3/?event=pagevisit", "/v30/"],
+  ["s.pinimg.com", "/ct/core.js", "/media/photo.jpg"]
+];
 const fixture = `<!doctype html><meta charset="utf-8"><title>Local inbox fixture</title>
   <a id="direct" href="${other}/cached">Direct link</a>
   <a id="local" href="/local">Local</a>
@@ -42,19 +49,8 @@ async function localServer(temp) {
   const spki = createHash("sha256").update(der).digest("base64");
   // One second of locally generated black VP8 video, playable by Chromium.
   const clip = await readFile(new URL("./fixtures/blank.webm", import.meta.url));
-  const feeds = new Map();
-  const files = [
-    ["hagezi", "/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt"],
-    ["adguard", "/AdGuardSDNSFilter/Filters/filter.txt"],
-    ["threats", "/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt"]
-  ];
-  for (const [name, path] of files) {
-    const basic = Array.from({ length: 300 }, (_, i) => "entry" + i + ".example").join("\n");
-    const text = process.env.NETWARDEN_PRESET_FIXTURES
-      ? await readFile(join(process.env.NETWARDEN_PRESET_FIXTURES, name + ".txt"), "utf8")
-      : (name === "hagezi" ? basic : "||ad.example^\n@@||safe.ad.example^\n");
-    feeds.set(path, text);
-  }
+  const presets = await presetFixtures(process.env.NETWARDEN_PRESET_FIXTURES);
+  const feeds = new Map(presets.map(preset => [new URL(preset.address).pathname, preset.text]));
   feeds.set("/custom.txt", "https://destination.test/nested?custom=1\n");
   const hits = [];
   const subscription = httpsSubscriptions();
@@ -62,6 +58,11 @@ async function localServer(temp) {
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     hits.push({ host: req.headers.host, path: req.url });
     if (subscription.respond(req, res)) return;
+    if (req.url.startsWith("/preset-probe/")) {
+      res.writeHead(200, {"content-type": "text/plain", "cache-control": "no-store", "access-control-allow-origin": "*"});
+      res.end("Preset probe");
+      return;
+    }
     if (req.url === "/media/blank.webm") {
       res.writeHead(200, { "content-type": "video/webm", "content-length": clip.length });
       res.end(clip);
@@ -124,7 +125,7 @@ async function localServer(temp) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { server, spki, hits, subscription, port: server.address().port, finishImage() { stalledImage?.end(); } };
+  return { server, spki, hits, subscription, presets, port: server.address().port, finishImage() { stalledImage?.end(); } };
 }
 
 test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 120000 }, async t => {
@@ -135,7 +136,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const site = await localServer(temp);
     server = site.server;
     const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
-      "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", embeddedFixture, idnFixture]
+      "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
+      doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
     // Chromium requires Developer mode to reload a command-line unpacked extension.
@@ -614,10 +616,74 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
+    await t.test("creative clicks and popup navigations stop before the ad relay", async () => {
+      await set({ enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: false, allowlist: [], blocklist: [] });
+      for (const [source, path, scripted, blocked] of [
+        ["www.youporn.com", "/_z/example", false, true],
+        ["fr.youporn.com", "/_x/example", true, true],
+        ["www.youporn.com", "/_z-preview/example", false, false],
+        ["first-load.example", "/_x/from-elsewhere", true, false]
+      ]) {
+        const url = "https://flffetre.net" + path;
+        const opener = await open("https://" + source + "/relay-fixture");
+        let destination;
+        try {
+          await until("local relay fixture", () => opener.evaluate("document.title === 'Local inbox fixture'"));
+          await opener.evaluate(`(() => {
+            const url = ${JSON.stringify(url)};
+            const trigger = document.createElement(${scripted ? "'button'" : "'a'"});
+            trigger.id = 'visit-relay';
+            trigger.textContent = 'Continue';
+            if (trigger.localName === 'button') trigger.onclick = () => window.open(url, '_blank', 'noopener');
+            else Object.assign(trigger, { href: url, target: '_blank', rel: 'noopener' });
+            document.body.append(trigger);
+          })()`);
+          const known = new Set((await targets()).map(target => target.targetId));
+          await opener.click("#visit-relay");
+          const next = await until("destination tab", async () =>
+            (await targets()).find(target => target.type === "page" && !known.has(target.targetId)));
+          destination = await browser.page(next.targetId);
+          if (blocked) {
+            await until("browser rejects " + path, async () =>
+              (await destination.call("Page.getFrameTree")).frameTree.frame.unreachableUrl === url);
+          } else {
+            await until("ordinary destination loads", () =>
+              destination.evaluate("location.href === " + JSON.stringify(url) + " && document.title === 'Local inbox fixture'"));
+          }
+          assert.equal(site.hits.some(hit => hit.host === "flffetre.net" && hit.path === path), !blocked);
+        } finally {
+          await destination?.close();
+          await opener.close();
+        }
+      }
+      await set({ cosmeticFiltering: true });
+    });
+
+    await t.test("conversion tags stop before the network while other resources on each host load", async () => {
+      await set({ enabled: true, mode: "listed", blockResources: true, allowlist: [], blocklist: [] });
+      const tab = await open("https://first-load.example/tag-fixture");
+      try {
+        await until("conversion tag fixture", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+        for (const [host, tracker, asset] of conversionPixels) {
+          for (const [path, allowed] of [[tracker, false], [asset, true]]) {
+            const url = "https://" + host + path;
+            assert.equal(await tab.evaluate("fetch(" + JSON.stringify(url) +
+              ", {mode:'no-cors', cache:'no-store'}).then(()=>true,()=>false)"), allowed, url);
+            assert.equal(site.hits.some(hit => hit.host === host && hit.path === path), allowed, url);
+          }
+        }
+        await set({allowlist: [conversionPixels[0][0]]});
+        assert.ok(await tab.evaluate("fetch('https://px.ads.linkedin.com/collect/?exception', {mode:'no-cors'}).then(()=>true,()=>false)"));
+      } finally {
+        await tab.close();
+        await set({allowlist: []});
+      }
+    });
+
     await t.test("native lookalike rules block address-bar visits before loading and respect an explicit allow", async () => {
       await set({enabled: true, mode: "listed", blockDeceptive: true, allowlist: [], blocklist: []});
       const recent = () => options.evaluate("chrome.runtime.sendMessage({type:'getAutoBlocks'})");
-      for (const host of [embeddedFixture, idnFixture]) {
+      for (const host of [embeddedFixture, idnFixture, doubleIdnFixture]) {
         const url = "https://" + host + "/lookalike-fixture";
         const reached = () => site.hits.some(hit => hit.host === host && hit.path === "/lookalike-fixture");
         const denied = await page.call("Page.navigate", {url});
@@ -665,6 +731,13 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await set({enabled: true});
       }
     });
+
+    for (const preset of site.presets) {
+      await t.test(preset.id + " alone blocks listed subresources and navigations until removal", async () => {
+        await set({enabled: true, mode: "listed", blockResources: true, blockDeceptive: false, blocklist: [], allowlist: []});
+        await testPresetFiltering(preset, site, open, options, selectValue, listRecords);
+      });
+    }
 
     await t.test("all three HTTPS presets import through the options page and survive reopening", async () => {
       for (const [index, preset] of ["hagezi", "adguard", "threats"].entries()) {

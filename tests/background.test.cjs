@@ -213,6 +213,32 @@ test("new source suffixes register once and carry across worker suspension", asy
   assert.equal(data.rules.find(rule => rule.id === 4).condition.regexFilter, "^https?://$");
 });
 
+test("registering a new initiator replaces only the native navigation rule", async () => {
+  const { send, data, chrome } = worker();
+  await send(popup, patch({ enabled: true, allowlist: ["trusted.test"], blocklist: ["blocked.test"] }));
+  await send(website, get);
+  const updates = [];
+  const dnr = chrome.declarativeNetRequest;
+  const update = dnr.updateSessionRules;
+  dnr.updateSessionRules = change => {
+    updates.push(structuredClone(change));
+    return update(change);
+  };
+  await send(webmail, get);
+  await send(webmail, get);
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0].removeRuleIds, [1]);
+  assert.deepEqual(updates[0].addRules.map(rule => rule.id), [1]);
+  assert.deepEqual(updates[0].addRules[0].condition.initiatorDomains, ["test", "com"]);
+
+  // Chromium can return lists and rules in a different order on worker wake.
+  data.rules.reverse();
+  for (const rule of data.rules) rule.condition.resourceTypes.reverse();
+  const next = worker(data);
+  await next.send(popup, get);
+  assert.equal(next.counts.rules, 0);
+});
+
 test("local network initiators register without recording ports or paths and extension IDs stay excluded", async () => {
   const { send, data } = worker();
   await send(popup, patch({ enabled: true }));
@@ -586,4 +612,61 @@ test("in-flight downloads do not hold the worker queue or overwrite a removed or
       assert.deepEqual([...w.data.feeds.get(name).rules[0].condition.requestDomains], ["original.test"]);
     } else assert.equal(w.data.feeds.has(name), false);
   }
+});
+
+test("the AdGuard DNS preset upgrades identical bytes once and resumes conditional checks", async () => {
+  const url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt";
+  const name = new URL(url).host + new URL(url).pathname;
+  const text = "||ads.test^\n@@||safe.ads.test^|\n@@|exact.ads.test^|";
+  const old = worker();
+  assert.ok((await old.send(popup, patch({enabled: true}))).ok);
+  // A generic import reproduces the previous parser's native rules and raw digest.
+  assert.ok((await old.send(options, {...importList(name, text), source: {type: "https", url: "https://mirror.test/filter.txt",
+    validators: {etag: '"same"', lastModified: "Mon, 01 Jan 2024 00:00:00 GMT"}}})).ok);
+  const entry = () => old.data.feeds.get(name).entry;
+  entry().source.url = url;
+  const generation = entry().source.id;
+  const native = () => old.data.rules.find(r => r.id >= 100).condition;
+  assert.equal(entry().summary.exceptions, 0);
+  const version = old.data.version;
+  const w = worker(old.data);
+  await w.send(popup, get);
+  assert.equal(entry().source.id, generation);
+  assert.equal(entry().source.lastChecked, null);
+  assert.equal(entry().fingerprint, undefined);
+  let firstRequest;
+  w.useTransport(async (address, headers) => {
+    firstRequest = {address, headers: {...headers}};
+    throw new Error("Offline");
+  });
+  await w.refresh();
+  assert.deepEqual(firstRequest, {address: url, headers: {}});
+  assert.equal(entry().source.status, "error");
+  assert.equal(old.data.version, version);
+  assert.equal(native().excludedRequestDomains, undefined);
+  const restarted = worker(old.data);
+  await restarted.send(popup, get);
+  assert.ok(entry().source.lastChecked > 0);
+  entry().source.lastChecked = 0;
+  restarted.useTransport(async (address, headers) => {
+    assert.deepEqual({...headers}, {});
+    return {text, validators: {etag: '"same"'}};
+  });
+  await restarted.refresh();
+  assert.equal(entry().source.status, "current");
+  assert.equal(entry().summary.exceptions, 1);
+  assert.equal(old.data.version, version + 1);
+  assert.deepEqual([...native().excludedRequestDomains], ["safe.ads.test"]);
+  entry().source.lastChecked = 0;
+  restarted.useTransport(async (address, headers) => {
+    assert.equal(headers.etag, '"same"');
+    return {notModified: true};
+  });
+  await restarted.refresh();
+  assert.equal(old.data.version, version + 1);
+  assert.equal(entry().source.status, "current");
+  // Replacing with an ordinary snapshot keeps the generic grammar for the same bytes and name.
+  await restarted.send(options, importList(name, text));
+  assert.equal(entry().summary.exceptions, 0);
+  assert.equal(native().excludedRequestDomains, undefined);
 });

@@ -70,6 +70,22 @@ test("path, port, resource type and source checks retain native scope", async ()
   assert.equal(await match("https://destination.test/?email=user@example.test", {type: "main_frame"}), 1);
 });
 
+test("conversion pixels and their loader match only the published tracking paths and resource types", async () => {
+  const {match} = setup();
+  for (const [url, type] of [
+    ["https://px.ads.linkedin.com/collect/?pid=test", "image"], ["https://dc.ads.linkedin.com/collect", "ping"],
+    ["https://ct.pinterest.com/v3/?event=pagevisit", "xmlhttprequest"], ["https://s.pinimg.com/ct/core.js", "script"]
+  ]) {
+    assert.equal(await match(url, {type}), 60);
+    assert.equal(await match(url, {type: "main_frame", initiator: undefined}), null);
+    assert.equal(await setup({blockResources: false}).match(url, {type}), null);
+  }
+  for (const url of ["https://px.ads.linkedin.com/collection", "https://ct.pinterest.com/v30/",
+    "https://s.pinimg.com/ct/core.js.map", "https://cdn.pinimg.com/ct/core.js", "https://s.pinimg.com/media/photo.jpg"]) {
+    assert.equal(await match(url), null);
+  }
+});
+
 test("direct navigation enforces explicit blocks while link modes require a registered initiator", async () => {
   const {match, reads, first} = setup();
   const url = "https://feed.test/whatever";
@@ -102,6 +118,20 @@ test("first-party video ad requests retain endpoint, hostname and settings scope
   assert.equal(await match("https://unrelated.test/_xa/ads"), null);
   const disabled = setup({blockResources: false});
   assert.equal(await disabled.match("https://www.youporn.com/_xa/ads"), null);
+});
+
+test("embedded creative clicks and popunders match only the site's ad proxy paths", async () => {
+  const {match} = setup();
+  const initiator = "https://fr.youporn.com";
+  for (const [path, type] of [["_x/example", "main_frame"], ["_z/example", "main_frame"], ["_z/example", "sub_frame"]]) {
+    assert.equal(await match("https://flffetre.net/" + path, {initiator, type}), 59);
+  }
+  for (const path of ["/_z-preview/example", "/help?next=/_x/example", "/_Z/example"]) {
+    assert.equal(await match("https://flffetre.net" + path, {initiator, type: "sub_frame"}), null);
+  }
+  assert.equal(await match("https://flffetre.net/_x/example", {initiator: "https://unrelated.example", type: "sub_frame"}), null);
+  assert.equal(await match("https://media.example/_x/example", {initiator, type: "sub_frame"}), null);
+  assert.equal(await setup({blockResources: false}).match("https://flffetre.net/_z/example", {initiator, type: "sub_frame"}), null);
 });
 
 test("feed evidence enforces per-source exclusions, exact URLs, method and current resource scope", async () => {

@@ -57,10 +57,11 @@ test("automatic history keeps only confirmed hosts and drops credentials, paths,
   await record(50, "https://ads.example/banner", "image");
   await record(50, "https://pixel.google-analytics.com/event", "image");
   await record(51, "https://facebook.com/tr?id=secret", "image");
+  await record(60, "https://ct.pinterest.com/v3/?id=secret", "ping");
   await record(52, "https://login:password@deceptive.test/private?q=secret#frag");
   await api.recordDeceptive("another.test", 1);
   assert.equal(await api.recordDeceptive("https://bad.test/path", 1), false);
-  assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "tracker", "tracker", "deceptive", "deceptive"]);
+  assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "tracker", "tracker", "tracker", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
   assert.doesNotMatch(JSON.stringify(data), /secret|password|login|banner|private|frag|https:/);
 });
@@ -173,6 +174,7 @@ test("site ad observations and threat matches remain local evidence without doma
   for (const id of [53, 54, 55, 56, 57]) await record(id, "https://rule" + id + ".test/path");
   // A first-party ad fetch is counted without caching the site's playback hostname.
   assert.equal(await record(58, "https://video.test/_xa/ads_batch", "xmlhttprequest"), false);
+  assert.equal(await record(59, "https://proxy.test/_z/example", "main_frame"), false);
   assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "ad", "ad", "ad", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
 });

@@ -8,6 +8,8 @@ require("../extension/protection-rules.js");
 require("../extension/request-matcher.js");
 
 const mixed = new URL("https://g\u043eogle.com").hostname;
+const doubleMixed = new URL("https://g\u043e\u03bfgle.com").hostname;
+const doubleProton = new URL("https://\u0440r\u043eton.me").hostname;
 const settings = { ...NetwardenPolicy.defaults(), enabled: true, mode: "listed" };
 const decide = (url, patch = {}) => NetwardenPolicy.evaluate({...settings, ...patch}, "https://mail.example.test/", url);
 
@@ -34,9 +36,25 @@ test("a single mixed-script collision must reproduce a configured brand and its 
   assert.equal(decide(lookalike, {allowlist: [mixed], blocklist: [mixed]}).reason, "blocklist");
 });
 
+test("two substitutions in the same brand label match across scripts, suffixes and subdomains", () => {
+  for (const host of [doubleMixed, doubleProton]) {
+    assert.equal(decide("https://" + host + "/").reason, "deceptive", host);
+    assert.equal(decide("http://mail." + host + ".:8080/").reason, "deceptive", host);
+  }
+  const allowed = "trusted." + doubleMixed;
+  assert.equal(decide("https://" + allowed + "/", {allowlist: [doubleMixed]}).reason, "allowlist");
+  assert.equal(decide("https://" + doubleMixed + "/", {allowlist: [allowed]}).reason, "deceptive");
+  assert.equal(decide("https://" + allowed + "/", {allowlist: [allowed], blocklist: [doubleMixed]}).reason, "blocklist");
+  assert.equal(decide("https://" + doubleMixed + "/", {blockDeceptive: false}).blocked, false);
+  for (const host of ["g\u043e\u03bfgle.test", "g\u043e\u03bfgles.com", doubleMixed + ".example.com",
+    "\u0440r\u043eton.com", "proton.me", "bücher.com"]) {
+    assert.equal(decide("https://" + host + "/").blocked, false, host);
+  }
+});
+
 test("native lookalike rules cover typed navigations and retain manual, scheme and resource scope", async () => {
   const current = {
-    settings: {...settings, allowlist: ["trusted.google.com.fixture.test", "allowed." + mixed]},
+    settings: {...settings, allowlist: ["trusted.google.com.fixture.test", "allowed." + mixed, "trusted." + doubleMixed]},
     rules: [], catalog: {version: 0, entries: []}
   };
   const marker = {id: 4, priority: 1024, action: {type: "allow"},
@@ -47,6 +65,12 @@ test("native lookalike rules cover typed navigations and retain manual, scheme a
   }, current, () => { throw new Error("Unexpected feed read"); });
   assert.equal(await report("https://google.com.fixture.test:8443/path"), 56);
   assert.equal(await report("http://mail." + mixed + "/"), 57);
+  assert.equal(await report("https://" + doubleMixed + "/"), 57);
+  assert.equal(await report("https://mail." + doubleProton + "/"), 57);
+  assert.equal(await report("https://trusted." + doubleMixed + "/"), null);
+  assert.equal(await report("https://" + doubleMixed + "/thumbnail", "image"), null);
+  assert.equal(await report("ftp://" + doubleMixed + "/"), null);
+  assert.equal(await report("https://" + doubleMixed + ".example.com/"), null);
   assert.equal(await report("https://allowed." + mixed + "/"), null);
   assert.equal(await report("https://trusted.google.com.fixture.test/"), null);
   assert.equal(await report("https://parent.google.com.suffix.microsoft.com/"), null);

@@ -11,6 +11,7 @@
     "ip6-allhosts", "0.0.0.0", "[::]", "[::1]"
   ]);
   const domainRule = /^(@@)?\|\|([^\s|^$]+)\^$/;
+  const dnsDomainRule = /^(@@)?\|\|([^\s|^$]+)\^\|?$/;
 
   function exceedsSizeLimit(text) {
     if (text.length > maxBytes) return true;
@@ -73,9 +74,12 @@
     }
   }
 
-  function parse(text) {
+  function parse(text, {dnsEndAnchors = false} = {}) {
     if (typeof text !== "string") throw new TypeError("Expected filter list text");
     if (exceedsSizeLimit(text)) throw new RangeError("Filter list exceeds 32 MiB");
+    // Both ^ and a trailing | mark the end of an AdGuard DNS hostname mask.
+    // A leading single | is exact-host syntax and stays distinct.
+    const wholeHost = dnsEndAnchors ? dnsDomainRule : domainRule;
     const domains = new Set();
     const exceptions = new Set();
     const urls = new Set();
@@ -107,7 +111,7 @@
         else tally.skipped++;
         continue;
       }
-      const adblock = domainRule.exec(line);
+      const adblock = wholeHost.exec(line);
       if (adblock) {
         const host = importableHost(adblock[2]);
         if (host) add(adblock[1] ? exceptions : domains, host);
