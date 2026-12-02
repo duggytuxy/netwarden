@@ -50,7 +50,8 @@ export function launchChromium(args, env = process.env) {
     try {
       return await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject });
-        timer = setTimeout(() => reject(new Error("Chromium timed out on " + method)), 8000);
+        const timeout = new Error("Chromium timed out on " + method);
+        timer = setTimeout(() => reject(timeout), 8000);
         child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
       });
     } finally {

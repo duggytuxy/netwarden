@@ -814,7 +814,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           expression: "chrome.runtime?.id", contextId: previousWorld, returnByValue: true
         });
         assert.equal((await runtimeId()).result.value, id);
-        await popup.evaluate("chrome.runtime.reload(); true");
+        // Let DevTools acknowledge the command before the reload destroys the popup.
+        await popup.evaluate("setTimeout(() => chrome.runtime.reload(), 0); true");
         await until("invalidated content script", async () => (await runtimeId()).result.value !== id);
         // Chromium reports an unpacked reload as an update. Reloading a signed
         // package at the same version does not dispatch the update event.
