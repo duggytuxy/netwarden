@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
-import { foreignSpotlightFixture, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
+import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
@@ -60,9 +60,9 @@ async function localServer(temp) {
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     hits.push({ host: req.headers.host, path: req.url });
     if (subscription.respond(req, res)) return;
-    if (req.url === "/local-spotlight-frame") {
+    if (foreignProfileAds.has(req.url)) {
       res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
-      res.end(foreignSpotlightFixture);
+      res.end(foreignProfileAds.get(req.url));
       return;
     }
     if (req.url === "/loading-badge") {

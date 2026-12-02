@@ -7,14 +7,24 @@ const spotlight = '<div id="ads-container" data-creative="urn:li:sponsoredCreati
   '<a href="/li/tscp/sct?test=1">Ad destination</a></section></div>';
 const spotlightDocument = '<!doctype html><meta name="adType" content="spotlight-right-rail">' +
   '<meta name="pageKey" content="d_flagship3_profile_view_base">' + spotlight;
-// This local child can report its own layout across the browser's origin boundary.
-export const foreignSpotlightFixture = spotlightDocument + `<script>
+const workWithUs = `<div id="react-root" data-ssr-props='{"contentType":"SAS_DYNAMIC_AD_FOLLOW_COMPANY","creative":"urn:li:sponsoredCreative:42"}'>` +
+  '<main id="wwu-container" data-testid="wwu-profile-and-company-container" aria-label="Work With Us Container" style="width:300px;height:250px">' +
+  '<p>Company updates</p><a data-testid="wwu-profile-and-company-container__cta" href="https://www.linkedin.com/li/tscp/sct?test=1">Follow</a>' +
+  '<div data-testid="promoted-badge"><button data-testid="promoted-badge__button">Ad options</button></div></main></div>';
+const workWithUsDocument = '<!doctype html><title>Work With Us</title>' + workWithUs;
+const profileAds = [
+  {name: "Spotlight", cardId: "ads-container", path: "/local-spotlight-frame", document: spotlightDocument},
+  {name: "Work With Us", cardId: "wwu-container", path: "/local-work-with-us-frame", document: workWithUsDocument}
+];
+
+// Each local child reports its own card height across the browser's origin boundary.
+export const foreignProfileAds = new Map(profileAds.map(ad => [ad.path, ad.document + `<script>
   window.addEventListener('message', event => {
     if (event.source === parent && event.origin === 'https://www.linkedin.com' && event.data === 'measure') {
-      parent.postMessage({ height: document.querySelector('#ads-container').getBoundingClientRect().height }, event.origin);
+      parent.postMessage({ height: document.getElementById(${JSON.stringify(ad.cardId)}).getBoundingClientRect().height }, event.origin);
     }
   });
-</script>`;
+</script>`]));
 const fixtures = [
   {
     host: "www.linkedin.com",
@@ -23,8 +33,9 @@ const fixtures = [
       '<a id="job" href="/jobs/view/1">Job</a></aside>' +
       '<a id="other" href="/li/tscp/sct-more?example=1">Other path</a>' +
       '<a id="foreign" href="https://other.example/li/tscp/sct?example=1">Another service</a>' + spotlight +
-      '<section id="profile"><h2>Profile language</h2><a href="/public-profile">Public profile and URL</a></section>',
-    hidden: ["slot", "sponsor", "ads-container"], visible: ["mixed", "job", "other", "foreign", "profile"]
+      workWithUs + '<section id="profile"><h2>Profile language</h2><a href="/public-profile">Public profile and URL</a>' +
+      '<a id="follow" href="/company/example/">Follow</a><span id="badge" data-testid="promoted-badge">Label</span></section>',
+    hidden: ["slot", "sponsor", "ads-container", "wwu-container"], visible: ["mixed", "job", "other", "foreign", "profile", "follow", "badge"]
   },
   {
     host: "www.youtube.com",
@@ -46,15 +57,15 @@ const fixtures = [
   {
     host: "first-load.example",
     markup: '<a href="/li/tscp/sct?sample=1" id="link">Link</a><ytd-ad-slot-renderer id="card">Card</ytd-ad-slot-renderer>' +
-      '<div data-ad-zone="sample" id="zone">Section</div>' + spotlight,
-    hidden: [], visible: ["link", "card", "zone", "ads-container"]
+      '<div data-ad-zone="sample" id="zone">Section</div>' + spotlight + workWithUs,
+    hidden: [], visible: ["link", "card", "zone", "ads-container", "wwu-container"]
   }
 ];
 
 export async function testSiteCosmetics(open, set) {
   await set({ enabled: true, mode: "listed", cosmeticFiltering: true, allowlist: [], blocklist: [] });
   for (const { host, markup, hidden, visible } of fixtures) {
-    const url = "https://" + host + "/local-cosmetic-test";
+    const url = "https://" + host + (host === "www.linkedin.com" ? "/in/example-owner/" : "/local-cosmetic-test");
     const page = await open(url);
     try {
       await until("local fixture on " + host, () => page.evaluate(
@@ -70,10 +81,10 @@ export async function testSiteCosmetics(open, set) {
       await page.close();
     }
   }
-  await testSpotlightFrame(open, set);
+  for (const ad of profileAds) await testProfileFrame(open, set, ad);
 }
 
-async function testSpotlightFrame(open, set) {
+async function testProfileFrame(open, set, ad) {
   const page = await open("https://www.linkedin.com/in/example-owner/");
   try {
     await until("LinkedIn layout fixture", () => page.evaluate("document.title === 'Local inbox fixture'"));
@@ -82,36 +93,36 @@ async function testSpotlightFrame(open, set) {
         '<a href="/public-profile">Public profile and URL</a></section>' +
         '<div id="reservation" style="min-height:250px"><iframe id="rail-frame" width="300" height="250"></iframe></div>' +
         '<div id="following">Account settings</div></aside>';
-      document.getElementById('rail-frame').srcdoc = ${JSON.stringify(spotlightDocument)};
+      document.getElementById('rail-frame').srcdoc = ${JSON.stringify(ad.document)};
     })()`);
     const layout = () => page.evaluate(`(() => {
       const rect = id => document.getElementById(id).getBoundingClientRect();
       const frame = document.getElementById('rail-frame');
       return {
         profile: rect('profile').height, gap: rect('following').top - rect('profile').bottom,
-        frame: rect('rail-frame').height, creativeLoaded: !!frame.contentDocument?.querySelector('.da-card-creative')
+        frame: rect('rail-frame').height, childLoaded: !!frame.contentDocument?.body?.firstElementChild
       };
     })()`);
     const collapsed = async () => {
       const s = await layout();
-      return s.creativeLoaded && s.profile > 0 && s.gap < 1 && s.frame === 0;
+      return s.childLoaded && s.profile > 0 && s.gap < 1 && s.frame === 0;
     };
     const shown = async () => {
       const s = await layout();
       return s.profile > 0 && s.gap >= 250 && s.frame >= 250;
     };
-    await until("Spotlight card and its late iframe reservation disappear", collapsed);
+    await until(ad.name + " card and its iframe reservation disappear on the owner profile", collapsed);
     await page.evaluate(`(() => {
       history.pushState({}, '', '/in/example-member/');
       const replacement = document.createElement('iframe');
       replacement.id = 'rail-frame';
       replacement.width = '300';
       replacement.height = '250';
-      replacement.srcdoc = ${JSON.stringify(spotlightDocument)};
+      replacement.srcdoc = ${JSON.stringify(ad.document)};
       document.getElementById('rail-frame').replaceWith(replacement);
       document.querySelector('#profile h2').textContent = 'Member profile';
     })()`);
-    await until("a second profile's new Spotlight frame collapses after same-tab navigation", collapsed);
+    await until(ad.name + " frame collapses after same-tab navigation to another profile", collapsed);
     assert.ok(await page.evaluate("document.querySelector('#profile a').getClientRects().length > 0 && location.pathname === '/in/example-member/'"));
     await set({allowlist: ["www.linkedin.com"]});
     await until("allowlisting restores the ad frame and its reservation", shown);
@@ -121,6 +132,40 @@ async function testSpotlightFrame(open, set) {
     await until("turning off cosmetic filtering restores the frame", shown);
     await set({cosmeticFiltering: true});
     await until("turning cosmetics back on hides the ad again", collapsed);
+    const inChild = body => page.evaluate(`(child => { ${body} })(document.getElementById('rail-frame').contentDocument)`);
+    const card = "child.getElementById(" + JSON.stringify(ad.cardId) + ")";
+    await inChild(card + `.insertAdjacentHTML('afterend', '<a id="settings" href="/settings">Profile settings</a>')`);
+    await until(ad.name + " preserves adjacent settings in a mixed frame", async () =>
+      await shown() && await inChild("return child.getElementById('settings').getClientRects().length > 0 && !" + card + ".getClientRects().length"));
+    await inChild("child.getElementById('settings').remove()");
+    await until(ad.name + " collapses the frame again when it contains only the ad", collapsed);
+    if (ad.cardId === "wwu-container") {
+      await inChild(`child.body.innerHTML = '<div id="react-root"><main id="wwu-container">' +
+        '<a id="follow" href="/company/example/">Follow</a><span id="label">Label</span></main></div>';`);
+      await until("the reused ad frame restores an ordinary follow action", async () =>
+        await shown() && await inChild("return child.getElementById('follow').getClientRects().length > 0"));
+
+      await inChild("child.getElementById('label').dataset.testid = 'promoted-badge'");
+      await until("the container ID and a late promoted badge identify the card", collapsed);
+      await inChild(`const main = child.querySelector('main');
+        main.removeAttribute('id');
+        main.dataset.testid = 'wwu-profile-and-company-container';
+        child.getElementById('label').removeAttribute('data-testid');
+        child.getElementById('follow').href = '/li/tscp/sct-more?test=1';`);
+      await until("the endpoint prefix alone leaves the follow card visible", async () =>
+        await shown() && await inChild("return child.getElementById('follow').getClientRects().length > 0"));
+      await inChild("child.getElementById('follow').href = 'https://www.linkedin.com/li/tscp/sct?test=1'");
+      await until("the container test ID and an updated sponsored URL identify the card", collapsed);
+
+      await inChild(`child.querySelector('main').removeAttribute('data-testid');
+        child.getElementById('follow').dataset.testid = 'company-actions__cta';`);
+      await until("an anonymous main with only a paid destination stays visible", shown);
+      await inChild("child.getElementById('label').dataset.testid = 'promoted-badge'");
+      await until("a direct promoted badge and paid CTA identify a dedicated ad after its container hooks change", collapsed);
+      await inChild(`child.querySelector('main').insertAdjacentHTML('beforeend', '<a id="news" href="/news">Company news</a>')`);
+      await until("a regular destination inside an anonymous main preserves the mixed content", async () =>
+        await shown() && await inChild("return child.getElementById('news').getClientRects().length > 0"));
+    }
     await page.evaluate("document.getElementById('rail-frame').srcdoc = '<!doctype html><h2>Profile settings</h2>'");
     await until("a reused frame displaying ordinary settings is visible", async () =>
       await shown() && await page.evaluate("document.getElementById('rail-frame').contentDocument?.querySelector('h2')?.textContent === 'Profile settings'"));
@@ -133,10 +178,10 @@ async function testSpotlightFrame(open, set) {
         }
       });
       frame.removeAttribute('srcdoc');
-      frame.src = 'https://destination.test/local-spotlight-frame';
+      frame.src = ${JSON.stringify("https://destination.test" + ad.path)};
     })()`);
     const foreignHeight = () => page.evaluate("measureForeign(); window.foreignHeight");
-    await until("the confirmed creative inside a third-party iframe is hidden", async () => await foreignHeight() === 0);
+    await until(ad.name + " creative inside a third-party iframe is hidden", async () => await foreignHeight() === 0);
     await set({allowlist: ["www.linkedin.com"]});
     await until("allowlisting the LinkedIn parent restores the third-party card", async () => await foreignHeight() > 0);
     await set({allowlist: []});

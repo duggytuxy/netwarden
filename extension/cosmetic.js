@@ -27,54 +27,121 @@
   const css = slot + ", " + wrappers + ":empty" + collapseSlot + adShell + " { display: contents !important; }";
   let sheet;
   let stopWatchingFrame;
-  let filterEmbeddedCreative = false;
 
   const linkedInOrigin = /^https?:\/\/(?:[a-z0-9-]+\.)*linkedin\.com(?::[0-9]+)?$/i;
   const creative = '#ads-container[data-creative^="urn:li:sponsoredCreative:"]';
   const card = ".da-card-creative";
   const spotlightMeta = 'meta[name="adType"][content="spotlight-right-rail"]';
-  const frameMarker = "template[data-netwarden-spotlight]";
-  const hideCreative = creative + ":has(" + card + ")" + collapseSlot;
-  const spotlightRules = hideCreative + "iframe:has(> " + frameMarker + ")" + collapseSlot +
-    ":is(div, aside, section):has(> iframe:only-child > " + frameMarker + ", > " +
-    creative + ":only-child " + card + ") { display: contents !important; }";
+  const workRoot = 'main:is(#wwu-container, [data-testid="wwu-profile-and-company-container"])';
+  const frameMarker = "template[data-netwarden-profile-ad]";
+  let profileAds;
 
-  function watchSpotlightFrame(frame) {
-    // Each document owns its marker in the iframe's inert fallback content.
-    // Reusing the frame or retiring an older guard cannot remove a newer marker.
+  function linkedInAds(linkedIn, linkedInParent) {
+    if (profileAds) return profileAds;
+    // Match the tracking endpoint at a path boundary without reading its query.
+    const links = [];
+    const prefixes = ["https://www.linkedin.com", "https://linkedin.com",
+      "http://www.linkedin.com", "http://linkedin.com", "//www.linkedin.com", "//linkedin.com"];
+    if (linkedIn) prefixes.push("");
+    for (const prefix of prefixes) {
+      for (const path of ["/li/tscp/sct", "/li/tscp/sct/"]) {
+        const href = prefix + path;
+        links.push('[href="' + href + '"]', '[href^="' + href + '?"]', '[href^="' + href + '#"]');
+      }
+    }
+    const trackedLink = 'a:is(' + links.join(",") + ')';
+    const badge = '[data-testid="promoted-badge"]';
+    const evidence = ':is(' + badge + ', ' + trackedLink + ')';
+    let workCard = workRoot + ":has(" + evidence + ")";
+    if (linkedInParent) {
+      // Some creatives change both container hooks. A dedicated frame still
+      // exposes its own promoted badge, paid CTA and exclusively sponsored links.
+      workCard += ', body > #react-root > main:has(> ' + badge + '):has(' + trackedLink +
+        '[data-testid$="__cta"]):not(:has(a[href]:not(' + trackedLink + ')))';
+    }
+    const explicitFrame = 'iframe:is([title="advertisement" i], [componentkey$="_ad"])';
+    const rail = ":is(.ad-banner, .ad-banner-container, .right-rail-ad-banner, [data-ad-banner])";
+    const ad = ":is(" + trackedLink + ", " + explicitFrame + ")";
+    const spotlightCard = creative + ":has(" + card + ")";
+    const markedFrame = "iframe:has(> " + frameMarker + ")";
+    // Flatten only the reservation around an identified ad. Text siblings stay in flow.
+    const shell = ":is(div, aside, section):has(> iframe:only-child > " + frameMarker + ", > " +
+      explicitFrame + ":only-child, > " + creative + ":only-child " + card + ", > " +
+      workRoot + ":only-child " + evidence + ")";
+    profileAds = {
+      workCard,
+      local: ad + ", " + rail + ":has(> " + ad + ":only-child)" + hide +
+        [spotlightCard, workCard, markedFrame].join(", ") + collapseSlot + shell + " { display: contents !important; }",
+      embedded: ":root:has(> head > " + spotlightMeta + ") " + spotlightCard + ", " + workCard + collapseSlot
+    };
+    return profileAds;
+  }
+
+  function soleContentElement(parent) {
+    let element = null;
+    for (const node of parent?.childNodes ?? []) {
+      if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) return null;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches("script, style, link, template")) continue;
+      if (element) return null;
+      element = node;
+    }
+    return element;
+  }
+
+  function ownsFrame(element) {
+    while (element !== document.body) {
+      const parent = element.parentElement;
+      if (!parent || soleContentElement(parent) !== element) return false;
+      element = parent;
+    }
+    return true;
+  }
+
+  function watchProfileFrame(frame, workCard) {
+    // Each child owns its marker in the iframe's inert fallback content.
     const marker = frame.ownerDocument.createElement("template");
-    marker.setAttribute("data-netwarden-spotlight", "");
-    let watchedRoot, watchedHead, watchingCreative;
+    marker.setAttribute("data-netwarden-profile-ad", "");
+    let watched = [];
     const observer = new MutationObserver(sync);
     function sync() {
-      const { head, documentElement } = document;
-      const isAd = Boolean(head?.querySelector(spotlightMeta));
-      if (watchingCreative !== isAd || watchedHead !== head || watchedRoot !== documentElement) {
+      const { head, documentElement, body } = document;
+      const spotlight = Boolean(head?.querySelector(spotlightMeta));
+      const outer = soleContentElement(body);
+      const shell = outer?.localName === "div" ? outer : null;
+      const main = shell ? soleContentElement(shell) : outer;
+      const candidate = main?.localName === "main" && (main.matches(workRoot) || shell?.id === "react-root");
+      const deep = spotlight || candidate;
+      const targets = [documentElement, head, body, shell, main, deep];
+      if (targets.some((target, i) => target !== watched[i])) {
         observer.disconnect();
-        if (isAd) {
-          observer.observe(document, { subtree: true, childList: true, attributes: true,
-            attributeFilter: ["id", "class", "data-creative", "name", "content"] });
+        if (deep) {
+          observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true,
+            attributeFilter: ["id", "class", "data-creative", "name", "content", "data-testid", "href"] });
         } else {
-          // Ordinary LinkedIn frames only need to detect a new or replaced ad
-          // declaration in the head. Changes within their bodies do no work.
-          observer.observe(document, { childList: true });
-          if (documentElement) observer.observe(documentElement, { childList: true });
+          // Look for a dedicated frame as its document is assembled. Ordinary
+          // frame bodies only need shallow observation, including the React mount.
+          const shallow = { childList: true };
+          observer.observe(document, shallow);
+          if (documentElement) observer.observe(documentElement, shallow);
           if (head) observer.observe(head, { childList: true, subtree: true, attributes: true,
             attributeFilter: ["name", "content"] });
+          if (body) observer.observe(body, shallow);
+          if (shell) observer.observe(shell, { childList: true, attributes: true, attributeFilter: ["id"] });
+          if (main?.localName === "main") observer.observe(main, { attributes: true, attributeFilter: ["id", "data-testid"] });
         }
-        watchingCreative = isAd;
-        watchedHead = head;
-        watchedRoot = documentElement;
+        watched = targets;
       }
-      const container = isAd && document.getElementById("ads-container");
-      if (frame.contentDocument === document && container && container.matches(creative) && container.querySelector(card)) {
+      const classic = spotlight && document.getElementById("ads-container");
+      const confirmed = (classic && classic.matches(creative) && classic.querySelector(card) && ownsFrame(classic)) ||
+        (candidate && main.matches(workCard));
+      if (confirmed && frame.contentDocument === document) {
         if (marker.parentNode !== frame) frame.append(marker);
       } else {
         marker.remove();
       }
     }
     function start() {
-      watchingCreative = undefined;
+      watched = [];
       sync();
     }
     function pause() {
@@ -93,21 +160,6 @@
 
   function siteRules(host) {
     switch (host) {
-      case "linkedin.com":
-      case "www.linkedin.com": {
-        // Match the sponsored endpoint at a path boundary, without examining its query.
-        const links = [];
-        for (const prefix of ["", "https://www.linkedin.com", "https://linkedin.com",
-          "http://www.linkedin.com", "http://linkedin.com", "//www.linkedin.com", "//linkedin.com"]) {
-          for (const path of ["/li/tscp/sct", "/li/tscp/sct/"]) {
-            const href = prefix + path;
-            links.push('[href="' + href + '"]', '[href^="' + href + '?"]', '[href^="' + href + '#"]');
-          }
-        }
-        const ad = 'a:is(' + links.join(",") + '), iframe[title="advertisement" i], iframe[componentkey$="_ad"]';
-        const rail = ":is(.ad-banner, .ad-banner-container, .right-rail-ad-banner, [data-ad-banner])";
-        return ad + ", " + rail + ":has(> :is(" + ad + "):only-child)" + hide;
-      }
       case "youtube.com":
       case "www.youtube.com":
       case "m.youtube.com": {
@@ -130,27 +182,29 @@
   }
 
   function apply(settings, sourceURL, hostRules) {
+    const parentOrigin = location.ancestorOrigins?.[0];
+    const linkedInParent = linkedInOrigin.test(parentOrigin);
+    const policy = globalThis.NetwardenPolicy;
     const active = settings.enabled && settings.cosmeticFiltering &&
-      globalThis.NetwardenPolicy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
+      policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist" &&
+      !(linkedInParent && policy.evaluate(settings, parentOrigin, parentOrigin, hostRules).reason === "allowlist");
     if (!active && !sheet) return;
     const installed = document.adoptedStyleSheets;
     if (active) {
-      // Chromium supplies these origins even for same-origin srcdoc documents.
-      // A page-controlled base URL cannot opt into LinkedIn's rules.
+      // Only browser-supplied origins can select LinkedIn's rules, including in srcdoc.
       const linkedIn = linkedInOrigin.test(globalThis.origin);
-      const parentOrigin = location.ancestorOrigins?.[0];
-      const filterEmbedded = !linkedIn && linkedInOrigin.test(parentOrigin) &&
-        globalThis.NetwardenPolicy.evaluate(settings, parentOrigin, parentOrigin, hostRules).reason !== "allowlist";
-      if (!sheet || filterEmbeddedCreative !== filterEmbedded) {
-        sheet ??= new CSSStyleSheet();
-        filterEmbeddedCreative = filterEmbedded;
-        let extra = "";
-        if (linkedIn) extra = spotlightRules;
-        if (filterEmbedded) extra = ":root:has(> head > " + spotlightMeta + ") " + hideCreative;
-        sheet.replaceSync(css + siteRules(location.hostname) + extra);
-        if (linkedIn && window.frameElement?.localName === "iframe") {
-          stopWatchingFrame = watchSpotlightFrame(window.frameElement);
+      const filterEmbedded = !linkedIn && linkedInParent;
+      if (!sheet) {
+        sheet = new CSSStyleSheet();
+        let extra = siteRules(location.hostname);
+        if (linkedIn || filterEmbedded) {
+          const ads = linkedInAds(linkedIn, linkedInParent);
+          extra += linkedIn ? ads.local : ads.embedded;
+          if (linkedIn && window.frameElement?.localName === "iframe") {
+            stopWatchingFrame = watchProfileFrame(window.frameElement, ads.workCard);
+          }
         }
+        sheet.replaceSync(css + extra);
       }
       if (!installed.includes(sheet)) document.adoptedStyleSheets = [...installed, sheet];
     } else {
