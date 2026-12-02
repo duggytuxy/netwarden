@@ -83,6 +83,8 @@ For a signed update, download the new CRX, change the file path and version in t
 
 When switching from an unpacked installation to the signed CRX, each ID has its own storage. Update the original unpacked folder first, export your configuration from its settings, then restore the file in the signed installation. The export includes preferences, manual rules, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
+![Transfer settings with the Export backup, Choose backup and Restore backup buttons](transfer-settings.png)
+
 ## Coverage and privacy
 
 - On accessible HTTP and HTTPS pages and eligible frames, NETwarden checks identifiable anchors, image-map links, form submissions and buttons with explicit URL attributes. It handles keyboard activation, middle-clicks and links added after the page loads. It also suppresses the context menu and drag action on blocked links. External and All links modes block identifiable links using other schemes, such as `mailto:`.
