@@ -3,6 +3,12 @@
   "private": true,
   "description": "Development tools for the NETwarden Chromium extension",
   "license": "MIT",
+  "homepage": "https://github.com/duggytuxy/netwarden#readme",
+  "keywords": [
+    "chromium-extension",
+    "manifest-v3",
+    "content-blocking"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duggytuxy/netwarden.git"
@@ -11,6 +17,7 @@
     "node": "24.x"
   },
   "scripts": {
+    "build": "python3 scripts/package.py",
     "lint": "eslint --max-warnings=0 extension scripts tests eslint.config.mjs",
     "test": "node --test --test-isolation=none \"tests/*.test.cjs\""
   },

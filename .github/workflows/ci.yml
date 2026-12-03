@@ -31,7 +31,7 @@ jobs:
         run: npm test
       - name: Build and verify the extension package
         run: |
-          python3 scripts/package.py
+          npm run build
           python3 .github/scripts/verify-package.py
       - name: Install Chrome for Testing
         env:

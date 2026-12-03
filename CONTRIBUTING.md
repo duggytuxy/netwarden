@@ -1,8 +1,15 @@
 # Contributing to NETwarden
 
-## Development setup
+## Getting started
 
-Clone the repository and install the Node.js version recorded in `.nvmrc`. With Node.js and npm on your path, run these commands from the repository root.
+Clone the repository, then use the Node.js version specified by `.nvmrc`.
+
+```sh
+git clone https://github.com/duggytuxy/netwarden.git
+cd netwarden
+```
+
+Install the development tools and check your checkout from the repository root.
 
 ```sh
 npm ci --ignore-scripts
