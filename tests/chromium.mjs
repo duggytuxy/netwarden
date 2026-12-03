@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
 import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
+import { respondYouTubePlayerData, testYouTubePlayerData } from "./helpers/youtube-player-data.mjs";
 import { testYouTubeSponsorChapters } from "./helpers/youtube-chapters.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
@@ -61,6 +62,7 @@ async function localServer(temp) {
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     hits.push({ host: req.headers.host, path: req.url });
     if (subscription.respond(req, res)) return;
+    if (respondYouTubePlayerData(req, res)) return;
     if (req.url.startsWith("/preset-probe/")) {
       res.writeHead(200, {"content-type": "text/plain", "cache-control": "no-store", "access-control-allow-origin": "*"});
       res.end("Preset probe");
@@ -141,7 +143,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     server = site.server;
     const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
-      "m.youtube.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
+      "m.youtube.com", "www.youtube-nocookie.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
     // Chromium requires Developer mode to reload a command-line unpacked extension.
@@ -577,6 +579,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         ["www.youtube.com", "/youtubei/v1/player/ad_break?local=1", "/youtubei/v1/player?local=1"],
         ["www.youtube.com", "/api/stats/ads?local=1", "/api/stats/watchtime?local=1"],
         ["www.youtube.com", "/get_midroll_info?local=1", "/watch?v=local&list=test"],
+        ["www.youtube.com", "/get_video_info?el=adunit&local=1", "/get_video_info?el=detailpage&local=1"],
+        ["www.youtube.com", "https://media.googlevideo.com/initplayback?source=youtube&c=TVHTML5&oad=1",
+          "https://media.googlevideo.com/initplayback?source=youtube&c=TVHTML5"],
         ["www.youporn.com", "https://delivery.trafficjunky.net/creative", "/media/local"]
       ]) {
         const origin = "https://" + siteHost;
@@ -604,21 +609,24 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const youtube = await open("https://m.youtube.com/watch?v=tracker-fixture");
       try {
         await until("YouTube measurement fixture", () => youtube.evaluate("document.title === 'Local inbox fixture'"));
-        const beacons = ["/ytcs/adview", "/ytcs/adinteraction", "/pcs/activeview", "/ptracking"];
+        const beacons = ["/ytcs/adview", "/ytcs/adinteraction", "/pcs/activeview", "/ptracking",
+          "/api/stats/qoe?ns=yt&event=streamingstats", "https://www.youtube-nocookie.com/ptracking?cpn=embed"];
         for (const path of beacons) {
-          assert.equal(await request(youtube, path + "?protected=1"), false, path);
-          assert.equal(site.hits.some(hit => hit.host === "m.youtube.com" && hit.path === path + "?protected=1"), false);
+          const url = new URL(path, "https://m.youtube.com");
+          assert.equal(await request(youtube, url.href), false, path);
+          assert.equal(site.hits.some(hit => hit.host === url.hostname && hit.path === url.pathname + url.search), false);
         }
         await until("YouTube measurement reported as a tracker", async () =>
           (await recent()).entries.some(entry => entry.host === "m.youtube.com" && entry.kind === "tracker"));
         for (const path of ["/results?search_query=local", "/youtubei/v1/get_watch", "/youtubei/v1/player",
-          "/youtubei/v1/log_event", "/api/timedtext?lang=en", "/api/stats/watchtime", "https://media.googlevideo.com/videoplayback"]) {
+          "/youtubei/v1/log_event", "/api/timedtext?lang=en", "/api/stats/watchtime", "/api/stats/qoe?event=play",
+          "https://media.googlevideo.com/videoplayback"]) {
           const url = new URL(path, "https://m.youtube.com");
           assert.equal(await request(youtube, url.href), true, path);
           assert.ok(site.hits.some(hit => hit.host === url.hostname && hit.path === url.pathname + url.search), path);
         }
-        await set({allowlist: ["m.youtube.com"]});
-        for (const path of beacons) assert.equal(await request(youtube, path + "?allowed=1"), true, path);
+        await set({allowlist: ["m.youtube.com", "www.youtube-nocookie.com"]});
+        for (const path of beacons) assert.equal(await request(youtube, path), true, path);
       } finally { await youtube.close(); }
       await set({ allowlist: [], cosmeticFiltering: true });
     });
@@ -747,6 +755,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("site-specific ad slots collapse while adjacent content and players stay visible", () => testSiteCosmetics(open, set));
     await t.test("YouTube activates available ad skip controls and preserves ordinary playback", () => testYouTubePlayer(open, set));
+    await t.test("YouTube player metadata suppresses the initial ad request and respects live exceptions",
+      () => testYouTubePlayerData(open, set, site));
     await t.test("YouTube skips only verified sponsor chapters and allows intentional replay", () => testYouTubeSponsorChapters(open, set));
     await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
     await t.test("the options page exports and restores a complete local settings file", () =>

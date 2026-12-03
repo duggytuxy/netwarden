@@ -19,6 +19,6 @@ Sign your commits with a key registered to your GitHub account. The default bran
 
 NETwarden uses three numbers in the order `MAJOR.MINOR.PATCH`. Increment the major number for incompatible changes, the minor number for backwards-compatible features and the patch number for backwards-compatible fixes. Reset the lower numbers to zero when incrementing a higher number. The initial `0.x.y` series is in active development. [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
-For version `0.1.8`, the extension manifest uses `0.1.8`, the OpenPGP-signed Git tag is `v0.1.8`, and the downloads are `netwarden-0.1.8.zip` and `netwarden-0.1.8.crx`. Before tagging, run `python3 scripts/package.py` and `python3 .github/scripts/verify-package.py --tag v0.1.8` with the intended version. Publish the detached package signatures and signed checksums with the immutable release.
+For version `0.1.9`, the extension manifest uses `0.1.9`, the OpenPGP-signed Git tag is `v0.1.9`, and the downloads are `netwarden-0.1.9.zip` and `netwarden-0.1.9.crx`. Before tagging, run `python3 scripts/package.py` and `python3 .github/scripts/verify-package.py --tag v0.1.9` with the intended version. Publish the detached package signatures and signed checksums with the immutable release.
 
 By contributing, you agree to license your contribution under the project's [MIT License](LICENSE).

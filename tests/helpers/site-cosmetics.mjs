@@ -51,6 +51,13 @@ const fixtures = [
     hidden: ["slot", "sponsor", "paid-card", "paid-search", "companion"], visible: ["player", "mixed", "video", "rail", "playlist"]
   },
   {
+    host: "m.youtube.com",
+    markup: '<ytm-companion-slot id="mobile-slot"><ytm-companion-ad-renderer>Offer</ytm-companion-ad-renderer></ytm-companion-slot>' +
+      '<ytm-companion-slot id="mixed"><ytm-companion-ad-renderer id="mobile-ad">Offer</ytm-companion-ad-renderer>' +
+      '<a href="/watch?v=sample" id="related">Another video</a></ytm-companion-slot>',
+    hidden: ["mobile-slot", "mobile-ad"], visible: ["mixed", "related"]
+  },
+  {
     host: "www.youporn.com",
     markup: '<video id="player" controls></video>' +
       '<div class="ad-container" id="slot"><div data-ad-zone="local">Ad</div></div>' +
@@ -175,6 +182,14 @@ async function testYouTubeLayout(page, set) {
   <ytd-item-section-renderer class="reservation" id="search"><div id="contents" class="reservation">
     <ytd-carousel-ad-renderer>Ad carousel</ytd-carousel-ad-renderer>
   </div></ytd-item-section-renderer>
+  <ytd-item-section-renderer id="results"><ytd-search-pyv-renderer id="promoted-result" class="reservation">Promoted video</ytd-search-pyv-renderer>
+    <ytd-video-renderer><button id="organic-result">Search result</button></ytd-video-renderer></ytd-item-section-renderer>
+  <div id="shorts-inner-container">
+    <ytd-reel-video-renderer class="reservation" id="paid-short"><div class="ytd-reel-video-renderer reservation"><ytd-ad-slot-renderer>Ad</ytd-ad-slot-renderer></div></ytd-reel-video-renderer>
+    <ytd-reel-video-renderer class="reservation" id="organic-short"><div class="ytd-reel-video-renderer"><video controls></video><ytd-ad-slot-renderer>Ad</ytd-ad-slot-renderer>
+      <yt-overlay-product-sticker class="reservation" id="shopping-sticker"><button>Shop product</button></yt-overlay-product-sticker>
+      <button id="short-info">Details</button></div></ytd-reel-video-renderer>
+  </div>
   <div id="watch"><div id="player-ads" class="reservation"><ytd-player-legacy-desktop-watch-ads-renderer>
     <ytd-companion-legal-text-renderer>Ad terms</ytd-companion-legal-text-renderer><ytd-companion-slot-renderer></ytd-companion-slot-renderer>
   </ytd-player-legacy-desktop-watch-ads-renderer></div><ytd-item-section-renderer><div id="contents">
@@ -188,30 +203,35 @@ async function testYouTubeLayout(page, set) {
   await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
   const layout = () => page.evaluate(`(() => {
     const box = selector => document.querySelector(selector).getBoundingClientRect();
-    return [box("#next").x - box("#first").x, box("#next").y - box("#first").y,
-      box("#tile").height, box("#tile > #content").height, box("#search").height,
-      box("#search > #contents").height, box("#player-ads").height];
+    const reservations = ["#tile", "#tile > #content", "#search", "#search > #contents", "#player-ads",
+      "#paid-short", "#paid-short > div", "#promoted-result", "#shopping-sticker"];
+    return { dx: box("#next").x - box("#first").x, dy: box("#next").y - box("#first").y,
+      heights: reservations.map(selector => box(selector).height) };
   })()`);
-  const collapsed = [130, 0, 0, 0, 0, 0, 0];
-  assert.deepEqual(await layout(), collapsed, "organic videos fill adjacent grid cells and ad-only reservations collapse");
+  const collapsed = async () => {
+    const { dx, dy, heights } = await layout();
+    return dx === 130 && dy === 0 && heights.every(height => height === 0);
+  };
+  assert.ok(await collapsed(), "organic videos fill adjacent grid cells and ad-only reservations collapse");
   assert.ok(await page.evaluate(`(() => {
     const range = document.createRange();
     range.selectNodeContents(document.getElementById("captioned").firstChild);
     return range.getBoundingClientRect().width > 0 && document.getElementById("paid-disclosure").getBoundingClientRect().width > 0;
   })()`), "direct text and creator disclosures stay visible");
+  assert.ok(await page.evaluate('document.querySelector("#organic-short video").getBoundingClientRect().width > 0 && document.getElementById("organic-short").offsetHeight >= 80'),
+    "a Short containing both a video and a separate ad retains its player and scroll space");
   await page.evaluate("document.body.addEventListener('click', event => { document.body.dataset.clicked = event.target.id; })");
-  for (const id of ["related", "sponsored-title"]) {
+  for (const id of ["related", "sponsored-title", "organic-result", "short-info"]) {
     await page.click("#" + id);
     assert.equal(await page.evaluate("document.body.dataset.clicked"), id);
   }
   await set({cosmeticFiltering: false});
   await until("disabling cosmetics restores the grid, search and companion reservations", async () => {
-    const [dx, dy, ...heights] = await layout();
+    const { dx, dy, heights } = await layout();
     return dx === 0 && dy > 0 && heights.every(height => height >= 80);
   });
   await set({cosmeticFiltering: true});
-  await until("re-enabling cosmetics closes the gaps in the current document", async () =>
-    (await layout()).every((value, index) => value === collapsed[index]));
+  await until("re-enabling cosmetics closes the gaps in the current document", collapsed);
   await page.evaluate(`document.getElementById("player-ads").insertAdjacentHTML("beforeend", '<button id="playlist">Playlist</button>');
     document.getElementById("later").hidden = false;`);
   for (const id of ["playlist", "later"]) {

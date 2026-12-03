@@ -8,6 +8,8 @@ globalThis.NetwardenAutoBlocks = (() => {
   const lifetime = 24 * 60 * 60 * 1000;
   const kinds = new Set(["ad", "tracker", "deceptive", "imported"]);
   const trackerRuleIds = new Set([51, 60, 61]);
+  const adRuleIds = new Set([50, 53, 54, 55, 62, 63]);
+  const deceptiveRuleIds = new Set([52, 56, 57]);
   const trackerHosts = ["analytics.google.com", "bat.bing.com", "clarity.ms", "connect.hotjar.com",
     "google-analytics.com", "script.hotjar.com", "snap.licdn.com", "static.hotjar.com"];
   const methods = ["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"];
@@ -226,8 +228,8 @@ globalThis.NetwardenAutoBlocks = (() => {
   }
 
   function record({ruleId, url: input, type, incognito, version}) {
-    if (privateContext(incognito) || !Number.isInteger(ruleId) || ruleId < 50 ||
-        (ruleId > 57 && ruleId < 100 && !trackerRuleIds.has(ruleId))) return Promise.resolve(false);
+    if (privateContext(incognito) || !Number.isInteger(ruleId) ||
+        (ruleId < 100 && !adRuleIds.has(ruleId) && !trackerRuleIds.has(ruleId) && !deceptiveRuleIds.has(ruleId))) return Promise.resolve(false);
     let url;
     try { url = new URL(input); } catch { return Promise.resolve(false); }
     if (!["https:", "http:"].includes(url.protocol)) return Promise.resolve(false);
@@ -242,7 +244,7 @@ globalThis.NetwardenAutoBlocks = (() => {
         return evidence ? remember(host, evidence) : false;
       }
       let kind = "ad";
-      if ([52, 56, 57].includes(ruleId)) kind = "deceptive";
+      if (deceptiveRuleIds.has(ruleId)) kind = "deceptive";
       else if (trackerRuleIds.has(ruleId) || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain)))) kind = "tracker";
       return remember(host, {kind});
     });
