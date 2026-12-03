@@ -13,7 +13,7 @@ NETwarden is a mini firewall for Chrome, Chromium and compatible desktop browser
 
 When Google removed the original uBlock Origin from the Chrome Web Store as part of the Manifest V2 phase-out, I decided to build my own little tool. I wanted to stop a suspicious link before it took me out of my inbox. [Chrome's Manifest V2 timeline](https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline) · [uBlock Origin](https://github.com/gorhill/uBlock)
 
-[User guide](docs/user-guide.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
+[User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
 ## Install the ZIP on Windows, Linux or macOS
 
