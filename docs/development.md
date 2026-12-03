@@ -2,12 +2,21 @@
 
 ## Test and package
 
-Run these commands from the repository root with Node.js 24. The browser test requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. Set `CHROMIUM` to the browser executable path if it differs from Fedora's `chromium-browser`.
+Use the Node.js 24 release recorded in `.nvmrc` and run the following from the repository root. npm installs the development tools. The unpacked extension can be loaded directly from `extension/`.
 
 ```sh
-node --test --test-isolation=none tests/*.test.cjs
+npm ci --ignore-scripts
+npm run lint
+npm test
+```
+
+The browser suite requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. On Fedora it finds `chromium-browser` on your path.
+
+```sh
 node --test tests/chromium.mjs
 ```
+
+To use another browser executable or local filter list fixtures, copy [the example environment file](../.env.example) to `.env`, edit the relevant paths and run `node --env-file=.env --test tests/chromium.mjs`. These settings are optional and used only by the development tools.
 
 To build the ZIP and artwork kit, run `python3 scripts/package.py`. To produce and verify a Linux CRX3 with an existing release key, run `python3 scripts/sign_crx.py`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
 

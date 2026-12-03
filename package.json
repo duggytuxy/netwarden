@@ -1,0 +1,20 @@
+{
+  "name": "netwarden",
+  "private": true,
+  "description": "Development tools for the NETwarden Chromium extension",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duggytuxy/netwarden.git"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "lint": "eslint --max-warnings=0 extension scripts tests eslint.config.mjs",
+    "test": "node --test --test-isolation=none \"tests/*.test.cjs\""
+  },
+  "devDependencies": {
+    "eslint": "10.16.0"
+  }
+}
