@@ -4,6 +4,9 @@ globalThis.NetwardenLanguageNames = { en: "English", fr: "Français", it: "Itali
 
 globalThis.NetwardenInterfaceMessages = {
   en: {
+    installedVersion: "Version {version}",
+    githubRepository: "GitHub repository",
+    donatePaypal: "Donate via PayPal",
     backupTitle: "Transfer settings",
     backupHelp: "Restoring replaces your settings and lists and resumes hourly HTTPS checks. Backups include full subscription URLs, which may contain private tokens. Reconnect local files after restoring.",
     backupExport: "Export backup",
@@ -114,6 +117,9 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Check your domain rules and try again."
   },
   fr: {
+    installedVersion: "Version {version}",
+    githubRepository: "Dépôt GitHub",
+    donatePaypal: "Faire un don via PayPal",
     backupTitle: "Transférer les réglages",
     backupHelp: "La restauration remplace vos réglages et vos listes et reprend les vérifications HTTPS horaires. Les sauvegardes incluent les adresses complètes des abonnements, qui peuvent contenir des jetons privés. Reliez les fichiers locaux après la restauration.",
     backupExport: "Exporter la sauvegarde",
@@ -224,6 +230,9 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Vérifiez vos règles par domaine et réessayez."
   },
   it: {
+    installedVersion: "Versione {version}",
+    githubRepository: "Repository GitHub",
+    donatePaypal: "Dona tramite PayPal",
     backupTitle: "Trasferisci le impostazioni",
     backupHelp: "Il ripristino sostituisce le impostazioni e gli elenchi e riprende i controlli HTTPS ogni ora. I backup includono gli indirizzi completi degli abbonamenti, che possono contenere token privati. Ricollega i file locali dopo il ripristino.",
     backupExport: "Esporta backup",
@@ -334,6 +343,9 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Controlla le regole per dominio e riprova."
   },
   es: {
+    installedVersion: "Versión {version}",
+    githubRepository: "Repositorio de GitHub",
+    donatePaypal: "Donar con PayPal",
     backupTitle: "Transferir ajustes",
     backupHelp: "Restaurar una copia sustituye los ajustes y las listas y reanuda las comprobaciones HTTPS cada hora. Las copias incluyen las direcciones completas de las suscripciones, que pueden contener tokens privados. Vuelve a vincular los archivos locales después de restaurar.",
     backupExport: "Exportar copia",

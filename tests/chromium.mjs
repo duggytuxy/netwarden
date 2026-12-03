@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
 import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
+import { testYouTubeSponsorChapters } from "./helpers/youtube-chapters.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
@@ -50,6 +51,7 @@ async function localServer(temp) {
   const spki = createHash("sha256").update(der).digest("base64");
   // One second of locally generated black VP8 video, playable by Chromium.
   const clip = await readFile(new URL("./fixtures/blank.webm", import.meta.url));
+  const chapters = await readFile(new URL("./fixtures/chapters.webm", import.meta.url));
   const presets = await presetFixtures(process.env.NETWARDEN_PRESET_FIXTURES);
   const feeds = new Map(presets.map(preset => [new URL(preset.address).pathname, preset.text]));
   feeds.set("/custom.txt", "https://destination.test/nested?custom=1\n");
@@ -64,9 +66,10 @@ async function localServer(temp) {
       res.end("Preset probe");
       return;
     }
-    if (req.url === "/media/blank.webm") {
-      res.writeHead(200, { "content-type": "video/webm", "content-length": clip.length });
-      res.end(clip);
+    if (req.url === "/media/blank.webm" || req.url === "/media/chapters.webm") {
+      const media = req.url === "/media/chapters.webm" ? chapters : clip;
+      res.writeHead(200, { "content-type": "video/webm", "content-length": media.length });
+      res.end(media);
       return;
     }
     if (foreignProfileAds.has(req.url)) {
@@ -138,7 +141,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     server = site.server;
     const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
-      doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
+      "m.youtube.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
     // Chromium requires Developer mode to reload a command-line unpacked extension.
@@ -204,6 +207,26 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       try {
         await until("settings localized from the browser", () => localizedOptions.evaluate(
           "document.getElementById('settings-form')?.hidden === false && document.documentElement.lang === 'fr'"));
+        for (const panel of [popup, localizedOptions]) {
+          assert.equal(await panel.evaluate("document.querySelector('[data-i18n=installedVersion]').innerText"), "Version " + version);
+        }
+        assert.deepEqual(await localizedOptions.evaluate(
+          "Array.from(document.querySelectorAll('a[data-i18n=githubRepository]'), link => [link.innerText, link.href])"),
+          [["Dépôt GitHub", "https://github.com/duggytuxy/netwarden"]]);
+        const donationLabel = "Faire un don via PayPal";
+        assert.deepEqual(await localizedOptions.evaluate(`Array.from(document.querySelectorAll("a.donation-link"), link => {
+          const label = link.querySelector("[data-i18n=donatePaypal]");
+          return {
+            href: link.href, target: link.target, rel: [...link.relList].sort(),
+            label: label?.innerText, visible: label?.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}),
+            decorativeIcon: !!link.querySelector('svg[aria-hidden="true"]')
+          };
+        })`), [{
+          href: "https://www.paypal.com/donate/?hosted_button_id=MHZQVBNAVDEDE", target: "_blank",
+          rel: ["noopener", "noreferrer"], label: donationLabel, visible: true, decorativeIcon: true
+        }]);
+        const { nodes: settingsNodes } = await localizedOptions.call("Accessibility.getFullAXTree");
+        assert.ok(settingsNodes.some(n => n.role?.value === "link" && n.name?.value === donationLabel));
         assert.equal(await localizedOptions.evaluate("document.querySelector('#language').value"), "auto");
         assert.equal(await localizedOptions.evaluate("document.querySelector('h1').textContent"),
           await localizedOptions.evaluate("NetwardenInterfaceMessages.fr.settingsTitle"));
@@ -334,6 +357,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await options.click("#save");
       await appearance(options, "light");
       await appearance(popup, "light");
+      await until("completed light theme save", () => options.evaluate(
+        "document.querySelector('#theme').value === 'light' && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
       assert.notEqual(await canvas(), dark);
       await selectValue("#theme", "dark");
       await options.click("#save");
@@ -575,6 +600,26 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await until("allowed LinkedIn fixture", () => linkedin.evaluate("document.title === 'Local inbox fixture'"));
         assert.equal(await request(linkedin, "/li/tscp/sct?allowlist-test"), true);
       } finally { await linkedin.close(); }
+      await set({allowlist: []});
+      const youtube = await open("https://m.youtube.com/watch?v=tracker-fixture");
+      try {
+        await until("YouTube measurement fixture", () => youtube.evaluate("document.title === 'Local inbox fixture'"));
+        const beacons = ["/ytcs/adview", "/ytcs/adinteraction", "/pcs/activeview", "/ptracking"];
+        for (const path of beacons) {
+          assert.equal(await request(youtube, path + "?protected=1"), false, path);
+          assert.equal(site.hits.some(hit => hit.host === "m.youtube.com" && hit.path === path + "?protected=1"), false);
+        }
+        await until("YouTube measurement reported as a tracker", async () =>
+          (await recent()).entries.some(entry => entry.host === "m.youtube.com" && entry.kind === "tracker"));
+        for (const path of ["/results?search_query=local", "/youtubei/v1/get_watch", "/youtubei/v1/player",
+          "/youtubei/v1/log_event", "/api/timedtext?lang=en", "/api/stats/watchtime", "https://media.googlevideo.com/videoplayback"]) {
+          const url = new URL(path, "https://m.youtube.com");
+          assert.equal(await request(youtube, url.href), true, path);
+          assert.ok(site.hits.some(hit => hit.host === url.hostname && hit.path === url.pathname + url.search), path);
+        }
+        await set({allowlist: ["m.youtube.com"]});
+        for (const path of beacons) assert.equal(await request(youtube, path + "?allowed=1"), true, path);
+      } finally { await youtube.close(); }
       await set({ allowlist: [], cosmeticFiltering: true });
     });
 
@@ -702,6 +747,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("site-specific ad slots collapse while adjacent content and players stay visible", () => testSiteCosmetics(open, set));
     await t.test("YouTube activates available ad skip controls and preserves ordinary playback", () => testYouTubePlayer(open, set));
+    await t.test("YouTube skips only verified sponsor chapters and allows intentional replay", () => testYouTubeSponsorChapters(open, set));
     await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
     await t.test("the options page exports and restores a complete local settings file", () =>
       testSettingsTransfer(browser, options, set, temp));

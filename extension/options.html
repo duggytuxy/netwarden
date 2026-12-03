@@ -23,7 +23,22 @@
 <body class="options">
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand"><img src="icons/warden.svg" width="38" height="38" alt=""><span class="wordmark" role="img" aria-label="NETwarden"></span></div>
+      <div class="brand">
+        <img src="icons/warden.svg" width="38" height="38" alt="">
+        <div>
+          <span class="wordmark" role="img" aria-label="NETwarden"></span>
+          <div class="brand-meta">
+            <span data-i18n="installedVersion"></span>
+            <a href="https://github.com/duggytuxy/netwarden" target="_blank" rel="noopener noreferrer" data-i18n="githubRepository">GitHub repository</a>
+            <a class="donation-link" href="https://www.paypal.com/donate/?hosted_button_id=MHZQVBNAVDEDE" target="_blank" rel="noopener noreferrer">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M20.2 4.8a5.2 5.2 0 0 0-7.4 0l-.8.8-.8-.8a5.2 5.2 0 0 0-7.4 7.4L12 20.4l8.2-8.2a5.2 5.2 0 0 0 0-7.4Z"/>
+              </svg>
+              <span data-i18n="donatePaypal">Donate via PayPal</span>
+            </a>
+          </div>
+        </div>
+      </div>
       <span class="state-chip" id="state-chip" hidden><span class="status-dot"></span><span id="current-state"></span></span>
     </div>
   </header>

@@ -58,10 +58,11 @@ test("automatic history keeps only confirmed hosts and drops credentials, paths,
   await record(50, "https://pixel.google-analytics.com/event", "image");
   await record(51, "https://facebook.com/tr?id=secret", "image");
   await record(60, "https://ct.pinterest.com/v3/?id=secret", "ping");
+  await record(61, "https://www.youtube.com/ytcs/adview?video=secret", "image");
   await record(52, "https://login:password@deceptive.test/private?q=secret#frag");
   await api.recordDeceptive("another.test", 1);
   assert.equal(await api.recordDeceptive("https://bad.test/path", 1), false);
-  assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "tracker", "tracker", "tracker", "deceptive", "deceptive"]);
+  assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "tracker", "tracker", "tracker", "tracker", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
   assert.doesNotMatch(JSON.stringify(data), /secret|password|login|banner|private|frag|https:/);
 });

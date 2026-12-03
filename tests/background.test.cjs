@@ -304,7 +304,7 @@ test("worker startup repairs stale rules and external preference changes reconci
   assert.deepEqual(data.session.initiators, []);
 });
 
-test("only extension updates restore the packaged guard to existing web tabs", async () => {
+test("installation and extension updates attach the packaged guard to existing web tabs", async () => {
   const { chrome } = worker();
   const manifest = JSON.parse(readFileSync(path.join(__dirname, "../extension/manifest.json"), "utf8"));
   const guard = manifest.content_scripts[0];
@@ -323,18 +323,20 @@ test("only extension updates restore the packaged guard to existing web tabs", a
       if (injection.target.tabId === 8) throw new Error("The tab was closed.");
     }
   };
-  for (const reason of ["install", "chrome_update", "shared_module_update"]) {
+  for (const reason of ["chrome_update", "shared_module_update"]) {
     chrome.runtime.onInstalled.emit({ reason });
   }
   chrome.runtime.onStartup.emit();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(queries, []);
-  chrome.runtime.onInstalled.emit({ reason: "update" });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(queries, [{ url: ["http://*/*", "https://*/*"], discarded: false }]);
-  assert.deepEqual(injections, [8, 10].map(tabId => ({
-    target: { tabId, allFrames: true }, files: guard.js, world: "ISOLATED", injectImmediately: true
-  })));
+  for (const reason of ["install", "update"]) {
+    chrome.runtime.onInstalled.emit({ reason });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(queries.splice(0), [{ url: ["http://*/*", "https://*/*"], discarded: false }], reason);
+    assert.deepEqual(injections.splice(0), [8, 10].map(tabId => ({
+      target: { tabId, allFrames: true }, files: guard.js, world: "ISOLATED", injectImmediately: true
+    })), reason);
+  }
 });
 
 const importList = (name, text) => ({ type: "importList", name, text });

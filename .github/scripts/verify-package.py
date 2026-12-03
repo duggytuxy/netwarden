@@ -71,8 +71,14 @@ def main():
     files = release_inputs()
     manifest = json.loads(files["manifest.json"].read_text(encoding="utf-8"))
     verify_version(manifest.get("version"), args.tag)
+    version = manifest["version"]
+    release_link = f"[{version}](https://github.com/duggytuxy/netwarden/releases/tag/v{version})"
+    policy = Path("SECURITY.md").read_text(encoding="utf-8")
+    supported = policy.partition("## Supported versions\n")[2].split("\n## ", 1)[0]
+    if release_link not in supported:
+        raise SystemExit(f"Update the supported release in SECURITY.md to {version}.")
     verify_manifest(manifest)
-    with ZipFile(f"dist/netwarden-{manifest['version']}.zip") as archive:
+    with ZipFile(f"dist/netwarden-{version}.zip") as archive:
         if sorted(archive.namelist()) != sorted(files):
             raise SystemExit("The ZIP file list differs from the tracked release inputs.")
         for name, path in files.items():
