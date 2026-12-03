@@ -18,7 +18,7 @@ node --test tests/chromium.mjs
 
 To use another browser executable or local filter list fixtures, copy [the example environment file](../.env.example) to `.env`, edit the relevant paths and run `node --env-file=.env --test tests/chromium.mjs`. These settings are optional and used only by the development tools.
 
-To build the ZIP and artwork kit, run `python3 scripts/package.py`. To produce and verify a Linux CRX3 with an existing release key, run `python3 scripts/sign_crx.py`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
+Run `npm run build` with Python 3 on your path as `python3` to build the ZIP and artwork kit in `dist/`. You can also invoke `scripts/package.py` directly with your Python interpreter. To produce and verify a Linux CRX3 with an existing release key, run `python3 scripts/sign_crx.py`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
 
 ```sh
 NETWARDEN_CRX=dist/netwarden-0.1.9.crx node --test tests/chromium.mjs
