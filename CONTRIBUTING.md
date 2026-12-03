@@ -1,5 +1,21 @@
 # Contributing to NETwarden
 
+## Development setup
+
+Clone the repository and install the Node.js version recorded in `.nvmrc`. With Node.js and npm on your path, run these commands from the repository root.
+
+```sh
+npm ci --ignore-scripts
+npm run lint
+npm test
+```
+
+To try a change in the browser, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `extension` directory. After editing a script, reload NETwarden on the extensions page and refresh the page you are testing. The browser suite uses Chromium and OpenSSL. [Browser test instructions](docs/development.md#test-and-package)
+
+## Code style
+
+Use two spaces for indentation in JavaScript and four in Python. Match the surrounding module's naming and keep browser scripts local to the extension. Run `npm run lint` before submitting JavaScript changes. Keep user-facing strings in the locale resources and update the translations when changing their meaning.
+
 ## Report a bug or suggest a feature
 
 Describe the behavior you expected, what happened, the browser and extension versions, the active filter mode and relevant domain rules. For an incorrectly blocked link, failed widget or missing page element, identify the protection switch or list that changes the outcome. A synthetic hostname, a single sample rule or a small ad-slot fixture can help reproduce the problem. Remove personal URLs, email content and credentials. For a security concern, follow the [security policy](SECURITY.md).

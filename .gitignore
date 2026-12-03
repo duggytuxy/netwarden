@@ -1,3 +1,5 @@
 /AGENTS.md
+/.env
 /dist/
+/node_modules/
 /.signing/
