@@ -452,6 +452,15 @@
       loadSettings();
     }
   }, { signal: lifetime.signal });
+  if (window === window.top && location.protocol === "https:" && !location.port &&
+      ["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) {
+    // Chromium resumes both frozen background tabs and documents restored from its back/forward cache.
+    document.addEventListener("resume", event => {
+      if (event.isTrusted && hasLiveContext()) {
+        void chrome.runtime.sendMessage({ type: "restoreYouTubePlayer" }).catch(() => {});
+      }
+    }, { signal: lifetime.signal });
+  }
   if (window === window.top) {
     document.addEventListener("DOMContentLoaded", refreshMailNotice, { once: true, signal: lifetime.signal });
     window.navigation?.addEventListener("navigatesuccess", refreshMailNotice, { signal: lifetime.signal });

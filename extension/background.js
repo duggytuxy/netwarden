@@ -1,7 +1,7 @@
 "use strict";
 
 importScripts("threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-store.js", "import-rules.js", "protection-rules.js",
-  "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js");
+  "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js");
 
 const policy = globalThis.NetwardenPolicy;
 const dnr = chrome.declarativeNetRequest;
@@ -13,6 +13,54 @@ const subresources = NetwardenProtectionRules.resourceTypes;
 const allResources = ["main_frame", ...subresources];
 let queue = Promise.resolve();
 let state;
+let playerMatches;
+const playerHosts = ["m.youtube.com", "www.youtube.com", "youtube.com"];
+const pendingPlayerTabs = new Map();
+
+async function updatePlayerTab(target) {
+  const {tabId} = target;
+  const running = pendingPlayerTabs.has(tabId);
+  pendingPlayerTabs.set(tabId, target);
+  if (running) return;
+  // A tab can freeze between query and injection. Keep its newest request and
+  // let other tabs and settings transactions proceed while Chromium waits.
+  do {
+    target = pendingPlayerTabs.get(tabId);
+    const hosts = playerHosts.filter(host => playerMatches.includes("https://" + host + "/*"));
+    try {
+      await chrome.scripting.executeScript({target, func: NetwardenConfigureYouTubePlayer,
+        args: [hosts], world: "MAIN", injectImmediately: true});
+    } catch { /* The document may have closed, navigated or lost site access. */ }
+  } while (pendingPlayerTabs.get(tabId) !== target);
+  pendingPlayerTabs.delete(tabId);
+}
+
+async function syncYouTubePlayer(settings) {
+  const id = "youtube-player-data";
+  const hostRules = policy.compileHostRules(settings);
+  const hosts = settings.enabled && settings.blockResources ? playerHosts.filter(host => {
+    const url = new URL("https://" + host + "/");
+    return policy.evaluate(settings, url, url, hostRules).reason !== "allowlist";
+  }) : [];
+  const matches = hosts.map(host => "https://" + host + "/*");
+  if (!playerMatches) {
+    const [registered] = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+    playerMatches = registered?.matches.sort() || [];
+  }
+  const changed = [...playerMatches.filter(match => !matches.includes(match)), ...matches.filter(match => !playerMatches.includes(match))];
+  if (!changed.length) return;
+  if (!matches.length) await chrome.scripting.unregisterContentScripts({ ids: [id] });
+  else if (playerMatches.length) await chrome.scripting.updateContentScripts([{ id, matches }]);
+  else await chrome.scripting.registerContentScripts([{
+    id, matches, js: ["youtube-player-data.js"], runAt: "document_start", world: "MAIN"
+  }]);
+  playerMatches = matches;
+  // Recheck the hostname inside the target document in case the tab navigates.
+  const tabs = await chrome.tabs.query({ url: changed, discarded: false });
+  for (const tab of tabs) {
+    if (!tab.frozen && Number.isInteger(tab.id) && tab.id >= 0) void updatePlayerTab({tabId: tab.id});
+  }
+}
 
 function serialized(work) {
   const result = queue.then(work);
@@ -119,6 +167,7 @@ async function load() {
     await store.finishRollback();
     delete catalog.rollback;
   }
+  await syncYouTubePlayer(settings);
   state = { settings, initiators, rules, catalog };
   await badges.configure(settings.enabled, settings.language).catch(() => {});
   return state;
@@ -144,7 +193,9 @@ function sourceOf(sender) {
     const topLevelWebDocument = sender.frameId === 0 && origin.origin === url.origin &&
       (url.protocol === "https:" || url.protocol === "http:");
     const mail = topLevelWebDocument && policy.isWebmail(url);
-    return { initiator, mail, topLevelWebDocument, tabId: sender.tab.id, incognito: sender.tab.incognito !== false };
+    const playerDocument = topLevelWebDocument && url.protocol === "https:" && !url.port &&
+      playerHosts.includes(url.hostname) && typeof sender.documentId === "string" && sender.documentId;
+    return { initiator, mail, topLevelWebDocument, playerDocument, tabId: sender.tab.id, incognito: sender.tab.incognito !== false };
   } catch {
     return;
   }
@@ -175,7 +226,10 @@ async function update(current, patch, initiator) {
       await chrome.storage.session.set({ initiators });
       sessionChanged = true;
     }
-    if (settingsChanged) await chrome.storage.local.set({ settings });
+    if (settingsChanged) {
+      await syncYouTubePlayer(settings);
+      await chrome.storage.local.set({ settings });
+    }
   } catch (error) {
     state = undefined;
     try {
@@ -183,6 +237,7 @@ async function update(current, patch, initiator) {
     } finally {
       const restore = oldIds.length ? scopedFeeds(feeds || await store.read(), current.settings) : [];
       await applyRules(rules, current.rules, newFeeds.map(rule => rule.id), restore);
+      await syncYouTubePlayer(current.settings);
     }
     throw error;
   }
@@ -333,6 +388,7 @@ async function restoreBackup(current, token) {
   try {
     await automaticBlocks.invalidate(catalog.version);
     await applyRules(current.rules, rules, oldIds, newFeeds);
+    await syncYouTubePlayer(settings);
     await chrome.storage.local.set({settings});
     await store.replaceAll(sources, catalog.version);
   } catch (error) {
@@ -398,6 +454,11 @@ async function handle(message, source) {
       if (!source.options) return { ok: false, error: "notAllowed" };
       if (message.type === "importList" && message.source && source.incognito) return {ok: false, error: "notAllowed"};
       return changeList(current, message);
+    case "restoreYouTubePlayer": {
+      if (!source.playerDocument) return { ok: false, error: "notAllowed" };
+      void updatePlayerTab({tabId: source.tabId, documentIds: [source.playerDocument]});
+      return { ok: true };
+    }
     case "getSettings": {
       // Reconcile this tab as its new document starts, including pages that
       // keep loading resources. Rule registration can proceed concurrently.

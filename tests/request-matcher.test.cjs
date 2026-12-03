@@ -135,6 +135,53 @@ test("YouTube first-party measurement blocks exact beacon paths and preserves me
   }
 });
 
+test("YouTube quality and embedded-player beacons keep playback, history and mixed events accessible", async () => {
+  const {match} = setup();
+  const disabled = setup({blockResources: false});
+  for (const host of ["www.youtube.com", "www.youtube-nocookie.com"]) {
+    const origin = "https://" + host;
+    for (const path of ["/ptracking?cpn=test", "/api/stats/qoe?event=streamingstats",
+      "/api/stats/qoe?ns=yt&event=streamingstats&cpn=test"]) {
+      for (const type of ["ping", "xmlhttprequest", "image"]) assert.equal(await match(origin + path, {type}), 61);
+      assert.equal(await match(origin + path, {type: "main_frame", initiator: origin}), null);
+      assert.equal(await disabled.match(origin + path), null);
+    }
+    for (const path of ["/api/stats/qoe?event=play", "/api/stats/qoe?other=event=streamingstats",
+      "/api/stats/qoe?event=streamingstats_extra", "/api/stats/qoe?next=%26event=streamingstats",
+      "/api/stats/watchtime", "/api/stats/playback", "/youtubei/v1/log_event", "/api/timedtext"]) {
+      assert.equal(await match(origin + path, {type: "xmlhttprequest"}), null, path);
+    }
+  }
+  assert.equal(await match("https://destination.test/api/stats/qoe?event=streamingstats"), null);
+});
+
+test("YouTube ad metadata and TV ad initialization require the player, endpoint and explicit ad marker", async () => {
+  const {match} = setup();
+  const disabled = setup({blockResources: false});
+  const player = {initiator: "https://www.youtube.com", type: "xmlhttprequest"};
+  const metadata = "https://www.youtube.com/get_video_info?";
+  const cdn = "https://video.googlevideo.com/";
+  for (const [url, id] of [[metadata + "el=adunit", 62], [metadata + "video_id=sample&el=adunit&hl=en", 62],
+    [cdn + "initplayback?source=youtube&c=TVHTML5&oad=1", 63],
+    [cdn + "initplayback?source=youtube&cpn=test&c=tvhtml5&cver=1&oad=1", 63]]) {
+    assert.equal(await match(url, player), id);
+    assert.equal(await match(url, {...player, initiator: "https://unrelated.test"}), null);
+    assert.equal(await match(url, {...player, type: "media"}), null);
+    assert.equal(await match(url, {...player, type: "main_frame"}), null);
+    assert.equal(await disabled.match(url, player), null);
+  }
+  for (const host of ["music.youtube.com", "tv.youtube.com"]) {
+    assert.equal(await match(metadata + "el=adunit", {...player, initiator: "https://" + host}), null);
+  }
+  for (const url of [metadata + "el=detailpage", metadata + "video_id=adunit", metadata + "el=adunit_extra",
+    metadata + "next=el=adunit", cdn + "initplayback?source=youtube&c=TVHTML5&load=1",
+    cdn + "initplayback?source=youtube&c=WEB&oad=1", cdn + "initplayback?source=youtube&c=WEB&c=TVHTML5&oad=1",
+    cdn + "videoplayback?source=youtube&c=TVHTML5&oad=1",
+    "https://other.test/initplayback?source=youtube&c=TVHTML5&oad=1", "https://www.youtube.com/youtubei/v1/player"]) {
+    assert.equal(await match(url, player), null, url);
+  }
+});
+
 test("first-party video ad requests retain endpoint, hostname and settings scope", async () => {
   const {match} = setup();
   for (const host of ["www.youporn.com", "you-porn.com"]) {

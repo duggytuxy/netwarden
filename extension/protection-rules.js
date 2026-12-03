@@ -58,10 +58,25 @@ globalThis.NetwardenProtectionRules = (() => {
           regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
             "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
       }, {
-        // The player sends first-party impression, interaction and playback tracking beacons.
+        // Quality reports share a path with other player calls. Match the named streaming statistics event.
         id: 61, priority: 2, action: { type: "block" },
-        condition: { requestDomains: ["youtube.com"], resourceTypes: ["image", "ping", "xmlhttprequest"],
-          regexFilter: "^https?://[^/?#]+/(ytcs/(adview|adinteraction)|pcs/activeview|ptracking)/?([?]|$)",
+        condition: { requestDomains: ["youtube.com", "youtube-nocookie.com"], resourceTypes: ["image", "ping", "xmlhttprequest"],
+          regexFilter: "^https?://[^/?#]+/((ytcs/(adview|adinteraction)|pcs/activeview|ptracking)/?([?]|$)|" +
+            "api/stats/qoe[?]([^#]*&)?event=streamingstats(&|$))",
+          isUrlFilterCaseSensitive: true }
+      }, {
+        // This legacy player route also returns ordinary video metadata to Music and TV.
+        id: 62, priority: 2, action: { type: "block" },
+        condition: { requestDomains: ["youtube.com"], initiatorDomains: ["youtube.com"],
+          excludedInitiatorDomains: ["music.youtube.com", "tv.youtube.com"], resourceTypes: ["xmlhttprequest"],
+          regexFilter: "^https?://[^/?#]+/get_video_info[?]([^#]*&)?el=adunit(&|$)", isUrlFilterCaseSensitive: true }
+      }, {
+        // The TV player identifies ad initialization separately from its content stream.
+        id: 63, priority: 2, action: { type: "block" },
+        condition: { requestDomains: ["googlevideo.com"], initiatorDomains: ["youtube.com"], resourceTypes: ["xmlhttprequest"],
+          // Stop at the first c= parameter so the local error matcher scans long queries once.
+          regexFilter: "^https?://[^/?#]+/initplayback[?]source=youtube&([^c&#][^&#]*&|c[^=&#][^&#]*&)*" +
+            "c=(TVHTML5|tvhtml5)&([^#]*&)?oad=",
           isUrlFilterCaseSensitive: true }
       });
     }

@@ -63,5 +63,17 @@ export async function testYouTubeSponsorChapters(open, set) {
     await until("cosmetic protection restored", () => page.evaluate("!ad.getClientRects().length"));
     await pass(11);
     assert.ok(await page.evaluate("media.currentTime < 15"), "timestamps for recommended videos must be ignored");
+    const changeAttribution = title => page.evaluate(`(() => {
+      for (const a of list.querySelectorAll("a")) a.href = a.href.replace("unrelated", "other");
+      list.querySelectorAll("a")[1].nextSibling.data = " " + ${JSON.stringify(title)} + "\\n";
+      chapterTitle.textContent = ${JSON.stringify(title)};
+    })()`);
+    await changeAttribution("How to get sponsored by a company");
+    await seek(10);
+    await pass(10.5);
+    assert.ok(await page.evaluate("media.currentTime < 15"), "a discussion of sponsorship is an ordinary chapter");
+    await changeAttribution("Sponsorisé par Example");
+    await pass(20);
+    assert.ok(await page.evaluate("media.currentTime < 22 && !media.paused"), "an explicit sponsor attribution skips to the next chapter");
   } finally { await page.close(); }
 }

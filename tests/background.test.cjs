@@ -6,7 +6,7 @@ const { webcrypto } = require("node:crypto");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const files = Object.fromEntries(["background.js", "threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js"].map(
+const files = Object.fromEntries(["background.js", "threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
   name => [name, readFileSync(path.join(__dirname, "../extension", name), "utf8")]
 ));
 
@@ -86,6 +86,12 @@ function worker(data = { local: {}, session: {}, rules: [] }) {
   const chrome = {
     runtime: { id, onMessage: event(), onInstalled: event(), onStartup: event() },
     tabs: { onRemoved: event(), onUpdated: event(), query: async () => [] },
+    scripting: {
+      async getRegisteredContentScripts() { return structuredClone(data.playerScripts || []); },
+      async registerContentScripts(scripts) { data.playerScripts = structuredClone(scripts); },
+      async updateContentScripts([script]) { Object.assign(data.playerScripts[0], structuredClone(script)); },
+      async unregisterContentScripts() { data.playerScripts = []; }
+    },
     webRequest: { onErrorOccurred: event() },
     alarms: { onAlarm: event(), get: async () => undefined, create: async () => {} },
     action: { setBadgeBackgroundColor: async () => {}, setBadgeTextColor: async () => {} },
@@ -304,6 +310,56 @@ test("worker startup repairs stale rules and external preference changes reconci
   assert.deepEqual(data.session.initiators, []);
 });
 
+test("YouTube early filtering reconciles settings, registration and restored top-level documents", async () => {
+  const {chrome, send, data, failures} = worker();
+  const injections = [];
+  chrome.scripting.executeScript = async ({target, args}) => injections.push({target: structuredClone(target), args: structuredClone(args)});
+  const restore = {type: "restoreYouTubePlayer"};
+  const youtube = {...website, url: "https://www.youtube.com/watch", origin: "https://www.youtube.com", documentId: "test-document"};
+  assert.equal((await send({...youtube, frameId: 1}, restore)).error, "notAllowed");
+  assert.equal((await send(website, restore)).error, "notAllowed");
+  assert.equal((await send(popup, restore)).error, "notAllowed");
+  assert.equal((await send(youtube, restore)).ok, true);
+  assert.deepEqual(injections.pop(), {target: {tabId: 2, documentIds: ["test-document"]}, args: [[]]});
+  await send(popup, patch({enabled: true, blockResources: true, allowlist: ["private.test", "m.youtube.com"]}));
+  assert.deepEqual(data.playerScripts, [{id: "youtube-player-data", matches: ["https://www.youtube.com/*", "https://youtube.com/*"],
+    js: ["youtube-player-data.js"], runAt: "document_start", world: "MAIN"}]);
+  failures.local = true;
+  assert.equal((await send(popup, patch({blockResources: false}))).error, "storageError");
+  assert.equal((await send(youtube, restore)).ok, true);
+  assert.deepEqual(injections.pop().args, [["www.youtube.com", "youtube.com"]]);
+  await send(popup, patch({allowlist: ["youtube.com"]}));
+  assert.deepEqual(data.playerScripts, []);
+});
+
+test("a frozen YouTube tab does not delay preference writes and receives the latest setting on resume", async () => {
+  const {chrome, send, data} = worker();
+  const calls = [];
+  let thaw;
+  const suspended = new Promise(resolve => { thaw = resolve; });
+  chrome.tabs.query = async query => query.url ? [{id: 2}, {id: 3}, {id: 4, frozen: true}] : [];
+  chrome.scripting.executeScript = async ({target, args}) => {
+    calls.push({target: structuredClone(target), enabled: args[0].includes("www.youtube.com")});
+    if (target.tabId === 2) await suspended;
+  };
+  await send(popup, patch({enabled: true, blockResources: true}));
+  for (const enabled of [false, true, false]) {
+    assert.equal((await send(popup, patch({enabled}))).settings.enabled, enabled);
+    assert.equal(data.local.settings.enabled, enabled);
+  }
+  const states = tabId => calls.filter(call => call.target.tabId === tabId).map(call => call.enabled);
+  assert.deepEqual(states(2), [true], "only one injection can wait for a suspended tab");
+  assert.deepEqual(states(3), [true, false, true, false], "a responsive tab receives every change");
+  assert.deepEqual(states(4), [], "a known frozen tab waits for its own resume event");
+  thaw();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(states(2), [true, false], "the delayed injection is followed by the current setting");
+  const resumed = {...website, url: "https://www.youtube.com/watch", origin: "https://www.youtube.com",
+    tab: {id: 4}, documentId: "resumed-document"};
+  assert.equal((await send(resumed, {type: "restoreYouTubePlayer"})).ok, true);
+  assert.deepEqual(calls.at(-1), {target: {tabId: 4, documentIds: ["resumed-document"]}, enabled: false});
+});
+
 test("installation and extension updates attach the packaged guard to existing web tabs", async () => {
   const { chrome } = worker();
   const manifest = JSON.parse(readFileSync(path.join(__dirname, "../extension/manifest.json"), "utf8"));
@@ -317,11 +373,9 @@ test("installation and extension updates attach the packaged guard to existing w
     queries.push(structuredClone(query));
     return [{ id: 8 }, { id: -1 }, {}, { id: 10, active: false }];
   };
-  chrome.scripting = {
-    async executeScript(injection) {
-      injections.push(structuredClone(injection));
-      if (injection.target.tabId === 8) throw new Error("The tab was closed.");
-    }
+  chrome.scripting.executeScript = async injection => {
+    injections.push(structuredClone(injection));
+    if (injection.target.tabId === 8) throw new Error("The tab was closed.");
   };
   for (const reason of ["chrome_update", "shared_module_update"]) {
     chrome.runtime.onInstalled.emit({ reason });

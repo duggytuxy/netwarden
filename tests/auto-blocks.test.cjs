@@ -67,6 +67,16 @@ test("automatic history keeps only confirmed hosts and drops credentials, paths,
   assert.doesNotMatch(JSON.stringify(data), /secret|password|login|banner|private|frag|https:/);
 });
 
+test("YouTube ad metadata and CDN initialization store the hostname without blocking navigation", async () => {
+  const {record, api, data} = start();
+  await record(62, "https://www.youtube.com/get_video_info?el=adunit&video_id=private", "xmlhttprequest");
+  await record(63, "https://video.googlevideo.com/initplayback?source=youtube&c=TVHTML5&oad=private", "xmlhttprequest");
+  const entries = Array.from(await api.list(1), ({host, kind}) => [host, kind]);
+  assert.deepEqual(entries, [["www.youtube.com", "ad"], ["video.googlevideo.com", "ad"]]);
+  assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
+  assert.doesNotMatch(JSON.stringify(data), /private|adunit|initplayback/);
+});
+
 test("unknown, manual, generic and private matches do not create or prune stored history", async () => {
   const {api, record, chrome, calls} = start();
   for (const id of [-1, 1, 2, 3, 4, 5, 49, 58, 99]) await record(id, "https://unknown.test/");

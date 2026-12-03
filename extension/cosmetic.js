@@ -331,7 +331,9 @@
       for (let i = 0; i < chapters.length - 1; i++) {
         const chapter = chapters[i];
         const label = chapter.title.split(/[:|]|\s+-\s+/, 1)[0].trim().toLowerCase();
-        if (sponsorLabels.has(label)) spans.push({...chapter, end: chapters[i + 1].start});
+        if (sponsorLabels.has(label) || /^(?:sponsored by|sponsorisée? par|sponsorizzat[oa] da|patrocinad[oa] por) \S/.test(label)) {
+          spans.push({...chapter, end: chapters[i + 1].start});
+        }
       }
       if (spans.length) player.addEventListener("timeupdate", duringChapter, true);
     }
@@ -542,11 +544,12 @@
       case "m.youtube.com": {
         const ad = ":is(ytd-ad-slot-renderer, ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytd-carousel-ad-renderer, " +
           "ytd-action-companion-ad-renderer, ytm-companion-ad-renderer, ytd-promoted-sparkles-web-renderer, " +
-          "ytd-promoted-sparkles-text-search-renderer, ytd-promoted-video-renderer, ytd-compact-promoted-video-renderer, " +
+          "ytd-promoted-sparkles-text-search-renderer, ytd-search-pyv-renderer, ytd-promoted-video-renderer, ytd-compact-promoted-video-renderer, " +
           "ytd-video-masthead-ad-v3-renderer, ytd-player-legacy-desktop-watch-ads-renderer)";
         const card = ":is(ytd-rich-item-renderer, ytm-rich-item-renderer, ytd-item-section-renderer, " +
-          "ytd-companion-slot-renderer, #player-ads, #masthead-ad):not([hidden])";
-        const content = ":is(#content, #contents):not([hidden])";
+          "ytd-companion-slot-renderer, ytm-companion-slot, #shorts-inner-container > ytd-reel-video-renderer, " +
+          "#player-ads, #masthead-ad):not([hidden])";
+        const content = ":is(#content, #contents, ytd-reel-video-renderer > div.ytd-reel-video-renderer):not([hidden])";
         const inert = "script, style, template, [hidden]";
         const other = ":not(" + ad + ", " + inert + ")";
         // Flatten the grid cell and its content box only while their visible elements are ads.
@@ -555,7 +558,8 @@
         const nested = card + ":has(> " + content + " > " + ad + "):not(:has(> :not(" +
           content + ", " + inert + "), > " + content + " > " + other + "))";
         const adPanel = '#secondary-inner > #panels > ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]';
-        return [ad, "#player-ads:empty", "#masthead-ad:empty", ".ytp-ad-overlay-container", adPanel]
+        const shoppingSticker = ":is(#movie_player, ytd-reel-video-renderer, ytm-reel-video-renderer) yt-overlay-product-sticker";
+        return [ad, "#player-ads:empty", "#masthead-ad:empty", ".ytp-ad-overlay-container", adPanel, shoppingSticker]
           .join(", ") + collapseSlot +
           [direct, nested, nested + " > " + content].join(", ") + " { display: contents !important; }";
       }
