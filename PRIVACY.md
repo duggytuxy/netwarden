@@ -1,0 +1,37 @@
+# NETwarden privacy policy
+
+This policy covers version 0.1.9 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+
+## What the extension reads
+
+On websites where you grant access, NETwarden uses page addresses, link destinations and request URLs to apply your settings. Its link guard checks actions such as a click, pressing Enter on a link, or submitting a form. For a form, it checks the destination address without reading the values you typed into the fields. The misleading-link check detects whether a URL contains a username or password. While protection is off, NETwarden can recognize a supported webmail address and offer to enable protection.
+
+To hide ads, NETwarden checks page elements, including their attributes and labels. On supported YouTube pages, it examines player responses, ad controls and chapter titles and times to remove recognized placements or skip a labeled sponsor segment. These checks happen inside the tab. NETwarden does not send page contents, interactions or the addresses you visit to the developer or to a reputation service.
+
+## What stays in your browser
+
+| Information | Purpose and retention |
+| --- | --- |
+| Preferences and rules | Your browser profile holds your settings, manual domain lists and imported filter definitions. An import can contain exact URLs. You can edit manual rules and remove imports in Firewall settings. |
+| Subscription details | The extension stores the list address or selected filename, its update status and related update information. If you link a file, it retains read access to that file while permission lasts. Removing a list ends its subscription. |
+| Blocked hostnames | The automatic blocklist keeps up to 5,000 hostnames with a reason and expiry. Entries expire 24 hours after the first recorded block. Some entries also keep a local rule identifier. This cache excludes private browsing, request paths, queries and credentials. Select Clear list in Firewall settings to empty it. |
+| Block counts | NETwarden keeps a session total for each tab so the toolbar can display it. Closing the tab, restarting the browser or disabling protection clears the relevant counts. |
+| Network rule information | To distinguish website navigation from typed addresses, NETwarden temporarily stores the final hostname label or IPv4 octet, a full IPv6 literal or a single-label network name. Disabling protection clears these entries. |
+
+## When your browser contacts another service
+
+If you import a list from an HTTPS address, your browser requests that address on import and approximately hourly while the browser is running, including when filtering is off. The host receives your connection's IP address, the requested path and any query parameters. If a subscription URL contains an access token, the host receives that token. Updates can also send cache validators that the host supplied on an earlier download. Requests omit cookies and referrers and reject redirects.
+
+The HaGeZi presets download from jsDelivr at cdn.jsdelivr.net. The AdGuard DNS preset downloads from GitHub Pages at adguardteam.github.io. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
+
+## Backups and removal
+
+When you select Export backup, NETwarden creates a file containing your preferences, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude the automatic blocklist, tab counts and file permissions. Restoring a backup resumes checks of its HTTPS subscriptions. Linked files require fresh permission. You control any exported copies and can delete them like other files.
+
+You can remove NETwarden from Chrome to clear the extension's local browser storage. Delete any exported backups separately if you no longer need them.
+
+## Use of information and contact
+
+NETwarden uses information accessed through Chrome APIs only to provide the filtering and controls described here. This use complies with the Chrome Web Store User Data Policy, including its Limited Use requirements. NETwarden does not sell user data or use it for advertising, credit decisions or lending. [Chrome Web Store Limited Use policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use)
+
+For general privacy questions, contact the maintainer through the project's issue tracker. Issues are public, so leave out private addresses, tokens and backup files. The project's security policy gives the private reporting route for vulnerabilities. [NETwarden support](https://github.com/duggytuxy/netwarden/issues) · [Security reporting](https://github.com/duggytuxy/netwarden/security/policy)
