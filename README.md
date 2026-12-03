@@ -20,7 +20,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.8 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.8/netwarden-0.1.8.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
-4. Pin NETwarden from the browser's Extensions menu, open WatchCat, and select **Enable**. Reload pages that were open during installation. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
+4. Pin NETwarden from the browser's Extensions menu, open WatchCat, and select **Enable**. Protection applies to open web pages where NETwarden has site access. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
 
 ## Install the signed CRX on Linux
 
@@ -38,3 +38,7 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
    ```
 
 4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.8** appears. Pin WatchCat, open it and select **Enable**.
+
+## Support NETwarden
+
+[Donate via PayPal](https://www.paypal.com/donate/?hosted_button_id=MHZQVBNAVDEDE)
