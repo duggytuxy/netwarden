@@ -139,8 +139,10 @@ h1, h2 { line-height: 1.12; }
 .topbar-inner, .settings-main { width: min(940px, 100% - 48px); margin-inline: auto; }
 .topbar-inner { flex-wrap: wrap; gap: 8px 12px; min-height: 70px; padding-block: 8px; }
 .brand { gap: 9px; }
-.brand-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; color: var(--muted); font-size: 12px; }
-.brand-meta a { color: var(--green); text-underline-offset: 3px; }
+.brand-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.brand-meta a { display: inline-flex; align-items: center; min-height: 24px; color: var(--green); text-underline-offset: 3px; }
+.donation-link { gap: 5px; }
+.donation-link svg { flex: none; color: var(--coral); }
 .state-chip {
   gap: 8px;
   font-size: 13px;

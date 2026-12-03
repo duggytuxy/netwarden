@@ -213,6 +213,20 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         assert.deepEqual(await localizedOptions.evaluate(
           "Array.from(document.querySelectorAll('a[data-i18n=githubRepository]'), link => [link.innerText, link.href])"),
           [["Dépôt GitHub", "https://github.com/duggytuxy/netwarden"]]);
+        const donationLabel = "Faire un don via PayPal";
+        assert.deepEqual(await localizedOptions.evaluate(`Array.from(document.querySelectorAll("a.donation-link"), link => {
+          const label = link.querySelector("[data-i18n=donatePaypal]");
+          return {
+            href: link.href, target: link.target, rel: [...link.relList].sort(),
+            label: label?.innerText, visible: label?.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}),
+            decorativeIcon: !!link.querySelector('svg[aria-hidden="true"]')
+          };
+        })`), [{
+          href: "https://www.paypal.com/donate/?hosted_button_id=MHZQVBNAVDEDE", target: "_blank",
+          rel: ["noopener", "noreferrer"], label: donationLabel, visible: true, decorativeIcon: true
+        }]);
+        const { nodes: settingsNodes } = await localizedOptions.call("Accessibility.getFullAXTree");
+        assert.ok(settingsNodes.some(n => n.role?.value === "link" && n.name?.value === donationLabel));
         assert.equal(await localizedOptions.evaluate("document.querySelector('#language').value"), "auto");
         assert.equal(await localizedOptions.evaluate("document.querySelector('h1').textContent"),
           await localizedOptions.evaluate("NetwardenInterfaceMessages.fr.settingsTitle"));
