@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Version 0.1.5 is the current release. Security fixes are maintained in the current development tree.
+NETwarden [0.1.8](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.8) is the current supported release. Security fixes are maintained in the current development tree.
 
 ## Report a vulnerability
 
