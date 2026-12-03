@@ -357,6 +357,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await options.click("#save");
       await appearance(options, "light");
       await appearance(popup, "light");
+      await until("completed light theme save", () => options.evaluate(
+        "document.querySelector('#theme').value === 'light' && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
       assert.notEqual(await canvas(), dark);
       await selectValue("#theme", "dark");
       await options.click("#save");
