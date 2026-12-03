@@ -4,7 +4,7 @@
 
 Protection starts **off**. Select **Enable** in the toolbar popup to apply your settings across accessible websites. On a recognized webmail page, you can also turn it on from the in-page reminder. **External links** blocks navigation to a different origin by default. To browse normally while blocking known ads, trackers and listed destinations, open the gear, select **Blocklist only**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
 
-**Browser language** uses the first supported language from Chromium's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so French Canadian selects French. English is the fallback. You can also choose English, French, Italian or Spanish explicitly. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides.
+**Browser language** uses the first supported language from Chromium's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
 ![NETwarden popup in light and dark themes](../branding/watchcat/interface-preview.png)
 

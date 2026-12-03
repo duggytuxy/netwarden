@@ -1,0 +1,8 @@
+{
+  "extensionName": {
+    "message": "NETwarden"
+  },
+  "extensionDescription": {
+    "message": "Blokuj linki zewnętrzne, reklamy i elementy śledzące. Ukrywaj miejsca na reklamy i importuj własne listy filtrów dla stron i poczty."
+  }
+}

@@ -129,7 +129,7 @@ test("a pending retry cannot reintroduce a closed tab or a disabled badge", asyn
 
 test("tooltips follow the shared automatic locale and repaint persisted and pending counts on language changes", async () => {
   const f = await create({"badge.1":1001});
-  assert.equal(f.titles.get(1), f.caption("fr", "1000+"));
+  assert.equal(f.titles.get(1), f.caption("de", "1000+"));
   await f.increment(2);
   await f.api.configure(true, "es");
   assert.equal(f.titles.get(1), f.caption("es", "1000+"));
@@ -137,7 +137,7 @@ test("tooltips follow the shared automatic locale and repaint persisted and pend
   await f.fire();
   assert.equal(f.titles.get(2), f.caption("es", "1"));
   await f.api.configure(true, "auto");
-  assert.equal(f.titles.get(2), f.caption("fr", "1"));
+  assert.equal(f.titles.get(2), f.caption("de", "1"));
 });
 
 test("unchanged badge text survives retries, repeated document registration and language-only updates without redraw", async () => {

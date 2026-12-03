@@ -122,7 +122,7 @@ test("the worker and popup share their localized count label in every supported 
   const context = vm.createContext({});
   load(context, "locale-data.js");
   load(context, "i18n.js");
-  for (const language of ["en", "es", "fr", "it"]) {
+  for (const language of Object.keys(context.NetwardenPageMessages)) {
     const label = context.NetwardenI18n.t(language, "blockedTab");
     assert.ok(label && label !== "blockedTab");
   }

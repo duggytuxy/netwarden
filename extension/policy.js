@@ -2,7 +2,7 @@
   "use strict";
 
   const modes = ["external", "all", "listed"];
-  const languages = ["auto", "en", "fr", "it", "es"];
+  const languages = ["auto", "en", "fr", "it", "es", "pl", "de", "nl", "pt"];
   const themes = ["auto", "light", "dark"];
   const maxListSize = 256;
   const canonicalDNS = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;

@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const extension = path.join(__dirname, "..", "extension");
 const read = file => fs.readFileSync(path.join(extension, file), "utf8");
-const supported = ["en", "es", "fr", "it"];
+const supported = ["de", "en", "es", "fr", "it", "nl", "pl", "pt"];
 
 function loadCatalogs(interfacePage, browserLanguage = "en") {
   const context = vm.createContext({ chrome: { i18n: { getUILanguage: () => browserLanguage } } });
@@ -22,8 +22,9 @@ function placeholders(message) {
   return [...message.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
 }
 
-test("all four languages cover the same strings and substitutions", () => {
-  const { NetwardenPageMessages, NetwardenInterfaceMessages } = loadCatalogs(true);
+test("all supported languages cover the same strings and substitutions", () => {
+  const { NetwardenLanguageNames, NetwardenPageMessages, NetwardenInterfaceMessages } = loadCatalogs(true);
+  assert.deepEqual(Object.keys(NetwardenLanguageNames).sort(), supported);
   for (const catalog of [NetwardenPageMessages, NetwardenInterfaceMessages]) {
     const keys = Object.keys(catalog.en).sort();
     assert.deepEqual(Object.keys(catalog).sort(), supported);
@@ -45,7 +46,11 @@ test("in-page messages load independently and honor region, preference and fallb
   assert.equal(NetwardenI18n.t("auto", "enable"), "Activer");
   assert.equal(NetwardenI18n.t("IT", "enable"), "Attiva");
   assert.equal(NetwardenI18n.t("es-MX", "blockedTitle"), "Enlace bloqueado");
-  assert.equal(NetwardenI18n.t("de-AT", "enable"), "Enable");
+  assert.equal(NetwardenI18n.t("sv-SE", "enable"), "Enable");
+  for (const [region, language] of [["de-AT", "de"], ["nl-BE", "nl"], ["pl-PL", "pl"], ["pt-BR", "pt"], ["pt_PT", "pt"]]) {
+    assert.equal(NetwardenI18n.resolveLanguage(region), language);
+    assert.notEqual(NetwardenI18n.t(region, "enable"), "Enable");
+  }
   assert.equal(NetwardenI18n.resolveLanguage("toString"), "en");
 });
 
@@ -60,7 +65,9 @@ test("validation messages interpolate line numbers in each language", () => {
 
 test("automatic language follows the browser UI then its ordered language preferences", () => {
   const context = loadCatalogs(true, "nl-BE");
-  context.navigator = { languages: ["nl-BE", "fr-BE", "it-IT"], language: "nl-BE" };
+  context.navigator = { languages: ["sv-SE", "fr-BE", "it-IT"], language: "fr-BE" };
+  assert.equal(context.NetwardenI18n.resolveLanguage("auto"), "nl");
+  context.chrome.i18n.getUILanguage = () => "sv-SE";
   assert.equal(context.NetwardenI18n.resolveLanguage("auto"), "fr");
   assert.equal(context.NetwardenI18n.resolveLanguage("es"), "es");
   context.chrome.i18n.getUILanguage = () => "it-CH";
@@ -81,7 +88,9 @@ test("every declared popup and options label has a translation", () => {
 test("native manifest localization is present and within Chromium length limits", () => {
   const manifest = JSON.parse(read("manifest.json"));
   const keys = [...new Set([...JSON.stringify(manifest).matchAll(/__MSG_(\w+)__/g)].map(match => match[1]))];
-  for (const language of supported) {
+  const nativeLocales = supported.flatMap(language => language === "pt" ? ["pt_BR", "pt_PT"] : [language]);
+  assert.deepEqual(fs.readdirSync(path.join(extension, "_locales")).sort(), nativeLocales.sort());
+  for (const language of nativeLocales) {
     const native = JSON.parse(read("_locales/" + language + "/messages.json"));
     for (const key of keys) assert.ok(native[key]?.message, language + "." + key);
     assert.ok(native.extensionDescription.message.length <= 132);

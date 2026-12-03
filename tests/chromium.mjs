@@ -823,15 +823,24 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("all three installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options));
 
-    await t.test("all four popup languages fit the toolbar panel", async () => {
+    await t.test("saving each interface language localizes settings and fits the toolbar panel", async () => {
       await popup.call("Emulation.setDeviceMetricsOverride", {
         width: 360, height: 600, deviceScaleFactor: 1, mobile: false
       });
-      for (const language of ["en", "fr", "it", "es"]) {
-        await set({ language });
+      await set({ language: "auto" });
+      await until("automatic language selected", () => options.evaluate("document.querySelector('#language').value === 'auto'"));
+      const languages = await options.evaluate("Array.from(document.querySelectorAll('#language option[lang]'), option => option.value)");
+      assert.deepEqual(languages.toSorted(), ["de", "en", "es", "fr", "it", "nl", "pl", "pt"]);
+      for (const language of languages) {
+        await selectValue("#language", language);
+        assert.equal(await options.evaluate("document.documentElement.lang"), language);
+        await options.click("#save");
         await until("localized popup in " + language, () =>
           popup.evaluate("document.documentElement.lang === " + JSON.stringify(language)));
+        assert.equal((await settings()).settings.language, language);
         assert.equal(await popup.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth"), true);
+        await until("language preference saved", () => options.evaluate(
+          "document.querySelector('#save').disabled && !document.querySelector('#editor').disabled"));
       }
     });
 

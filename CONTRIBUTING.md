@@ -30,7 +30,7 @@ Describe the behavior you expected, what happened, the browser and extension ver
 ## Propose a change
 
 1. Discuss changes to permission scope, stored data or filtering behavior during design. Explain which page or browser action the change should cover and how it affects ordinary navigation.
-2. Keep the patch focused. Write code, comments and documentation in English. When changing user-visible text, update the English, French, Italian and Spanish locale resources. Keep scripts and assets local to the extension.
+2. Keep the patch focused. Write code, comments and documentation in English. When changing user-visible text, update the English source and every supported locale. Keep scripts and assets local to the extension. [Supported interface languages](README.md#interface-languages)
 3. Run the unit suite and the Chromium integration suite. Cover the specific behavior that could regress. For filtering changes, include an ordinary link, widget or layout that should continue to work. For appearance changes, check light, dark and system-following modes. Include the browser version and test results with your patch. [Test instructions](docs/development.md#test-and-package)
 4. Describe the user-visible impact and any new permissions in the pull request. Include screenshots for interface changes with all personal browsing data removed. During review, check message sender validation, domain matching, data handling and behavior when protection is off.
 
