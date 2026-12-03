@@ -56,7 +56,7 @@ button, select, textarea, input { font: inherit; }
 button, select, input[type="radio"], input[type="checkbox"] { cursor: pointer; }
 button { color: inherit; }
 button:disabled, fieldset:disabled label, fieldset:disabled input { cursor: default; }
-button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
@@ -137,8 +137,10 @@ h1, h2 { line-height: 1.12; }
 .feedback:not(:empty), .field-error:not(:empty) { margin-top: 8px; }
 .topbar { background: var(--paper); border-bottom: 1px solid var(--line); }
 .topbar-inner, .settings-main { width: min(940px, 100% - 48px); margin-inline: auto; }
-.topbar-inner { gap: 12px; min-height: 70px; }
+.topbar-inner { flex-wrap: wrap; gap: 8px 12px; min-height: 70px; padding-block: 8px; }
 .brand { gap: 9px; }
+.brand-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.brand-meta a { color: var(--green); text-underline-offset: 3px; }
 .state-chip {
   gap: 8px;
   font-size: 13px;

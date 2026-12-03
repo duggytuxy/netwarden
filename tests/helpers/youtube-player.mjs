@@ -24,6 +24,67 @@ function mountPlayer() {
 
 const afterPaint = "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))";
 
+// Model the modern player: its visible Skip handler ignores DOM clicks.
+async function checkSeparateMedia(open, entry) {
+  const search = entry === "search";
+  const ambiguous = entry === "shared" || entry === "stale";
+  const page = await open("https://www.youtube.com/" + (search ? "results?search_query=local" : "watch?v=episode"));
+  try {
+    await until("YouTube media fixture", () => page.evaluate("document.title === 'Local inbox fixture'"));
+    await page.evaluate("(" + mountPlayer + ")()");
+    await until("active YouTube protection", () => page.evaluate("!document.getElementById('ad-slot').getClientRects().length"));
+    if (search) {
+      await page.evaluate(`(() => {
+        document.body.insertAdjacentHTML("afterbegin", '<ytd-video-renderer><a href="/watch?v=episode">' +
+          '<ytd-thumbnail-overlay-time-status-renderer><div class="ytBadgeShapeText">57:20</div>' +
+          '<span>57:20</span></ytd-thumbnail-overlay-time-status-renderer></a>' +
+          '<a id="open-episode" href="/watch?v=episode">Episode</a></ytd-video-renderer>');
+        document.getElementById("open-episode").onclick = event => {
+          event.preventDefault();
+          history.pushState({}, "", "/watch?v=episode");
+          event.target.closest("ytd-video-renderer").remove();
+        };
+      })()`);
+      await page.click("#open-episode");
+    } else {
+      const duration = entry === "shared" ? "PT1S" : "PT57M20S";
+      const identifier = entry === "stale" ? "previous-episode" : "episode";
+      await page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<div id="watch7-content">' +
+        '<meta itemprop="identifier" content="${identifier}"><meta itemprop="duration" content="${duration}"></div>')`);
+    }
+    await page.evaluate(`(async () => {
+      const player = document.getElementById("movie_player");
+      const button = document.getElementById("skip");
+      button.insertAdjacentHTML("afterend", '<span class="ytp-time-duration">0:01</span>');
+      window.skipClicks = 0;
+      window.adSeeks = 0;
+      button.onclick = event => {
+        window.skipClicks++;
+        if (event.isTrusted) player.classList.remove("ad-showing");
+      };
+      const v = player.querySelector("video");
+      v.src = URL.createObjectURL(await (await fetch("/media/blank.webm")).blob());
+      v.playbackRate = 0.25;
+      v.muted = true;
+      v.addEventListener("seeking", () => window.adSeeks++);
+      v.onended = () => player.classList.remove("ad-showing");
+    })()`);
+    await until("seekable local ad media", () => page.evaluate("document.querySelector('video').seekable.length > 0"));
+    await page.click("#play");
+    await page.evaluate("document.getElementById('movie_player').classList.add('ad-showing')");
+    if (ambiguous) {
+      await until("main media advancing after ignored click", () => page.evaluate(
+        "window.skipClicks === 1 && document.querySelector('video').currentTime > 0.4"));
+      assert.equal(await page.evaluate("window.adSeeks"), 0, "ambiguous media must keep playing at the original position");
+    } else {
+      await until("separate skippable media ended", () => page.evaluate("document.querySelector('video').ended"));
+      assert.equal(await page.evaluate("window.adSeeks"), 1, "the fallback must seek only the separate ad");
+      assert.equal(await page.evaluate("window.skipClicks"), 1);
+      assert.equal(await page.evaluate("document.querySelector('video').playbackRate"), 0.25);
+    }
+  } finally { await page.close(); }
+}
+
 export async function testYouTubePlayer(open, set) {
   await set({ enabled: true, mode: "listed", cosmeticFiltering: true, allowlist: [], blocklist: [] });
   const page = await open("https://www.youtube.com/watch?v=first");
@@ -97,6 +158,7 @@ export async function testYouTubePlayer(open, set) {
       window.clickedControls.length = 0;
     })()`);
     await skipCount(1);
+    await page.evaluate("document.querySelector('video').dispatchEvent(new Event('loadedmetadata'))");
     await expectClicks(["skip"]);
     await set({allowlist: ["www.youtube.com"]});
     await sheetActive(false);
@@ -145,4 +207,5 @@ export async function testYouTubePlayer(open, set) {
   } finally {
     await other.close();
   }
+  for (const entry of ["watch", "search", "shared", "stale"]) await checkSeparateMedia(open, entry);
 }

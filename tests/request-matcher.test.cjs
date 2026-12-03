@@ -116,6 +116,25 @@ test("YouTube mid-roll requests match only the dedicated endpoint", async () => 
   assert.equal(await setup({blockResources: false}).match("https://www.youtube.com/get_midroll_info", request), null);
 });
 
+test("YouTube first-party measurement blocks exact beacon paths and preserves media and navigation", async () => {
+  const {match} = setup();
+  const origin = "https://www.youtube.com";
+  const disabled = setup({blockResources: false});
+  for (const path of ["/ytcs/adview", "/ytcs/adinteraction", "/pcs/activeview", "/ptracking"]) {
+    for (const type of ["ping", "xmlhttprequest", "image"]) {
+      assert.equal(await match(origin + path + "?local=1", {type}), 61);
+    }
+    for (const type of ["main_frame", "media", "script"]) assert.equal(await match(origin + path, {type, initiator: origin}), null);
+    assert.equal(await disabled.match(origin + path), null);
+    assert.equal(await match("https://destination.test" + path), null);
+    assert.equal(await match(origin + path + "_extra"), null);
+  }
+  for (const path of ["/api/stats/watchtime", "/api/stats/playback", "/api/stats/atr", "/api/timedtext",
+    "/youtubei/v1/log_event", "/youtubei/v1/get_watch", "/youtubei/v1/search", "/watch?v=local&next=/ptracking"]) {
+    assert.equal(await match(origin + path, {type: "xmlhttprequest"}), null, path);
+  }
+});
+
 test("first-party video ad requests retain endpoint, hostname and settings scope", async () => {
   const {match} = setup();
   for (const host of ["www.youporn.com", "you-porn.com"]) {

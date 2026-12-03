@@ -15,7 +15,8 @@ globalThis.NetwardenUI = (() => {
   setTheme();
 
   function localize(language) {
-    const translate = (key) => NetwardenI18n.t(language, key);
+    const substitutions = { version: chrome.runtime.getManifest().version };
+    const translate = (key) => NetwardenI18n.t(language, key, substitutions);
     document.documentElement.lang = NetwardenI18n.resolveLanguage(language);
     for (const element of document.querySelectorAll("[data-i18n]")) {
       element.textContent = translate(element.dataset.i18n);

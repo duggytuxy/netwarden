@@ -17,7 +17,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.7 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.7/netwarden-0.1.7.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.8 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.8/netwarden-0.1.8.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu, open WatchCat, and select **Enable**. Reload pages that were open during installation. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -26,15 +26,15 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.7 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.7/netwarden-0.1.7.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.8 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.8/netwarden-0.1.8.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.7.crx",
-     "external_version": "0.1.7"
+     "external_crx": "/absolute/path/to/netwarden-0.1.8.crx",
+     "external_version": "0.1.8"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.7** appears. Pin WatchCat, open it and select **Enable**.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.8** appears. Pin WatchCat, open it and select **Enable**.

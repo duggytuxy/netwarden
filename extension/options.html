@@ -23,7 +23,16 @@
 <body class="options">
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand"><img src="icons/warden.svg" width="38" height="38" alt=""><span class="wordmark" role="img" aria-label="NETwarden"></span></div>
+      <div class="brand">
+        <img src="icons/warden.svg" width="38" height="38" alt="">
+        <div>
+          <span class="wordmark" role="img" aria-label="NETwarden"></span>
+          <div class="brand-meta">
+            <span data-i18n="installedVersion"></span>
+            <a href="https://github.com/duggytuxy/netwarden" target="_blank" rel="noopener noreferrer" data-i18n="githubRepository">GitHub repository</a>
+          </div>
+        </div>
+      </div>
       <span class="state-chip" id="state-chip" hidden><span class="status-dot"></span><span id="current-state"></span></span>
     </div>
   </header>

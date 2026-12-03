@@ -104,6 +104,10 @@ export async function testSiteCosmetics(open, set) {
         "node => [node.id, node.getClientRects().length > 0]))");
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
+      if (host === "www.youtube.com") {
+        await testYouTubeLayout(page, set);
+        await testYouTubePanels(page, set);
+      }
       if (host === "first-load.example") {
         await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
           '<amp-sticky-ad id="sticky" style="display:block;min-height:90px"><style></style>' +
@@ -151,6 +155,122 @@ export async function testSiteCosmetics(open, set) {
     }
   }
   for (const ad of profileAds) await testProfileFrame(open, set, ad);
+}
+
+async function testYouTubeLayout(page, set) {
+  const markup = `<style>
+    #grid { display:grid; grid-template-columns:repeat(2, 120px); gap:10px; }
+    .reservation, #grid > article { display:block; min-height:80px; margin-bottom:12px; }
+    #grid > article { margin:0; }
+    #watch > * { display:block; }
+    ytd-carousel-ad-renderer { display:block; height:80px; }
+  </style>
+  <div id="grid">
+    <article id="first">First video</article>
+    <ytd-rich-item-renderer id="tile" class="reservation"><template></template><button hidden id="later">Details</button>
+      <div id="content" class="reservation"><ytd-ad-slot-renderer>Ad</ytd-ad-slot-renderer><template></template></div>
+    </ytd-rich-item-renderer>
+    <article id="next">Next video</article>
+  </div>
+  <ytd-item-section-renderer class="reservation" id="search"><div id="contents" class="reservation">
+    <ytd-carousel-ad-renderer>Ad carousel</ytd-carousel-ad-renderer>
+  </div></ytd-item-section-renderer>
+  <div id="watch"><div id="player-ads" class="reservation"><ytd-player-legacy-desktop-watch-ads-renderer>
+    <ytd-companion-legal-text-renderer>Ad terms</ytd-companion-legal-text-renderer><ytd-companion-slot-renderer></ytd-companion-slot-renderer>
+  </ytd-player-legacy-desktop-watch-ads-renderer></div><ytd-item-section-renderer><div id="contents">
+    <ytd-ad-slot-renderer>Ad</ytd-ad-slot-renderer><yt-lockup-view-model><button id="related">Related video</button></yt-lockup-view-model>
+  </div></ytd-item-section-renderer></div>
+  <ytd-companion-slot-renderer id="captioned" class="reservation">Creator note<ytd-action-companion-ad-renderer>Ad</ytd-action-companion-ad-renderer></ytd-companion-slot-renderer>
+  <ytd-rich-item-renderer id="creator" class="reservation"><div id="content">
+    <button id="sponsored-title">Sponsored video essay</button><ytd-paid-content-overlay-renderer id="paid-disclosure">Includes paid promotion</ytd-paid-content-overlay-renderer>
+    <ytd-display-ad-renderer>Ad</ytd-display-ad-renderer>
+  </div></ytd-rich-item-renderer>`;
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
+  const layout = () => page.evaluate(`(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return [box("#next").x - box("#first").x, box("#next").y - box("#first").y,
+      box("#tile").height, box("#tile > #content").height, box("#search").height,
+      box("#search > #contents").height, box("#player-ads").height];
+  })()`);
+  const collapsed = [130, 0, 0, 0, 0, 0, 0];
+  assert.deepEqual(await layout(), collapsed, "organic videos fill adjacent grid cells and ad-only reservations collapse");
+  assert.ok(await page.evaluate(`(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.getElementById("captioned").firstChild);
+    return range.getBoundingClientRect().width > 0 && document.getElementById("paid-disclosure").getBoundingClientRect().width > 0;
+  })()`), "direct text and creator disclosures stay visible");
+  await page.evaluate("document.body.addEventListener('click', event => { document.body.dataset.clicked = event.target.id; })");
+  for (const id of ["related", "sponsored-title"]) {
+    await page.click("#" + id);
+    assert.equal(await page.evaluate("document.body.dataset.clicked"), id);
+  }
+  await set({cosmeticFiltering: false});
+  await until("disabling cosmetics restores the grid, search and companion reservations", async () => {
+    const [dx, dy, ...heights] = await layout();
+    return dx === 0 && dy > 0 && heights.every(height => height >= 80);
+  });
+  await set({cosmeticFiltering: true});
+  await until("re-enabling cosmetics closes the gaps in the current document", async () =>
+    (await layout()).every((value, index) => value === collapsed[index]));
+  await page.evaluate(`document.getElementById("player-ads").insertAdjacentHTML("beforeend", '<button id="playlist">Playlist</button>');
+    document.getElementById("later").hidden = false;`);
+  for (const id of ["playlist", "later"]) {
+    await page.click("#" + id);
+    assert.equal(await page.evaluate("document.body.dataset.clicked"), id);
+  }
+  await page.evaluate('document.getElementById("later").hidden = true;');
+  await page.evaluate("document.querySelector('#tile > #content').insertAdjacentHTML('beforeend', '<a href=\"/watch?v=local\" id=\"reused\">Another video</a>')");
+  assert.ok(await page.evaluate(`document.getElementById("tile").getBoundingClientRect().height >= 80 &&
+    document.getElementById("reused").getBoundingClientRect().width > 0 &&
+    document.querySelector("#tile ytd-ad-slot-renderer").getClientRects().length === 0`),
+  "a recycled YouTube tile regains its grid cell when organic content arrives");
+}
+
+async function testYouTubePanels(page, set) {
+  const tag = "ytd-engagement-panel-section-list-renderer";
+  const hidden = "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN";
+  const open = "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED";
+  const markup = `<style>#panels { display:flex; flex-direction:column; }
+    ${tag} { display:block; } ${tag}[visibility="${hidden}"] { display:none; }
+    [target-id="engagement-panel-ads"] { display:flex; width:320px; height:360px; margin-bottom:16px; }
+  </style><div id="secondary-inner"><div id="panels">
+    <${tag} id="ad" target-id="engagement-panel-ads" visibility="${open}">
+      <div id="header"><panel-ad-header-image-lockup-view-model>Advertiser</panel-ad-header-image-lockup-view-model></div>
+      <div id="content"><ytd-ads-engagement-panel-content-renderer>Offer</ytd-ads-engagement-panel-content-renderer></div>
+      <div id="footer"></div>
+    </${tag}>
+    <${tag} id="comments" target-id="engagement-panel-comments-section" visibility="${hidden}"><button>Comment</button></${tag}>
+    <${tag} visibility="${hidden}"></${tag}>
+    <${tag} id="transcript" target-id="engagement-panel-searchable-transcript" visibility="${hidden}"><button>Transcript</button></${tag}>
+  </div><div id="related"><button>Related video</button></div></div>
+  <${tag} id="other" target-id="engagement-panel-ads">Outside the watch rail</${tag}>`;
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
+  const geometry = () => page.evaluate(`(() => {
+    const box = id => document.getElementById(id).getBoundingClientRect();
+    return [box("ad").height, box("panels").height, box("related").top - box("secondary-inner").top];
+  })()`);
+  assert.deepEqual(await geometry(), [0, 0, 0], "the post-ad panel and its spacing collapse above related videos");
+  assert.ok(await page.evaluate('document.getElementById("other").offsetHeight > 0'));
+  await set({cosmeticFiltering: false});
+  await until("disabling cosmetics restores the full engagement ad panel", async () =>
+    (await geometry()).join(",") === "360,376,376");
+  await set({cosmeticFiltering: true});
+  await until("remounting the stylesheet removes only the ad panel reservation", async () =>
+    (await geometry()).every(value => value === 0));
+  await page.evaluate("document.body.addEventListener('click', event => { document.body.dataset.clicked = event.target.parentElement.id; })");
+  for (const id of ["comments", "transcript"]) {
+    await page.evaluate(`document.getElementById("${id}").setAttribute("visibility", "${open}")`);
+    const [adHeight, railHeight, offset] = await geometry();
+    assert.ok(adHeight === 0 && railHeight > 0 && offset === railHeight, "open " + id + " restores the normal rail box");
+    await page.click("#" + id + " button");
+    assert.equal(await page.evaluate("document.body.dataset.clicked"), id);
+    await page.evaluate(`document.getElementById("${id}").setAttribute("visibility", "${hidden}")`);
+    assert.deepEqual(await geometry(), [0, 0, 0]);
+  }
+  await page.evaluate('document.getElementById("ad").setAttribute("target-id", "engagement-panel-comments-section")');
+  assert.ok((await geometry())[0] > 0, "a panel recycled on navigation regains its content");
+  await page.click("#related button");
+  assert.equal(await page.evaluate("document.body.dataset.clicked"), "related");
 }
 
 async function testEmbeddedCreatives(page, set) {

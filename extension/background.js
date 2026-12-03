@@ -515,7 +515,7 @@ async function restoreOpenDocuments() {
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   reconcile();
-  if (reason === "update") {
+  if (reason === "install" || reason === "update") {
     void restoreOpenDocuments().catch(() => { /* The browser may already be shutting down. */ });
   }
 });

@@ -57,6 +57,12 @@ globalThis.NetwardenProtectionRules = (() => {
           resourceTypes: ["image", "ping", "script", "xmlhttprequest"],
           regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
             "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
+      }, {
+        // The player sends first-party impression, interaction and playback tracking beacons.
+        id: 61, priority: 2, action: { type: "block" },
+        condition: { requestDomains: ["youtube.com"], resourceTypes: ["image", "ping", "xmlhttprequest"],
+          regexFilter: "^https?://[^/?#]+/(ytcs/(adview|adinteraction)|pcs/activeview|ptracking)/?([?]|$)",
+          isUrlFilterCaseSensitive: true }
       });
     }
     if (settings.blockDeceptive) {
