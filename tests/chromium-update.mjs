@@ -12,7 +12,7 @@ import { registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousFile = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.8.crx");
+const previousFile = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.10.crx");
 const currentFile = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function packageVersion(file) {
@@ -47,6 +47,10 @@ test("a signed Chromium update preserves configured protection, imported sources
   const settings = {enabled: true, mode: "listed", language: "it", theme: "dark",
     allowlist: ["allow.deny-feed.test", "login.manual.test"], blocklist: ["manual.test", "deny.login.manual.test"],
     blockResources: true, blockDeceptive: false, webmailPrompt: false, cosmeticFiltering: false};
+  if (previous.localeCompare("0.1.10", "en", {numeric: true}) >= 0) {
+    settings.blockUnsafePasswords = true;
+    settings.blockWebSockets = true;
+  }
   const hosts = ["update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
     "second-feed.test", "safe.second-feed.test", "manual.test", "path-feed.test", "ads.doubleclick.net"];
   const hits = [];
@@ -134,7 +138,7 @@ test("a signed Chromium update preserves configured protection, imported sources
     const updated = await launch(currentFile, current, true);
     assert.equal(updated.id, old.id);
     assert.deepEqual((await updated.send({type: "getSettings"})).settings, {
-      ...settings, blockUnsafePasswords: false, blockWebSockets: false
+      blockUnsafePasswords: false, blockWebSockets: false, ...saved
     });
     assert.deepEqual((await updated.send({type: "getLists"})).lists, lists);
     assert.deepEqual((await updated.send({type: "getAutoBlocks"})).entries, recorded);

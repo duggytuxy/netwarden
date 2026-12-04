@@ -1,12 +1,12 @@
 # NETwarden privacy policy
 
-This policy covers versions 0.1.9 and 0.1.10 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers versions 0.1.9 through 0.1.11 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 
 On websites where you grant access, NETwarden uses page addresses, link destinations and request URLs to apply your settings. Its link guard checks actions such as a click, pressing Enter on a link, or submitting a form. For a form, it checks the destination address without reading the values you typed into the fields. The misleading-link check detects whether a URL contains a username or password. While protection is off, NETwarden can recognize a supported webmail address and offer to enable protection.
 
-In 0.1.10, you can optionally block unsafe password forms. The check uses the form destination, submission method and presence of an enabled, named password field. It does not read field values. A separate option applies domain rules to new WebSocket connections inside Chromium. NETwarden does not read WebSocket messages. Both settings start off.
+You can optionally block unsafe password forms. The check uses the form destination, submission method and presence of an enabled, named password field. It does not read field values. A separate option applies domain rules to new WebSocket connections inside Chromium. NETwarden does not read WebSocket messages. Both settings start off.
 
 To hide ads, NETwarden checks page elements, including their attributes and labels. On supported YouTube pages, it examines player responses, ad controls and chapter titles and times to remove recognized placements or skip a labeled sponsor segment. These checks happen inside the tab. NETwarden does not send page contents, interactions or the addresses you visit to the developer or to a reputation service.
 
@@ -24,7 +24,7 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 
 If you import a list from an HTTPS address, your browser requests that address on import and approximately hourly while the browser is running, including when filtering is off. The host receives your connection's IP address, the requested path and any query parameters. If a subscription URL contains an access token, the host receives that token. Updates can also send cache validators that the host supplied on an earlier download. Requests omit cookies and referrers and reject redirects.
 
-The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset downloads from adguardteam.github.io. In 0.1.10, the optional oisd big preset downloads from big.oisd.nl and StevenBlack Unified Hosts downloads from raw.githubusercontent.com. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
+The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset downloads from adguardteam.github.io. The optional oisd big preset downloads from big.oisd.nl and StevenBlack Unified Hosts downloads from raw.githubusercontent.com. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
 
 ## Backups and removal
 
