@@ -79,7 +79,8 @@ globalThis.NetwardenRequestMatcher = (() => {
 
   function coreFor(rules) {
     if (lastCore !== rules) {
-      coreMatchers = rules.filter(rule => rule.id > 0 && rule.id < 100)
+      // The catalog marker can only exempt non-HTTP requests. This observer handles HTTP(S).
+      coreMatchers = rules.filter(rule => rule.id > 0 && rule.id !== 4 && rule.id < 100)
         .map(rule => ({rule, matches: compileCore(rule)}))
         .sort((a, b) => b.rule.priority - a.rule.priority ||
           Number(b.rule.action.type === "allow") - Number(a.rule.action.type === "allow"));

@@ -6,6 +6,8 @@ This policy covers versions 0.1.9 and 0.1.10 of the NETwarden browser extension.
 
 On websites where you grant access, NETwarden uses page addresses, link destinations and request URLs to apply your settings. Its link guard checks actions such as a click, pressing Enter on a link, or submitting a form. For a form, it checks the destination address without reading the values you typed into the fields. The misleading-link check detects whether a URL contains a username or password. While protection is off, NETwarden can recognize a supported webmail address and offer to enable protection.
 
+In 0.1.10, you can optionally block unsafe password forms. The check uses the form destination, submission method and presence of an enabled, named password field. It does not read field values. A separate option applies domain rules to new WebSocket connections inside Chromium. NETwarden does not read WebSocket messages. Both settings start off.
+
 To hide ads, NETwarden checks page elements, including their attributes and labels. On supported YouTube pages, it examines player responses, ad controls and chapter titles and times to remove recognized placements or skip a labeled sponsor segment. These checks happen inside the tab. NETwarden does not send page contents, interactions or the addresses you visit to the developer or to a reputation service.
 
 ## What stays in your browser

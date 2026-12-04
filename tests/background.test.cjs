@@ -649,6 +649,90 @@ test("first-load resource rules and manual overrides work before source registra
   assert.equal(rule(5), undefined);
 });
 
+test("WebSocket scopes reuse domain rule IDs across toggles, worker wakes and failed settings writes", async () => {
+  const {send, data, failures, chrome} = worker();
+  await send(options, importList("Feed", fixture));
+  const rule = id => data.rules.find(item => item.id === id);
+  const ids = data.feeds.get("Feed").entry.ids;
+  const [domain, exact] = ids;
+  const stored = structuredClone(data.feeds.get("Feed").rules);
+  const enabled = {enabled: true, mode: "listed", blockResources: false, blockWebSockets: true,
+    blocklist: ["deny.manual.test"], allowlist: ["manual.test"]};
+  chrome.declarativeNetRequest.MAX_NUMBER_OF_SESSION_RULES = 7;
+  assert.equal((await send(popup, patch(enabled))).ok, true);
+  for (const id of [2, 3, domain]) assert.deepEqual(rule(id).condition.resourceTypes, ["main_frame", "websocket"]);
+  for (const id of [2, 3]) {
+    const filter = new RegExp(rule(id).condition.regexFilter);
+    for (const scheme of ["http", "https", "ws", "wss"]) assert.ok(filter.test(scheme + "://deny.manual.test"));
+    assert.ok(!filter.test("ftp://deny.manual.test"));
+  }
+  assert.deepEqual(rule(domain).condition.excludedRequestDomains, ["except.deny.test"]);
+  assert.deepEqual(rule(4).condition.excludedRequestMethods, [...stored[0].condition.requestMethods]);
+  assert.deepEqual(rule(4).condition.resourceTypes, ["main_frame"]);
+  assert.equal(rule(domain).condition.requestMethods, undefined);
+  assert.deepEqual(rule(exact).condition.resourceTypes, ["main_frame"]);
+  assert.deepEqual(data.rules.filter(item => item.id >= 100).map(item => item.id), [...ids]);
+  assert.deepEqual(structuredClone(data.feeds.get("Feed").rules), stored);
+  const resumed = worker(data);
+  await resumed.send(options, catalog);
+  assert.equal(resumed.counts.payloadReads, 0);
+
+  const previous = structuredClone(data.rules).sort((a, b) => a.id - b.id);
+  failures.local = true;
+  assert.equal((await send(popup, patch({blockWebSockets: false}))).error, "storageError");
+  assert.deepEqual(structuredClone(data.rules).sort((a, b) => a.id - b.id), previous);
+  assert.equal(data.local.settings.blockWebSockets, true);
+  await send(popup, patch({blockResources: true}));
+  assert.ok(rule(domain).condition.resourceTypes.includes("websocket"));
+  assert.ok(rule(domain).condition.resourceTypes.includes("image"));
+  assert.ok(!rule(exact).condition.resourceTypes.includes("websocket"));
+  assert.ok(rule(exact).condition.resourceTypes.includes("image"));
+  await send(popup, patch({blockWebSockets: false}));
+  for (const id of [2, 3, domain, exact]) assert.ok(!rule(id).condition.resourceTypes.includes("websocket"));
+  assert.deepEqual(rule(domain).condition.requestMethods, [...stored[0].condition.requestMethods]);
+  await send(popup, patch({enabled: false, blockWebSockets: true}));
+  assert.deepEqual(data.rules, []);
+});
+
+test("legacy catalogs and interrupted WebSocket scope changes reconcile at the maximum catalog version", async () => {
+  const {send, data} = worker();
+  await send(options, importList("Feed", fixture));
+  data.version = 1000000000;
+  const legacy = worker(data);
+  await legacy.send(popup, patch({enabled: true, blockResources: true}));
+  delete data.local.settings.blockWebSockets;
+  const marker = () => data.rules.find(item => item.id === 4);
+  const domain = () => data.rules.find(item => item.id >= 100 && item.condition.requestDomains);
+  const previous = marker().priority;
+  const migrated = worker(data);
+  await migrated.send(popup, get);
+  assert.equal(migrated.counts.payloadReads, 0);
+  assert.ok(!domain().condition.resourceTypes.includes("websocket"));
+  await migrated.send(popup, patch({blockWebSockets: true}));
+  assert.ok(marker().priority > previous && marker().priority < 2 ** 31);
+
+  // The committed settings and native rules can describe different scopes after an interruption.
+  delete data.local.settings.blockWebSockets;
+  const repaired = worker(data);
+  await repaired.send(popup, get);
+  assert.equal(repaired.counts.payloadReads, 1);
+  assert.equal(marker().priority, previous);
+  assert.ok(!domain().condition.resourceTypes.includes("websocket"));
+  // A stale marker two versions back can share the desired numeric priority.
+  // Its condition still identifies its scope when the new worker reconciles.
+  marker().condition = {resourceTypes: ["main_frame"], excludedRequestMethods: [...domain().condition.requestMethods]};
+  domain().condition.resourceTypes.push("websocket");
+  const collided = worker(data);
+  await collided.send(popup, get);
+  assert.equal(collided.counts.payloadReads, 1);
+  assert.ok(!domain().condition.resourceTypes.includes("websocket"));
+  await repaired.send(popup, patch({blockWebSockets: true}));
+  await repaired.send(options, importList("Feed", "replacement.test"));
+  assert.equal(data.version, 1);
+  assert.deepEqual(domain().condition.requestDomains, ["replacement.test"]);
+  assert.ok(domain().condition.resourceTypes.includes("websocket"));
+});
+
 test("backups restore saved settings and effective rules per source without transferring browsing data", async () => {
   const token = "b9c9ad66-0df1-48d0-bfe5-fec3a4edf902";
   const {send, data} = worker();
@@ -669,7 +753,7 @@ test("backups restore saved settings and effective rules per source without tran
   const text = await exported.text();
   assert.doesNotMatch(text, /private-history|badge\.4|fingerprint|ruleId/);
   const records = text.trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual(records[0].settings, saved);
+  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false}, saved);
   assert.deepEqual(records[1].exceptions, ["safe.filter.test"]);
   const old = await send(popup, patch({enabled: false, language: "it", theme: "light"}));
   await send(options, removeList("First"));

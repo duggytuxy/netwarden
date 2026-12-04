@@ -14,6 +14,8 @@ import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
 import { respondYouTubePlayerData, testYouTubePlayerData } from "./helpers/youtube-player-data.mjs";
 import { testYouTubeSponsorChapters } from "./helpers/youtube-chapters.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
+import { testPasswordForms } from "./helpers/password-forms.mjs";
+import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./helpers/websocket-filtering.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
 import { registerPackage } from "./helpers/packed-profile.mjs";
@@ -138,9 +140,11 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
   const temp = await mkdtemp(join(tmpdir(), "netwarden-chromium-"));
   let browser;
   let server;
+  let sockets;
   try {
     const site = await localServer(temp);
     server = site.server;
+    sockets = await startWebSocketFixture(server);
     const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "m.youtube.com", "www.youtube-nocookie.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
@@ -162,7 +166,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       "--disable-background-networking", "--disable-component-update", "--disable-sync",
       "--no-proxy-server", "--lang=fr",
       "--user-data-dir=" + profile, ...installFlags, "--ignore-certificate-errors-spki-list=" + site.spki,
-      "--host-resolver-rules=" + [...maps, "MAP * ~NOTFOUND"].join(","), "about:blank"
+      "--host-resolver-rules=" + [...maps, ...webSocketMaps, "EXCLUDE 127.0.0.1", "MAP * ~NOTFOUND"].join(","), "about:blank"
     ], { ...process.env, LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8", LANGUAGE: "fr" });
     const targets = async () => (await browser.send("Target.getTargets")).targetInfos;
     const extensionUrl = "chrome-extension://" + id;
@@ -345,6 +349,30 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`);
     }
 
+    await t.test("both optional protections start off and their switches persist independently", async () => {
+      const readSwitches = () => options.evaluate(
+        "['blockUnsafePasswords', 'blockWebSockets'].map(id => document.getElementById(id).checked)");
+      const ready = () => until("saved settings displayed", () => options.evaluate(
+        "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
+      await ready();
+      assert.deepEqual(await readSwitches(), [false, false]);
+      for (const [id, password, sockets] of [
+        ["blockUnsafePasswords", true, false], ["blockWebSockets", true, true],
+        ["blockUnsafePasswords", false, true], ["blockWebSockets", false, false]
+      ]) {
+        await options.click("#" + id);
+        await options.click("#save");
+        await until("persisted independent switches", async () => {
+          const current = (await settings()).settings;
+          return current.blockUnsafePasswords === password && current.blockWebSockets === sockets;
+        });
+        await ready();
+        await options.call("Page.reload");
+        await ready();
+        assert.deepEqual(await readSwitches(), [password, sockets]);
+      }
+    });
+
     await t.test("automatic, light and dark themes apply to options and popup", async () => {
       await set({ theme: "auto" });
       await options.call("Emulation.setEmulatedMedia", {
@@ -438,6 +466,10 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("linked files update hourly and reconnect after transfer", () => testLinkedFiles(options));
+    await t.test("password form submissions follow the transport, method and destination exceptions",
+      () => testPasswordForms(open, set, site, settings));
+    await t.test("native WebSocket filtering applies domain rules and preserves ordinary connections",
+      () => testWebSocketFiltering(options, set, open, sockets));
     await t.test("hourly HTTPS subscriptions refresh native blocks and retain valid rules on failure",
       () => testHttpsRefresh(options, site, set, open));
 
@@ -928,6 +960,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
   } finally {
     try { if (browser) await browser.close(); }
     finally {
+      await sockets?.close();
       if (server) {
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));

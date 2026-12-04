@@ -11,6 +11,7 @@ const automaticBlocks = globalThis.NetwardenAutoBlocks;
 const coreIds = [1, 2, 3, 4, 5, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
 const subresources = NetwardenProtectionRules.resourceTypes;
 const allResources = ["main_frame", ...subresources];
+const navigationOnly = ["main_frame"];
 let queue = Promise.resolve();
 let state;
 let playerMatches;
@@ -77,37 +78,50 @@ function addNavigationRule(rules, mode, initiators) {
 
 function rulesFor(settings, initiators, catalog) {
   if (!settings.enabled) return [];
-  const catalogMarker = 10 + 2 * catalog.version + Number(settings.blockResources);
+  const httpTypes = settings.blockResources ? allResources : navigationOnly;
+  const resourceTypes = settings.blockWebSockets ? [...httpTypes, "websocket"] : httpTypes;
+  const regexFilter = settings.blockWebSockets ? "^(https?|wss?)://" : "^https?://";
   const rules = NetwardenProtectionRules.build(settings);
   const automatic = catalog.entries.length > 0 || rules.length > 0;
   if (automatic || settings.blocklist.length || settings.allowlist.length) {
-    // Keep an atomic catalog version marker in DNR. Every real HTTP(S) URL
-    // has a host, so the marker never overrides a manual or imported block.
-    // The link mode's initiator condition already exempts direct navigation.
-    rules.push({ id: 4, priority: catalogMarker, action: { type: "allow" },
-      condition: { resourceTypes: ["main_frame"], regexFilter: "^https?://$" } });
+    // Imported domain rules cannot specify HTTP methods when they cover WebSockets.
+    // Exempt all other non-HTTP schemes once, keeping the rule budget per source.
+    // Older workers compare only priorities. Offset the WebSocket marker beyond
+    // both scopes of the current and adjacent versions of an interrupted edit.
+    const priority = 10 + 2 * catalog.version + Number(settings.blockResources) + (settings.blockWebSockets ? 4 : 0);
+    rules.push({ id: 4, priority, action: { type: "allow" },
+      condition: settings.blockWebSockets ? { resourceTypes: httpTypes, excludedRequestMethods: NetwardenImportRules.methods } :
+        { resourceTypes: navigationOnly, regexFilter: "^https?://$" } });
     if (settings.blockResources) {
       rules.push({ id: 5, priority: 10, action: { type: "allow" },
         condition: { initiatorDomains: [chrome.runtime.id], resourceTypes: subresources } });
     }
   }
   addNavigationRule(rules, settings.mode, initiators);
-  const resourceTypes = settings.blockResources ? allResources : ["main_frame"];
   if ((automatic || settings.mode !== "listed") && settings.allowlist.length) {
     rules.push({ id: 2, priority: 3, action: { type: "allow" },
-      condition: { requestDomains: settings.allowlist, regexFilter: "^https?://", resourceTypes } });
+      condition: { requestDomains: settings.allowlist, regexFilter, resourceTypes } });
   }
   if (settings.blocklist.length) {
     rules.push({ id: 3, priority: 4, action: { type: "block" },
-      condition: { requestDomains: settings.blocklist, regexFilter: "^https?://", resourceTypes } });
+      condition: { requestDomains: settings.blocklist, regexFilter, resourceTypes } });
   }
   return rules;
 }
 
 function scopedFeeds(rules, settings) {
   if (!settings.enabled) return [];
-  if (!settings.blockResources) return rules;
-  return rules.map(rule => ({ ...rule, condition: { ...rule.condition, resourceTypes: allResources } }));
+  if (!settings.blockResources && !settings.blockWebSockets) return rules;
+  const httpTypes = settings.blockResources ? allResources : navigationOnly;
+  const domainTypes = settings.blockWebSockets && [...httpTypes, "websocket"];
+  return rules.map(rule => {
+    const condition = { ...rule.condition, resourceTypes: httpTypes };
+    if (domainTypes && NetwardenImportRules.coversDomain(rule.condition)) {
+      delete condition.requestMethods;
+      condition.resourceTypes = domainTypes;
+    }
+    return { ...rule, condition };
+  });
 }
 
 function ruleSignature(value) {
@@ -153,11 +167,12 @@ async function load() {
   if (catalog.rollback) await chrome.storage.local.set({ settings });
   const initiators = settings.enabled ? session.initiators || [] : [];
   const rules = rulesFor(settings, initiators, catalog);
-  // The marker carries the catalog version in its priority. It changes atomically
-  // with the feed rules, so an ordinary worker wake skips their domain payloads.
-  const previous = current.find(rule => rule.id === 4)?.priority;
-  const desired = rules.find(rule => rule.id === 4)?.priority;
-  if (previous !== desired) {
+  automaticBlocks.resetRuleCache();
+  // The marker changes atomically with the feed version and both resource scopes.
+  // An ordinary worker wake can skip even very large persisted domain lists.
+  const previous = current.find(rule => rule.id === 4);
+  const desired = rules.find(rule => rule.id === 4);
+  if (ruleSignature(previous) !== ruleSignature(desired)) {
     const old = previous === undefined ? [] : (await dnr.getSessionRules()).filter(rule => rule.id >= 100);
     const feeds = desired === undefined || !catalog.entries.length ? [] : await store.read();
     await applyRules(current, rules, old.map(rule => rule.id), scopedFeeds(feeds, settings));
@@ -233,8 +248,9 @@ async function update(current, patch, initiator) {
     rules = current.rules.filter(rule => rule.id !== 1);
     addNavigationRule(rules, settings.mode, initiators);
   }
-  const switched = settings.enabled !== current.settings.enabled ||
-    (settings.enabled && settings.blockResources !== current.settings.blockResources);
+  const scopeChanged = settings.blockResources !== current.settings.blockResources ||
+    settings.blockWebSockets !== current.settings.blockWebSockets;
+  const switched = settings.enabled !== current.settings.enabled || (settings.enabled && scopeChanged);
   const affected = switched && current.catalog.entries.length > 0;
   const oldIds = affected && current.settings.enabled ? current.catalog.entries.flatMap(entry => entry.ids) : [];
   const feeds = affected && settings.enabled ? await store.read() : null;
@@ -261,7 +277,7 @@ async function update(current, patch, initiator) {
     }
     throw error;
   }
-  if (settings.blockResources !== current.settings.blockResources) automaticBlocks.resetRuleCache();
+  if (scopeChanged) automaticBlocks.resetRuleCache();
   current.settings = settings;
   current.rules = rules;
   current.initiators = initiators;

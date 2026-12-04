@@ -111,6 +111,14 @@
                 <input type="checkbox" name="cosmeticFiltering" id="cosmeticFiltering">
                 <span><strong data-i18n="cosmeticFiltering">Hide ad spaces</strong><small data-i18n="cosmeticFilteringHelp">Hide recognized ad slots. On YouTube, skip video ads when the player offers a Skip button.</small></span>
               </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="blockUnsafePasswords" id="blockUnsafePasswords" aria-labelledby="password-switch-label" aria-describedby="password-switch-help">
+                <span><strong id="password-switch-label" data-i18n="blockUnsafePasswords">Block unsafe password forms</strong><small id="password-switch-help" data-i18n="blockUnsafePasswordsHelp">Stop forms that would send a password over HTTP or include it in the URL.</small></span>
+              </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="blockWebSockets" id="blockWebSockets" aria-labelledby="socket-switch-label" aria-describedby="socket-switch-help">
+                <span><strong id="socket-switch-label" data-i18n="blockWebSockets">Filter WebSocket connections</strong><small id="socket-switch-help" data-i18n="blockWebSocketsHelp">Apply manual and imported domain rules when a site opens a WebSocket connection.</small></span>
+              </label>
             </div>
           </section>
           <section class="panel domains-panel" aria-labelledby="rules-title">

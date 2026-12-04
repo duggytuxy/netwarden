@@ -239,6 +239,20 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
   border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
 }
 .protection-option:has(input:checked) { background: var(--selected); border-color: var(--mint-line); }
+.protection-option input[role="switch"] {
+  appearance: none; width: 30px; height: 18px; border: 1px solid var(--muted);
+  border-radius: 12px; background: var(--paper); color: var(--muted);
+}
+.protection-option input[role="switch"]::after {
+  content: ""; display: block; width: 10px; height: 10px;
+  margin: 3px; border-radius: 50%; background: currentColor;
+}
+.protection-option input[role="switch"]:checked { background: var(--green); border-color: var(--green); color: var(--button-text); }
+.protection-option input[role="switch"]:checked::after { margin-inline-start: 15px; }
+@media (forced-colors: active) {
+  .protection-option input[role="switch"] { appearance: auto; }
+  .protection-option input[role="switch"]::after { display: none; }
+}
 .protection-option strong { display: block; font-size: 14px; font-weight: 650; }
 .protection-option small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
 @media (max-width: 760px) {

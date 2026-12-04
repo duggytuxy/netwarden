@@ -11,7 +11,8 @@
     return {
       enabled: false, mode: "external", allowlist: [], blocklist: [],
       webmailPrompt: true, language: "auto", theme: "auto",
-      blockResources: true, blockDeceptive: true, cosmeticFiltering: true
+      blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
+      blockUnsafePasswords: false, blockWebSockets: false
     };
   }
 
@@ -55,7 +56,9 @@
       theme: themes.includes(raw.theme) ? raw.theme : "auto",
       blockResources: raw.blockResources !== false,
       blockDeceptive: raw.blockDeceptive !== false,
-      cosmeticFiltering: raw.cosmeticFiltering !== false
+      cosmeticFiltering: raw.cosmeticFiltering !== false,
+      blockUnsafePasswords: raw.blockUnsafePasswords === true,
+      blockWebSockets: raw.blockWebSockets === true
     };
   }
 
@@ -69,6 +72,8 @@
         case "blockResources":
         case "blockDeceptive":
         case "cosmeticFiltering":
+        case "blockUnsafePasswords":
+        case "blockWebSockets":
         case "webmailPrompt": return typeof value === "boolean";
         case "mode": return modes.includes(value);
         case "language": return languages.includes(value);

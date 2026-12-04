@@ -9,6 +9,7 @@
   const i18n = globalThis.NetwardenI18n;
   const cosmetic = globalThis.NetwardenCosmetic;
   const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
+  const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get;
   const observedRoots = new WeakSet();
   const activationByEvent = new WeakMap();
   const activationEvents = ["click", "auxclick", "keydown", "contextmenu", "dragstart", "submit"];
@@ -74,7 +75,16 @@
     return url.origin !== location.origin || url.pathname !== location.pathname || url.search !== location.search;
   }
 
-  function blockedDestination(raw, base, nativeControl, event) {
+  function sendsPassword(form) {
+    // The native collection includes controls associated by form=, even if a field is named "elements".
+    for (const control of formElements.call(form)) {
+      if (control instanceof HTMLInputElement && control.type === "password" && attribute(control, "name") &&
+          !control.matches(":disabled") && !control.closest("datalist")) return true;
+    }
+    return false;
+  }
+
+  function blockedDestination(raw, base, nativeControl, event, submittedMethod) {
     if (raw === null) return;
     let target;
     try {
@@ -90,18 +100,24 @@
       }
       return decision;
     }
+    if (submittedMethod) {
+      if (settings.blockUnsafePasswords && decision.reason !== "allowlist" &&
+          (target?.protocol === "http:" || (target?.protocol === "https:" && submittedMethod !== "post")) &&
+          sendsPassword(nativeControl)) return { reason: "unsafePassword" };
+      return;
+    }
     if (!importedHosts.size || !registered || !nativeControl || !event || !target || decision.reason === "allowlist" ||
         !["http:", "https:"].includes(target.protocol)) return;
     const expiresAt = importedHosts.get(target.hostname.replace(/\.$/, ""));
     if (expiresAt > Date.now() && isSameTabLink(nativeControl, event, target)) return { reason: "imported" };
   }
 
-  function blocksForm(form, submitter) {
-    const method = (submitter && attribute(submitter, "formmethod")) ?? attribute(form, "method");
-    if (method?.toLowerCase() === "dialog") return false;
+  function blocksForm(form, submitter, submitting = false) {
+    const method = ((submitter && attribute(submitter, "formmethod")) ?? attribute(form, "method"))?.toLowerCase();
+    if (method === "dialog") return false;
     const action = (submitter && attribute(submitter, "formaction")) ?? attribute(form, "action");
     // HTML submits an absent or empty action to the document URL, even with a <base> element.
-    return blockedDestination(action || location.href, document.baseURI, form);
+    return blockedDestination(action || location.href, document.baseURI, form, null, submitting ? method || "get" : undefined);
   }
 
   function blocksElement(node, event) {
@@ -216,7 +232,7 @@
     }
     const activation = userActivation(event, path);
     const submission = event.type === "submit";
-    let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter);
+    let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter, true);
     for (const node of path) {
       if (node instanceof ShadowRoot) observeShadow(node);
       else if (!submission && !blocked) blocked = blocksElement(node, event);
@@ -224,9 +240,12 @@
     if (blocked) {
       const alreadyCanceled = event.defaultPrevented;
       event.preventDefault();
-      event.stopImmediatePropagation();
+      // Cancel the native transfer during capture even if a page stops propagation.
+      // JavaScript sign-in handlers can still process the submit event themselves.
+      const password = blocked.reason === "unsafePassword";
+      if (!password) event.stopImmediatePropagation();
       if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation, blocked);
-      showNotice("blocked");
+      if (!password || !alreadyCanceled) showNotice(password ? "unsafePassword" : "blocked");
     }
   }
 
@@ -281,12 +300,12 @@
     card.setAttribute("data-theme", settings.theme);
     card.lang = i18n.resolveLanguage(settings.language);
     const message = document.createElement("div");
-    message.setAttribute("role", kind === "blocked" ? "alert" : "status");
+    message.setAttribute("role", kind === "webmail" ? "status" : "alert");
     const title = document.createElement("strong");
     const body = document.createElement("p");
     const t = (key) => i18n.t(settings.language, key);
-    title.textContent = t(kind === "webmail" ? "webmailTitle" : "blockedTitle");
-    body.textContent = t(kind === "webmail" ? "webmailMessage" : "blockedMessage");
+    title.textContent = t(kind + "Title");
+    body.textContent = t(kind + "Message");
     message.append(title, body);
     card.append(message);
     if (kind === "webmail") {
@@ -325,7 +344,7 @@
     notice = host;
     noticeCard = card;
     document.documentElement.append(host);
-    if (kind === "blocked") {
+    if (kind !== "webmail") {
       noticeTimer = setTimeout(() => {
         if (notice === host && !host.matches(":hover, :focus-within")) closeNotice();
       }, 8000);

@@ -133,7 +133,9 @@ test("a signed Chromium update preserves configured protection, imported sources
 
     const updated = await launch(currentFile, current, true);
     assert.equal(updated.id, old.id);
-    assert.deepEqual((await updated.send({type: "getSettings"})).settings, settings);
+    assert.deepEqual((await updated.send({type: "getSettings"})).settings, {
+      ...settings, blockUnsafePasswords: false, blockWebSockets: false
+    });
     assert.deepEqual((await updated.send({type: "getLists"})).lists, lists);
     assert.deepEqual((await updated.send({type: "getAutoBlocks"})).entries, recorded);
     const local = await updated.options.evaluate("chrome.storage.local.get(['autoBlocks','autoNavigation'])");
