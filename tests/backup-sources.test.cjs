@@ -11,9 +11,22 @@ for (const name of ["policy", "list-sources", "list-parser", "import-rules", "se
   vm.runInContext(readFileSync(path.join(__dirname, "../extension", name + ".js"), "utf8"), context);
 }
 const backup = context.NetwardenSettingsBackup;
-const settings = context.NetwardenPolicy.defaults();
+const settings = structuredClone(context.NetwardenPolicy.defaults());
 const summary = {name:"portable.txt", blocked:1, exceptions:0, urls:0, skipped:0};
 const rules = [{condition: {requestDomains:["example.test"]}}];
+
+test("backups preserve each opt-in separately and keep the previous format when both are off", async () => {
+  for (const blockUnsafePasswords of [false, true]) {
+    for (const blockWebSockets of [false, true]) {
+      const expected = {...settings, enabled: true, blockUnsafePasswords, blockWebSockets};
+      const file = await backup.create(expected, [], async () => []);
+      const header = JSON.parse(await file.text());
+      assert.equal(header.version, blockUnsafePasswords || blockWebSockets ? 3 : 2);
+      assert.equal(Object.hasOwn(header.settings, "blockWebSockets"), header.version === 3);
+      assert.deepEqual(structuredClone((await backup.decode(file, 100)).settings), expected);
+    }
+  }
+});
 
 test("HTTPS subscriptions preserve their exact address and local file links require a new grant after transfer", async () => {
   const entries = [

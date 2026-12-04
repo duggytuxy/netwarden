@@ -109,6 +109,14 @@ test("imported domain reuse requires the actual observed hostname, current nativ
   assert.doesNotMatch(JSON.stringify(data), /Exact|token|safe\.feed|notfeed/);
 });
 
+test("native exact URL evidence with an unrecognized restriction is excluded from history", async () => {
+  const {record, api, conditions} = start();
+  conditions.set(104, {resourceTypes: ["main_frame"], urlFilter: "|https://example.test/article|",
+    isUrlFilterCaseSensitive: true, initiatorDomains: ["publisher.test"]});
+  assert.equal(await record(104, "https://example.test/article"), false);
+  assert.deepEqual(structuredClone(await api.list(1)), []);
+});
+
 test("concurrent repetitions reuse memory, keep fixed expiry and allow subsequent independent domain evidence", async () => {
   const {api, record, calls, setTime} = start();
   await record(50, "https://a.feed.test/image", "image");

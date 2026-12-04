@@ -58,7 +58,14 @@ class Element extends EventSource {
     return this.root;
   }
 }
-class HTMLFormElement extends Element {}
+class HTMLFormElement extends Element {
+  controls = [];
+  get elements() { return this.controls; }
+}
+class HTMLInputElement extends Element {
+  matches(selector) { return selector === ":disabled" && !!this.disabled; }
+  closest(selector) { return selector === "datalist" && this.parent?.localName === selector ? this.parent : null; }
+}
 class ShadowRoot extends Element {}
 
 function page({ url = "https://inbox.example/mail", settings = { enabled: true },
@@ -98,7 +105,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   };
   const context = vm.createContext({ window, document, location: new URL(url), chrome, origin, URL, AbortController,
     Date: class extends Date { static now() { return clock.now; } },
-    HTMLElement: Element, Element, ShadowRoot, HTMLFormElement,
+    HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement,
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout: () => 1, clearTimeout() {} });
   function inject() {
     for (const script of files) vm.runInContext(script, context);
@@ -106,7 +113,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   inject();
 
   function make(tag, attributes = {}) {
-    const Constructor = tag === "form" ? HTMLFormElement : Element;
+    const Constructor = tag === "form" ? HTMLFormElement : tag === "input" ? HTMLInputElement : Element;
     const node = new Constructor(tag, attributes);
     node.baseURI = document.baseURI;
     return node;
@@ -287,7 +294,7 @@ test("local expiry, feed invalidation and registration epochs prevent stale cach
   assert.equal(click(), false);
   p.project({ version: 6, hosts: renewed });
   assert.equal(click(), true);
-  p.window.emit("pageshow", { persisted: true });
+  p.window.emit("pageshow", { isTrusted: true, persisted: true });
   assert.equal(click(), false);
   await settle();
   assert.equal(click(), true);
@@ -451,6 +458,77 @@ test("form submission honors submitter overrides, the base URL and method=dialog
   assert.equal(p.activate("submit", [form]).stopped, true);
 });
 
+test("native password submissions honor transport, method and manual destination rules without reading values", async () => {
+  const p = page({ settings: { enabled: true, mode: "listed", blockUnsafePasswords: true } });
+  await settle();
+  const form = p.make("form");
+  const field = p.make("input", { name: "test-field" });
+  field.type = "password";
+  Object.defineProperty(field, "value", { get() { throw new Error("Password field value was read"); } });
+  form.controls.push(field);
+  Object.defineProperty(form, "elements", { value: field });
+  const button = p.make("button");
+  button.form = form;
+  button.type = "submit";
+  const send = () => p.activate("submit", [form], { submitter: button, isTrusted: true });
+
+  assert.equal(p.activate("click", [button, form], { isTrusted: true, button: 0 }).defaultPrevented, false);
+  const blocked = send();
+  assert.ok(blocked.defaultPrevented);
+  assert.equal(blocked.stopped, false);
+  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "unsafePassword");
+  assert.deepEqual({ ...p.payloads.at(-1) }, { type: "blockedInteraction" });
+  for (const method of ["GET", "Unrecognized", ""]) {
+    form.setAttribute("method", method);
+    assert.ok(send().defaultPrevented, method);
+  }
+  form.setAttribute("method", "POST");
+  assert.equal(send().defaultPrevented, false);
+  button.setAttribute("formaction", "http://sub.destination.test/receive");
+  assert.ok(send().defaultPrevented);
+  p.change({ allowlist: ["destination.test"] });
+  assert.equal(send().defaultPrevented, false);
+  p.change({ blocklist: ["sub.destination.test"] });
+  assert.equal(send().stopped, true);
+  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "blocked");
+  p.change({ allowlist: [], blocklist: [] });
+  button.setAttribute("formmethod", "Dialog");
+  assert.equal(send().defaultPrevented, false);
+  button.setAttribute("formaction", "");
+  button.setAttribute("formmethod", "GET");
+  assert.ok(send().defaultPrevented);
+  for (const [option, enabled] of [["blockUnsafePasswords", false], ["blockUnsafePasswords", true], ["enabled", false]]) {
+    p.change({ [option]: enabled });
+    assert.equal(send().defaultPrevented, enabled);
+  }
+});
+
+test("password checks inspect only named participating inputs of the submitted form", async () => {
+  const p = page({ settings: { enabled: true, mode: "listed" } });
+  await settle();
+  const form = p.make("form");
+  const field = p.make("input");
+  form.controls.push(field);
+  const send = () => p.activate("submit", [form]).defaultPrevented;
+  field.type = "password";
+  field.setAttribute("name", "sample");
+  assert.equal(send(), false, "the password check starts off");
+  p.change({ blockUnsafePasswords: true });
+  field.setAttribute("name", "");
+  assert.equal(send(), false);
+  field.setAttribute("name", "sample");
+  field.disabled = true;
+  assert.equal(send(), false);
+  field.disabled = false;
+  field.type = "text";
+  assert.equal(send(), false);
+  field.type = "password";
+  assert.ok(send());
+  p.make("datalist").append(field);
+  assert.equal(send(), false);
+  assert.equal(p.activate("submit", [p.make("form")]).defaultPrevented, false);
+});
+
 test("recognizes retargeted activation inside a closed shadow root during capture", async () => {
   const p = page();
   await settle();
@@ -460,6 +538,17 @@ test("recognizes retargeted activation inside a closed shadow root during captur
   assert.equal(p.activate("click", [host]).stopped, false);
   const inside = shadow.emit("click", { target: link, composedPath: () => [link, shadow, host] });
   assert.equal(inside.defaultPrevented, true);
+});
+
+test("a blocked link inside an open shadow root still registers its local form guard", async () => {
+  const p = page();
+  await settle();
+  const host = p.make("div");
+  const root = host.attachShadow({ mode: "open" });
+  const link = p.make("a", { href: "https://other.example/" });
+  assert.ok(p.activate("click", [link, root, host]).defaultPrevented);
+  const form = p.make("form", { action: "https://other.example/send" });
+  assert.ok(root.emit("submit", { target: form, composedPath: () => [form, root] }).defaultPrevented);
 });
 
 test("an invalidated extension context retires its page and closed-root guards", async () => {
@@ -479,7 +568,7 @@ test("an invalidated extension context retires its page and closed-root guards",
     assert.equal(p.activate("click", [host]).defaultPrevented, false);
     assert.equal(inside().defaultPrevented, false);
     assert.equal(p.activate("click", [link]).defaultPrevented, false);
-    p.window.emit("pageshow", { persisted: true });
+    p.window.emit("pageshow", { isTrusted: true, persisted: true });
     await settle();
     assert.deepEqual(p.messages, ["getSettings"]);
   }
@@ -521,7 +610,11 @@ test("standby pages leave the worker asleep and restored active pages register a
   assert.deepEqual(p.messages, []);
   p.change({ enabled: true });
   assert.deepEqual(p.messages, ["getSettings"]);
-  p.window.emit("pageshow", { persisted: true });
+  p.window.emit("pageshow", { isTrusted: false, persisted: true });
+  p.window.emit("pageshow", { isTrusted: true, persisted: false });
+  await settle();
+  assert.deepEqual(p.messages, ["getSettings"]);
+  p.window.emit("pageshow", { isTrusted: true, persisted: true });
   await settle();
   assert.deepEqual(p.messages, ["getSettings", "getSettings"]);
 });

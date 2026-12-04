@@ -2,7 +2,14 @@
 
 globalThis.NetwardenImportRules = (() => {
   const chunkSize = 4096;
-  const methods = ["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"];
+  const methods = Object.freeze(["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"]);
+  const domainKeys = new Set(["resourceTypes", "requestDomains", "excludedRequestDomains", "requestMethods"]);
+
+  function coversDomain(condition) {
+    return condition.resourceTypes?.length === 1 && condition.resourceTypes[0] === "main_frame" &&
+      Array.isArray(condition.requestDomains) && Object.keys(condition).every(key => domainKeys.has(key)) &&
+      (!condition.requestMethods || methods.every(method => condition.requestMethods.includes(method)));
+  }
 
   function* suffixes(host) {
     while (host) {
@@ -56,5 +63,5 @@ globalThis.NetwardenImportRules = (() => {
     return rules;
   }
 
-  return Object.freeze({ compile });
+  return Object.freeze({ compile, coversDomain, methods });
 })();

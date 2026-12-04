@@ -9,7 +9,8 @@ export async function testSettingsTransfer(browser, options, set, directory) {
   const name = "portable-test.txt";
   await browser.send("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: directory});
   try {
-    await set({language: "it", theme: "dark", allowlist: ["trusted.example"], blocklist: ["custom.example"]});
+    await set({language: "it", theme: "dark", allowlist: ["trusted.example"], blocklist: ["custom.example"],
+      blockUnsafePasswords: true, blockWebSockets: true});
     assert.ok((await message({type: "importList", name, text:
       "blocked.example\n@@||allowed.blocked.example^\nhttps://exact.example/Path?case=Keep"})).ok);
     const saved = (await message({type: "getSettings"})).settings;
@@ -21,7 +22,7 @@ export async function testSettingsTransfer(browser, options, set, directory) {
     assert.deepEqual(list, {name, subscription:null, domains:["blocked.example"], exceptions:["allowed.blocked.example"],
       urls:["https://exact.example/Path?case=Keep"], counts:{blocked:1, exceptions:1, urls:1, skipped:0}});
     await message({type:"removeList", name});
-    await set({language: "en", theme: "light", allowlist: [], blocklist: []});
+    await set({language: "en", theme: "light", allowlist: [], blocklist: [], blockUnsafePasswords: false, blockWebSockets: false});
     const {root} = await options.call("DOM.getDocument");
     const {nodeId} = await options.call("DOM.querySelector", {nodeId: root.nodeId, selector: "#backup-file"});
     await options.call("DOM.setFileInputFiles", {nodeId, files:[filename]});
@@ -41,7 +42,7 @@ export async function testSettingsTransfer(browser, options, set, directory) {
   }
 }
 
-export async function testCatalogTransfer(options) {
+export async function testCatalogTransfer(options, count) {
   // Large imports can take longer than one debugger call. Poll progress in the
   // fixture page and keep the full archive inside the extension origin.
   await options.evaluate(`globalThis.transferTest = null;
@@ -62,7 +63,7 @@ export async function testCatalogTransfer(options) {
     })().catch(error => { globalThis.transferTest = {error: error.message}; }); true`);
   const result = await until("restored installed list catalog", () => options.evaluate("globalThis.transferTest"), 60000);
   assert.ifError(result.error);
-  assert.equal(result.before.length, 3);
+  assert.equal(result.before.length, count);
   assert.deepEqual(result.after, result.before);
   assert.ok(result.bytes > 0);
 }

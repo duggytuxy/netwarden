@@ -39,10 +39,9 @@ globalThis.NetwardenFeedRefresh = (() => {
   function migrate(entry) {
     let changed = false;
     if (!entry.source?.id) {
-      const preset = Object.values(NetwardenListSources.presets).find(address => {
-        const url = new URL(address);
-        return entry.summary.name === url.host + url.pathname;
-      });
+      // Only these presets existed before subscriptions stored their source URLs.
+      const {hagezi, adguard, threats} = NetwardenListSources.presets;
+      const preset = [hagezi, adguard, threats].find(address => address === "https://" + entry.summary.name);
       const common = {id: crypto.randomUUID(), lastChecked: null, lastUpdated: null};
       entry.source = preset ? {...common, type: "https", url: preset, status: "current", validators: {}} :
         {...common, type: "snapshot", status: "needsReconnect"};
@@ -93,10 +92,14 @@ globalThis.NetwardenFeedRefresh = (() => {
     function due(source, now) {
       return Math.max(dueAt(source, now), retryAfter.get(source?.id) || 0);
     }
-    async function schedule() {
+    async function schedule(entries) {
       const current = ++revision;
-      const entries = await readEntries();
+      entries ??= await readEntries();
       if (current !== revision) return;
+      if (active.size) {
+        const installed = new Set(entries.map(entry => entry.source?.id));
+        for (const id of active) if (!installed.has(id)) active.delete(id);
+      }
       const now = Date.now();
       let next = Infinity;
       for (const {source} of entries) {
@@ -119,7 +122,9 @@ globalThis.NetwardenFeedRefresh = (() => {
         if (source.type === "https") {
           result = await NetwardenListSources.fetchUpdate(source.url, source.validators);
         } else if (await source.handle.queryPermission({mode: "read"}) === "granted") {
+          if (!active.has(source.id)) return false;
           const file = await source.handle.getFile();
+          if (!active.has(source.id)) return false;
           result = {text: await NetwardenListSources.readFile(file)};
         } else {
           result = {status: "needsReconnect"};
@@ -140,6 +145,7 @@ globalThis.NetwardenFeedRefresh = (() => {
       async function consume() {
         while (cursor < entries.length) {
           const entry = entries[cursor++];
+          if (!active.has(entry.source.id)) continue;
           try { if (await check(entry)) changed = true; }
           catch { retryAfter.set(entry.source.id, Date.now() + hour); }
           finally { active.delete(entry.source.id); }

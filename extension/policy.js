@@ -2,7 +2,7 @@
   "use strict";
 
   const modes = ["external", "all", "listed"];
-  const languages = ["auto", "en", "fr", "it", "es"];
+  const languages = ["auto", "en", "fr", "it", "es", "pl", "de", "nl", "pt"];
   const themes = ["auto", "light", "dark"];
   const maxListSize = 256;
   const canonicalDNS = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -11,7 +11,8 @@
     return {
       enabled: false, mode: "external", allowlist: [], blocklist: [],
       webmailPrompt: true, language: "auto", theme: "auto",
-      blockResources: true, blockDeceptive: true, cosmeticFiltering: true
+      blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
+      blockUnsafePasswords: false, blockWebSockets: false
     };
   }
 
@@ -55,7 +56,9 @@
       theme: themes.includes(raw.theme) ? raw.theme : "auto",
       blockResources: raw.blockResources !== false,
       blockDeceptive: raw.blockDeceptive !== false,
-      cosmeticFiltering: raw.cosmeticFiltering !== false
+      cosmeticFiltering: raw.cosmeticFiltering !== false,
+      blockUnsafePasswords: raw.blockUnsafePasswords === true,
+      blockWebSockets: raw.blockWebSockets === true
     };
   }
 
@@ -69,6 +72,8 @@
         case "blockResources":
         case "blockDeceptive":
         case "cosmeticFiltering":
+        case "blockUnsafePasswords":
+        case "blockWebSockets":
         case "webmailPrompt": return typeof value === "boolean";
         case "mode": return modes.includes(value);
         case "language": return languages.includes(value);
@@ -90,7 +95,7 @@
   }
 
   function manualRule(hostname, rules) {
-    let host = hostname.replace(/\.+$/, "");
+    let host = hostname.endsWith(".") ? hostname.replace(/\.+$/, "") : hostname;
     let allowed;
     for (;;) {
       const rule = rules.get(host);

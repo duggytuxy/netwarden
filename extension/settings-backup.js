@@ -5,6 +5,8 @@ globalThis.NetwardenSettingsBackup = (() => {
   const maxRecord = 128 * 1024 * 1024;
   const maxSources = 10000;
   const format = "netwarden-settings";
+  const legacySettingsKeys = ["enabled", "mode", "allowlist", "blocklist", "webmailPrompt", "language", "theme",
+    "blockResources", "blockDeceptive", "cosmeticFiltering"];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -31,7 +33,10 @@ globalThis.NetwardenSettingsBackup = (() => {
       if (part.size > maxRecord || (bytes += part.size) > maxBytes) throw new RangeError("backupTooLarge");
       parts.push(part);
     }
-    add({format, version: 2, settings, sources: entries.length});
+    // Keep exports readable by earlier versions when the new protections are off.
+    const {blockUnsafePasswords, blockWebSockets, ...legacySettings} = settings;
+    const extended = blockUnsafePasswords || blockWebSockets;
+    add({format, version: extended ? 3 : 2, settings: extended ? settings : legacySettings, sources: entries.length});
     for (const {summary, source} of entries) {
       const domains = [], exceptions = new Set(), urls = [];
       for (const {condition} of await read(summary.name)) {
@@ -88,13 +93,14 @@ globalThis.NetwardenSettingsBackup = (() => {
     for await (const row of records(file)) {
       if (!header) {
         if (!hasKeys(row, ["format", "version", "settings", "sources"]) || row.format !== format ||
-            ![1, 2].includes(row.version) || !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
-            !hasKeys(row.settings, Object.keys(NetwardenPolicy.defaults())) || !NetwardenPolicy.validPatch(row.settings)) invalid();
+            ![1, 2, 3].includes(row.version) || !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
+            !hasKeys(row.settings, row.version < 3 ? legacySettingsKeys : Object.keys(NetwardenPolicy.defaults())) ||
+            !NetwardenPolicy.validPatch(row.settings)) invalid();
         header = row;
         continue;
       }
       const fields = ["name", "domains", "exceptions", "urls", "counts"];
-      if (header.version === 2) fields.push("subscription");
+      if (header.version >= 2) fields.push("subscription");
       if (sources.length >= header.sources || !hasKeys(row, fields) ||
           !validName(row.name) || names.has(row.name) || ![row.domains, row.exceptions, row.urls].every(Array.isArray) ||
           row.domains.length + row.exceptions.length + row.urls.length > 1_000_000) invalid();
@@ -112,7 +118,7 @@ globalThis.NetwardenSettingsBackup = (() => {
       for (const rule of rules) occupied.add(rule.id);
       const summary = {name: row.name, ...counts};
       const entry = {summary, ids: rules.map(rule => rule.id)};
-      if (header.version === 2) {
+      if (header.version >= 2) {
         const sub = row.subscription;
         if (sub === null) {
           entry.source = {type: "snapshot", status: "needsReconnect"};

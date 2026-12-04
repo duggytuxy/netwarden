@@ -246,6 +246,19 @@ test("long URL hosts retain eligible suffixes and exact URL matching ignores fra
   assert.equal(await match("https://url.test/Exact?x=Yes%23section"), null);
 });
 
+test("WebSocket filtering keeps HTTP evidence and leaves socket handshakes outside the observer", async () => {
+  const {match, state, first, reads} = setup({blockWebSockets: true});
+  state.rules.find(rule => rule.id === 4).condition = {resourceTypes: ["main_frame", "image"],
+    excludedRequestMethods: ["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"]};
+  for (const scheme of ["ws:", "wss:"]) {
+    assert.equal(await match(scheme + "//feed.test/chat", {type: "websocket"}), null);
+  }
+  assert.equal(reads(), 0);
+  assert.equal(await match("https://cdn.feed.test/request"), first[0].id);
+  assert.equal(await match("https://safe.feed.test/request"), null);
+  assert.equal(await match("https://url.test/Exact?x=Yes"), first[1].id);
+});
+
 test("concurrent errors share one index and changing a source removes stale evidence", async () => {
   const {match, reads, replace, first} = setup();
   const prior = await Promise.all(Array.from({length: 100}, () => match("https://cdn.feed.test/")));

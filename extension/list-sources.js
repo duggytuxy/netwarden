@@ -5,7 +5,9 @@ globalThis.NetwardenListSources = (() => {
   const presets = Object.freeze({
     hagezi: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt",
     adguard: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
-    threats: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt"
+    threats: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt",
+    oisd: "https://big.oisd.nl/",
+    stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
   });
 
   async function readText(stream, length) {

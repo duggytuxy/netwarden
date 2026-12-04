@@ -14,6 +14,8 @@ import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
 import { respondYouTubePlayerData, testYouTubePlayerData } from "./helpers/youtube-player-data.mjs";
 import { testYouTubeSponsorChapters } from "./helpers/youtube-chapters.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
+import { testPasswordForms } from "./helpers/password-forms.mjs";
+import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./helpers/websocket-filtering.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
 import { registerPackage } from "./helpers/packed-profile.mjs";
@@ -54,8 +56,8 @@ async function localServer(temp) {
   const clip = await readFile(new URL("./fixtures/blank.webm", import.meta.url));
   const chapters = await readFile(new URL("./fixtures/chapters.webm", import.meta.url));
   const presets = await presetFixtures(process.env.NETWARDEN_PRESET_FIXTURES);
-  const feeds = new Map(presets.map(preset => [new URL(preset.address).pathname, preset.text]));
-  feeds.set("/custom.txt", "https://destination.test/nested?custom=1\n");
+  const feeds = new Map(presets.map(preset => [new URL(preset.address).href, preset.text]));
+  feeds.set("https://destination.test/custom.txt", "https://destination.test/nested?custom=1\n");
   const hits = [];
   const subscription = httpsSubscriptions();
   let stalledImage;
@@ -88,9 +90,10 @@ async function localServer(temp) {
       stalledImage = res;
       return;
     }
-    if (feeds.has(req.url)) {
+    const feed = feeds.get("https://" + req.headers.host + req.url);
+    if (feed !== undefined) {
       res.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": "*" });
-      res.end(feeds.get(req.url));
+      res.end(feed);
       return;
     }
     if (req.url === "/layout") {
@@ -138,10 +141,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
   const temp = await mkdtemp(join(tmpdir(), "netwarden-chromium-"));
   let browser;
   let server;
+  let sockets;
   try {
     const site = await localServer(temp);
     server = site.server;
-    const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    sockets = await startWebSocketFixture(server);
+    const maps = ["mail.google.com", "destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "m.youtube.com", "www.youtube-nocookie.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
@@ -162,7 +167,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       "--disable-background-networking", "--disable-component-update", "--disable-sync",
       "--no-proxy-server", "--lang=fr",
       "--user-data-dir=" + profile, ...installFlags, "--ignore-certificate-errors-spki-list=" + site.spki,
-      "--host-resolver-rules=" + [...maps, "MAP * ~NOTFOUND"].join(","), "about:blank"
+      "--host-resolver-rules=" + [...maps, ...webSocketMaps, "EXCLUDE 127.0.0.1", "MAP * ~NOTFOUND"].join(","), "about:blank"
     ], { ...process.env, LANG: "fr_FR.UTF-8", LC_ALL: "fr_FR.UTF-8", LANGUAGE: "fr" });
     const targets = async () => (await browser.send("Target.getTargets")).targetInfos;
     const extensionUrl = "chrome-extension://" + id;
@@ -345,6 +350,30 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`);
     }
 
+    await t.test("both optional protections start off and their switches persist independently", async () => {
+      const readSwitches = () => options.evaluate(
+        "['blockUnsafePasswords', 'blockWebSockets'].map(id => document.getElementById(id).checked)");
+      const ready = () => until("saved settings displayed", () => options.evaluate(
+        "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
+      await ready();
+      assert.deepEqual(await readSwitches(), [false, false]);
+      for (const [id, password, sockets] of [
+        ["blockUnsafePasswords", true, false], ["blockWebSockets", true, true],
+        ["blockUnsafePasswords", false, true], ["blockWebSockets", false, false]
+      ]) {
+        await options.click("#" + id);
+        await options.click("#save");
+        await until("persisted independent switches", async () => {
+          const current = (await settings()).settings;
+          return current.blockUnsafePasswords === password && current.blockWebSockets === sockets;
+        });
+        await ready();
+        await options.call("Page.reload");
+        await ready();
+        assert.deepEqual(await readSwitches(), [password, sockets]);
+      }
+    });
+
     await t.test("automatic, light and dark themes apply to options and popup", async () => {
       await set({ theme: "auto" });
       await options.call("Emulation.setEmulatedMedia", {
@@ -438,6 +467,10 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("linked files update hourly and reconnect after transfer", () => testLinkedFiles(options));
+    await t.test("password form submissions follow the transport, method and destination exceptions",
+      () => testPasswordForms(open, set, site, settings));
+    await t.test("native WebSocket filtering applies domain rules and preserves ordinary connections",
+      () => testWebSocketFiltering(options, set, open, sockets));
     await t.test("hourly HTTPS subscriptions refresh native blocks and retain valid rules on failure",
       () => testHttpsRefresh(options, site, set, open));
 
@@ -798,40 +831,55 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       });
     }
 
-    await t.test("all three HTTPS presets import through the options page and survive reopening", async () => {
-      for (const [index, preset] of ["hagezi", "adguard", "threats"].entries()) {
+    const presetIds = ["hagezi", "adguard", "threats", "oisd", "stevenblack"];
+    await t.test("all five HTTPS presets import through the options page and survive reopening", async () => {
+      for (const [index, preset] of presetIds.entries()) {
         await selectValue("#list-source", preset);
         await options.click("#import-list");
         // Poll the DOM so the worker is free to compile a large catalog.
         await until("imported " + preset, () => options.evaluate(
-          "document.querySelectorAll('#imported-lists li').length === " + (index + 1)), 60000);
+          "document.querySelectorAll('#imported-lists li').length === " + (index + 1) +
+          " && !document.getElementById('import-editor').disabled"), 60000);
       }
       const records = await listRecords();
-      assert.equal(records.length, 3);
+      assert.equal(records.length, presetIds.length);
       assert.ok(records.some(r => r.blocked > 256));
-      for (const record of records) {
-        assert.ok(record.blocked > 0);
+      for (const preset of site.presets) {
+        const url = new URL(preset.address);
+        const record = records.find(item => item.name === url.host + url.pathname);
+        assert.equal(record.blocked, preset.domainCount);
         if (process.env.NETWARDEN_PRESET_FIXTURES) {
-          assert.ok(record.blocked > 100000);
+          assert.ok(record.blocked > (preset.id === "stevenblack" ? 10000 : 100000));
           t.diagnostic(JSON.stringify(record));
         }
       }
       const reopened = await open(extensionUrl + "/options.html");
-      await until("saved imported sources", () =>
-        reopened.evaluate("document.querySelectorAll('#imported-lists li').length === 3"));
+      try {
+        await until("saved imported sources", () =>
+          reopened.evaluate("document.querySelectorAll('#imported-lists li').length === " + presetIds.length));
+      } finally { await reopened.close(); }
     });
 
-    await t.test("all three installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options));
+    await t.test("all five installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options, presetIds.length));
 
-    await t.test("all four popup languages fit the toolbar panel", async () => {
+    await t.test("saving each interface language localizes settings and fits the toolbar panel", async () => {
       await popup.call("Emulation.setDeviceMetricsOverride", {
         width: 360, height: 600, deviceScaleFactor: 1, mobile: false
       });
-      for (const language of ["en", "fr", "it", "es"]) {
-        await set({ language });
+      await set({ language: "auto" });
+      await until("automatic language selected", () => options.evaluate("document.querySelector('#language').value === 'auto'"));
+      const languages = await options.evaluate("Array.from(document.querySelectorAll('#language option[lang]'), option => option.value)");
+      assert.deepEqual(languages.toSorted(), ["de", "en", "es", "fr", "it", "nl", "pl", "pt"]);
+      for (const language of languages) {
+        await selectValue("#language", language);
+        assert.equal(await options.evaluate("document.documentElement.lang"), language);
+        await options.click("#save");
         await until("localized popup in " + language, () =>
           popup.evaluate("document.documentElement.lang === " + JSON.stringify(language)));
+        assert.equal((await settings()).settings.language, language);
         assert.equal(await popup.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth"), true);
+        await until("language preference saved", () => options.evaluate(
+          "document.querySelector('#save').disabled && !document.querySelector('#editor').disabled"));
       }
     });
 
@@ -919,6 +967,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
   } finally {
     try { if (browser) await browser.close(); }
     finally {
+      await sockets?.close();
       if (server) {
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));

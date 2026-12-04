@@ -122,7 +122,7 @@ test("the worker and popup share their localized count label in every supported 
   const context = vm.createContext({});
   load(context, "locale-data.js");
   load(context, "i18n.js");
-  for (const language of ["en", "es", "fr", "it"]) {
+  for (const language of Object.keys(context.NetwardenPageMessages)) {
     const label = context.NetwardenI18n.t(language, "blockedTab");
     assert.ok(label && label !== "blockedTab");
   }
@@ -165,7 +165,7 @@ test("private options allow saved copies and removal while blocking subscription
     return {ok: true, subscriptionsAllowed: false, lists: payload.type === "removeList" ? [] : [item]};
   };
   const source = find("list-source");
-  source.options = ["file", "url", "hagezi", "adguard", "threats"].map(value => ({value}));
+  source.options = ["file", "url", "hagezi", "adguard", "threats", "oisd", "stevenblack"].map(value => ({value}));
   find("list-file").files = [{name: "copy.txt"}];
   const calls = [];
   const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
@@ -173,7 +173,7 @@ test("private options allow saved copies and removal while blocking subscription
     showOpenFilePicker() { calls.push("handle"); }});
   for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "options-lists.js"]) load(ctx, script);
   await turn();
-  assert.deepEqual(source.options.map(option => option.disabled), [false, true, true, true, true]);
+  assert.deepEqual(source.options.filter(option => !option.disabled).map(option => option.value), ["file"]);
   assert.equal(find("private-lists-help").hidden, false);
   assert.equal(find("choose-copy").hidden, true);
   const actions = find("imported-lists").children[0].children[1].children;
@@ -191,4 +191,39 @@ test("private options allow saved copies and removal while blocking subscription
   await actions[0].listeners.click();
   assert.equal(requests.at(-1).type, "removeList");
   assert.deepEqual(calls, []);
+});
+
+test("backup files reach storage only after the options tab is confirmed as regular", async () => {
+  for (const [tab, contextPrivate, allowed] of [
+    [{incognito: true}, false, false], [{incognito: false}, true, false],
+    [undefined, false, false], [{incognito: false}, false, true]
+  ]) {
+    const document = elements();
+    const section = {};
+    const restore = document.getElementById("restore-backup");
+    restore.closest = () => section;
+    const fixture = new Blob(["settings"]);
+    document.getElementById("backup-file").files = [fixture];
+    let resolveTab;
+    const calls = [];
+    const ctx = vm.createContext({document,
+      chrome: {extension: {inIncognitoContext: contextPrivate},
+        tabs: {getCurrent: () => new Promise(resolve => { resolveTab = resolve; })},
+        runtime: {sendMessage: async message => { calls.push(message.type); return {ok: true}; }}},
+      crypto: {randomUUID: () => "token"}, NetwardenI18n: {t: (_language, key) => key},
+      NetwardenSettingsBackup: {maxBytes: 100},
+      NetwardenImportStore: {stageTransfer: async (_token, file) => calls.push(file),
+        takeTransfer: async () => calls.push("cleanup")}});
+    load(ctx, "options-backup.js");
+    const ready = ctx.NetwardenBackupPanel.start(() => calls.push("restored"));
+    assert.equal(restore.disabled, true);
+    await restore.listeners.click();
+    assert.deepEqual(calls, []);
+    resolveTab(tab);
+    await ready;
+    assert.equal(restore.disabled, !allowed);
+    assert.equal(Boolean(section.hidden), !allowed);
+    await restore.listeners.click();
+    assert.deepEqual(calls, allowed ? [fixture, "restoreBackup", "restored", "cleanup"] : []);
+  }
 });
