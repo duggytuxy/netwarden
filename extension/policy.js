@@ -95,7 +95,7 @@
   }
 
   function manualRule(hostname, rules) {
-    let host = hostname.replace(/\.+$/, "");
+    let host = hostname.endsWith(".") ? hostname.replace(/\.+$/, "") : hostname;
     let allowed;
     for (;;) {
       const rule = rules.get(host);

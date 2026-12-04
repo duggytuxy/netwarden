@@ -124,11 +124,14 @@
     if (!(node instanceof Element)) return false;
     const tag = node.localName;
     const role = attribute(node, "role");
+    const link = tag === "a" || tag === "area";
+    const formControl = tag === "button" || tag === "input";
+    if (!link && !formControl && role !== "button" && role !== "link") return false;
     const button = tag === "button" || role === "button" ||
       (tag === "input" && ["button", "submit", "image"].includes(node.type));
     if (event.type === "keydown" && event.key === " " && !button) return false;
 
-    if (tag === "a" || tag === "area") {
+    if (link) {
       const htmlHref = attribute(node, "href");
       const href = htmlHref ?? node.getAttributeNS("http://www.w3.org/1999/xlink", "href");
       const native = node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
@@ -145,7 +148,7 @@
       }
     }
     if (event.type !== "click" && event.type !== "keydown") return false;
-    const submit = (tag === "button" || tag === "input") && ["submit", "image"].includes(node.type);
+    const submit = formControl && (node.type === "submit" || node.type === "image");
     return submit && node.form && !node.disabled && blocksForm(node.form, node);
   }
 
