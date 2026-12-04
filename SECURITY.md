@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This policy covers the published [0.1.9](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.9) release and the local 0.1.10 development build. Security fixes are maintained in the current development tree. The release page for [0.1.10](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.10) will become available on publication. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.10](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.10) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 ## Report a vulnerability
 

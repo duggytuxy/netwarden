@@ -49,7 +49,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 ## Filter lists and sources
 
-The local 0.1.10 build adds **oisd big** and **StevenBlack Unified Hosts**. To subscribe, open **Settings → Imported filter lists**, choose a preset and select **Import list**. Each subscription is optional and checked for updates about once an hour. The download links below point to the files NETwarden requests.
+Version 0.1.10 adds **oisd big** and **StevenBlack Unified Hosts**. To subscribe, open **Settings → Imported filter lists**, choose a preset and select **Import list**. Each subscription is optional and checked for updates about once an hour. The download links below point to the files NETwarden requests.
 
 | List | What it covers | Maintainer or origin | Download or local rules |
 | --- | --- | --- | --- |
@@ -67,7 +67,7 @@ The local 0.1.10 build adds **oisd big** and **StevenBlack Unified Hosts**. To s
 
 ## Interface languages
 
-The local 0.1.10 build adds Polish, German, Dutch and Portuguese to the four languages in the published 0.1.9 release. The toolbar popup, settings, block notices and webmail reminder use the same language.
+Version 0.1.10 adds Polish, German, Dutch and Portuguese, bringing the interface to eight languages. The toolbar popup, settings, block notices and webmail reminder use the same language.
 
 | Language | Name in settings | Example browser locales | Available in |
 | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ Choose **Browser language** to follow Chromium automatically, or select a langua
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.9 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.9/netwarden-0.1.9.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.10 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.10/netwarden-0.1.10.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -93,18 +93,18 @@ Choose **Browser language** to follow Chromium automatically, or select a langua
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.9 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.9/netwarden-0.1.9.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.10 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.10/netwarden-0.1.10.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.9.crx",
-     "external_version": "0.1.9"
+     "external_crx": "/absolute/path/to/netwarden-0.1.10.crx",
+     "external_version": "0.1.10"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.9** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.10** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 
