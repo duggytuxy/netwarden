@@ -24,7 +24,7 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 
 If you import a list from an HTTPS address, your browser requests that address on import and approximately hourly while the browser is running, including when filtering is off. The host receives your connection's IP address, the requested path and any query parameters. If a subscription URL contains an access token, the host receives that token. Updates can also send cache validators that the host supplied on an earlier download. Requests omit cookies and referrers and reject redirects.
 
-The HaGeZi presets download from jsDelivr at cdn.jsdelivr.net. The AdGuard DNS preset downloads from GitHub Pages at adguardteam.github.io. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
+The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset downloads from adguardteam.github.io. In 0.1.10, the optional oisd big preset downloads from big.oisd.nl and StevenBlack Unified Hosts downloads from raw.githubusercontent.com. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
 
 ## Backups and removal
 

@@ -165,7 +165,7 @@ test("private options allow saved copies and removal while blocking subscription
     return {ok: true, subscriptionsAllowed: false, lists: payload.type === "removeList" ? [] : [item]};
   };
   const source = find("list-source");
-  source.options = ["file", "url", "hagezi", "adguard", "threats"].map(value => ({value}));
+  source.options = ["file", "url", "hagezi", "adguard", "threats", "oisd", "stevenblack"].map(value => ({value}));
   find("list-file").files = [{name: "copy.txt"}];
   const calls = [];
   const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
@@ -173,7 +173,7 @@ test("private options allow saved copies and removal while blocking subscription
     showOpenFilePicker() { calls.push("handle"); }});
   for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "options-lists.js"]) load(ctx, script);
   await turn();
-  assert.deepEqual(source.options.map(option => option.disabled), [false, true, true, true, true]);
+  assert.deepEqual(source.options.filter(option => !option.disabled).map(option => option.value), ["file"]);
   assert.equal(find("private-lists-help").hidden, false);
   assert.equal(find("choose-copy").hidden, true);
   const actions = find("imported-lists").children[0].children[1].children;

@@ -56,8 +56,8 @@ async function localServer(temp) {
   const clip = await readFile(new URL("./fixtures/blank.webm", import.meta.url));
   const chapters = await readFile(new URL("./fixtures/chapters.webm", import.meta.url));
   const presets = await presetFixtures(process.env.NETWARDEN_PRESET_FIXTURES);
-  const feeds = new Map(presets.map(preset => [new URL(preset.address).pathname, preset.text]));
-  feeds.set("/custom.txt", "https://destination.test/nested?custom=1\n");
+  const feeds = new Map(presets.map(preset => [new URL(preset.address).href, preset.text]));
+  feeds.set("https://destination.test/custom.txt", "https://destination.test/nested?custom=1\n");
   const hits = [];
   const subscription = httpsSubscriptions();
   let stalledImage;
@@ -90,9 +90,10 @@ async function localServer(temp) {
       stalledImage = res;
       return;
     }
-    if (feeds.has(req.url)) {
+    const feed = feeds.get("https://" + req.headers.host + req.url);
+    if (feed !== undefined) {
       res.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": "*" });
-      res.end(feeds.get(req.url));
+      res.end(feed);
       return;
     }
     if (req.url === "/layout") {
@@ -145,7 +146,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const site = await localServer(temp);
     server = site.server;
     sockets = await startWebSocketFixture(server);
-    const maps = ["mail.google.com", "destination.test", "cdn.jsdelivr.net", "adguardteam.github.io", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    const maps = ["mail.google.com", "destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "m.youtube.com", "www.youtube-nocookie.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
@@ -830,30 +831,36 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       });
     }
 
-    await t.test("all three HTTPS presets import through the options page and survive reopening", async () => {
-      for (const [index, preset] of ["hagezi", "adguard", "threats"].entries()) {
+    const presetIds = ["hagezi", "adguard", "threats", "oisd", "stevenblack"];
+    await t.test("all five HTTPS presets import through the options page and survive reopening", async () => {
+      for (const [index, preset] of presetIds.entries()) {
         await selectValue("#list-source", preset);
         await options.click("#import-list");
         // Poll the DOM so the worker is free to compile a large catalog.
         await until("imported " + preset, () => options.evaluate(
-          "document.querySelectorAll('#imported-lists li').length === " + (index + 1)), 60000);
+          "document.querySelectorAll('#imported-lists li').length === " + (index + 1) +
+          " && !document.getElementById('import-editor').disabled"), 60000);
       }
       const records = await listRecords();
-      assert.equal(records.length, 3);
+      assert.equal(records.length, presetIds.length);
       assert.ok(records.some(r => r.blocked > 256));
-      for (const record of records) {
-        assert.ok(record.blocked > 0);
+      for (const preset of site.presets) {
+        const url = new URL(preset.address);
+        const record = records.find(item => item.name === url.host + url.pathname);
+        assert.equal(record.blocked, preset.domainCount);
         if (process.env.NETWARDEN_PRESET_FIXTURES) {
-          assert.ok(record.blocked > 100000);
+          assert.ok(record.blocked > (preset.id === "stevenblack" ? 10000 : 100000));
           t.diagnostic(JSON.stringify(record));
         }
       }
       const reopened = await open(extensionUrl + "/options.html");
-      await until("saved imported sources", () =>
-        reopened.evaluate("document.querySelectorAll('#imported-lists li').length === 3"));
+      try {
+        await until("saved imported sources", () =>
+          reopened.evaluate("document.querySelectorAll('#imported-lists li').length === " + presetIds.length));
+      } finally { await reopened.close(); }
     });
 
-    await t.test("all three installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options));
+    await t.test("all five installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options, presetIds.length));
 
     await t.test("saving each interface language localizes settings and fits the toolbar panel", async () => {
       await popup.call("Emulation.setDeviceMetricsOverride", {

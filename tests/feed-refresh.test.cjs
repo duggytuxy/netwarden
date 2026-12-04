@@ -12,7 +12,8 @@ function fixture() {
   let now = 3 * hour;
   const entries = [], alarms = new Map(), writes = [], results = [], calls = [];
   const sources = {
-    presets: {demo: "https://lists.example.test/verified.txt"},
+    presets: {hagezi: "https://lists.example.test/verified.txt", oisd: "https://big.oisd.nl/",
+      stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"},
     normalizeUrl(url) { return new URL(url).href; },
     async fetchUpdate(url, headers) { calls.push([url, headers]); return {notModified: true}; },
     async readFile(file) { return file.text(); }
@@ -57,8 +58,9 @@ test("the earliest source retains its one-hour deadline independent of the impor
 });
 
 test("only exact preset labels are reconnected during migration and each source retains its generation", () => {
-  const {feeds} = fixture();
+  const {feeds, sources} = fixture();
   for (const [name, expected] of [["lists.example.test/verified.txt","https"],
+    [sources.presets.oisd.slice(8),"snapshot"], [sources.presets.stevenblack.slice(8),"snapshot"],
     ["https://lists.example.test/verified.txt","snapshot"], ["lists.example.test/custom.txt","snapshot"]]) {
     const entry = {summary: {name}};
     assert.equal(feeds.migrate(entry), true);

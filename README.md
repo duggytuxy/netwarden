@@ -35,7 +35,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **YouTube player and tracking** | On supported desktop and mobile YouTube pages, remove recognized ad placements from player data. Block dedicated ad delivery, impressions and streaming-statistics requests, including supported embedded-player beacons. Playback, captions and watch-history requests retain their normal paths. |
 | **YouTube ad controls and layout** | With **Hide ad spaces**, activate the player's visible **Skip Ad** button when available. If the click fails, NETwarden can advance separately identified ad media. Collapse promoted home, search and recommendation cards, ad-only Shorts and companion slots, and hide shopping stickers. These features work without YouTube Premium. |
 | **YouTube sponsor chapters** | Skip a creator-labeled sponsor or paid-promotion chapter once when its title matches the current chapter and the next timestamp supplies an end. NETwarden recognizes English, French, Italian and Spanish sponsor labels locally. You can rewind to watch the segment. |
-| **Filter sources and presets** | Import a one-time UTF-8 text file, link a local file or subscribe to a direct HTTPS address. The three optional presets are **HaGeZi Multi PRO**, **AdGuard DNS filter** and **HaGeZi Threat Intelligence mini**. |
+| **Filter sources and presets** | Choose from five optional subscriptions in 0.1.10, import a one-time text file, link a local file or subscribe to your own HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within Chromium's rule budget. Unsupported rules are counted as skipped. |
 | **List updates and status** | NETwarden checks subscriptions and linked files about hourly, even with filtering off. Failed updates keep the last working rules. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and source removal. |
 | **Per-tab block counter** | The badge and popup count blocked interactions and observable matching requests. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is disabled. |
@@ -46,6 +46,24 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
 | **Resource use** | Chromium applies network rules while the Manifest V3 background worker sleeps. In three paired runs with NETwarden 0.1.9 on Linux with Chromium 158, one tab and 224,076 domain entries, median extra browser memory (PSS) was **24.6 MiB at idle**. Loading ten local pages with ten images each added **17 ms of CPU time per page** and **60.7 MiB of PSS** just after the last load. |
 | **Installation and release verification** | Load the unpacked ZIP on all three platforms or use the signed CRX on supported Linux Chromium installations. Verify release downloads with SHA-256 checksums and OpenPGP signatures. The source is available under the MIT License. |
+
+## Filter lists and sources
+
+The local 0.1.10 build adds **oisd big** and **StevenBlack Unified Hosts**. To subscribe, open **Settings → Imported filter lists**, choose a preset and select **Import list**. Each subscription is optional and checked for updates about once an hour. The download links below point to the files NETwarden requests.
+
+| List | What it covers | Maintainer or origin | Download or local rules |
+| --- | --- | --- | --- |
+| HaGeZi Multi PRO | Ads, trackers, telemetry and known malicious domains | [hagezi/dns-blocklists](https://github.com/hagezi/dns-blocklists) | [PRO domain list](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt) |
+| HaGeZi Threat Intelligence mini | Domains reported for phishing, malware and other threats | [hagezi/dns-blocklists](https://github.com/hagezi/dns-blocklists) | [Threat Intelligence mini domain list](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt) |
+| AdGuard DNS filter | Advertising and tracking domains, with source-specific exceptions | [AdguardTeam/AdGuardSDNSFilter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | [DNS filter file](https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt) |
+| oisd big | Advertising, tracking, phishing and malware domains | [sjhgvr/oisd](https://github.com/sjhgvr/oisd) · [oisd list descriptions](https://oisd.nl/setup) | [Adblock-format list](https://big.oisd.nl/) |
+| StevenBlack Unified Hosts | The base adware and malware list, without optional content categories | [StevenBlack/hosts](https://github.com/StevenBlack/hosts) | [Unified hosts file](https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts) |
+| Built-in ad and tracker rules | Known ad delivery, conversion and tracking endpoints | NETwarden, packaged with the extension | [Network rules](extension/protection-rules.js) |
+| Built-in misleading-host rules | Embedded brand domains and selected lookalikes | NETwarden, packaged with the extension | [Hostname checks](extension/threats.js) |
+| Built-in cosmetic and player rules | Recognized ad slots, YouTube ad placements and creator-labeled sponsor chapters | NETwarden, packaged with the extension | [Cosmetic filters and sponsor labels](extension/cosmetic.js) · [YouTube player filters](extension/youtube-player-data.js) |
+| Allowed domains and blocked domains | Your exceptions and blocks for hostnames and their subdomains | You, in Firewall settings | [Manual rule priority](docs/user-guide.md#choose-what-to-block) |
+| Automatic blocklist | Locally recorded blocked hostnames with a 24-hour expiry | NETwarden, in your browser profile | [Automatic blocklist](docs/user-guide.md#automatic-blocklist) |
+| Custom lists | One-time text files, linked local files and subscriptions to a direct HTTPS URL | The file or publisher you select | [Supported formats and import options](docs/user-guide.md#import-a-text-list) |
 
 ## Interface languages
 

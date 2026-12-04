@@ -39,10 +39,9 @@ globalThis.NetwardenFeedRefresh = (() => {
   function migrate(entry) {
     let changed = false;
     if (!entry.source?.id) {
-      const preset = Object.values(NetwardenListSources.presets).find(address => {
-        const url = new URL(address);
-        return entry.summary.name === url.host + url.pathname;
-      });
+      // Only these presets existed before subscriptions stored their source URLs.
+      const {hagezi, adguard, threats} = NetwardenListSources.presets;
+      const preset = [hagezi, adguard, threats].find(address => address === "https://" + entry.summary.name);
       const common = {id: crypto.randomUUID(), lastChecked: null, lastUpdated: null};
       entry.source = preset ? {...common, type: "https", url: preset, status: "current", validators: {}} :
         {...common, type: "snapshot", status: "needsReconnect"};

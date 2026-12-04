@@ -42,7 +42,7 @@ export async function testSettingsTransfer(browser, options, set, directory) {
   }
 }
 
-export async function testCatalogTransfer(options) {
+export async function testCatalogTransfer(options, count) {
   // Large imports can take longer than one debugger call. Poll progress in the
   // fixture page and keep the full archive inside the extension origin.
   await options.evaluate(`globalThis.transferTest = null;
@@ -63,7 +63,7 @@ export async function testCatalogTransfer(options) {
     })().catch(error => { globalThis.transferTest = {error: error.message}; }); true`);
   const result = await until("restored installed list catalog", () => options.evaluate("globalThis.transferTest"), 60000);
   assert.ifError(result.error);
-  assert.equal(result.before.length, 3);
+  assert.equal(result.before.length, count);
   assert.deepEqual(result.after, result.before);
   assert.ok(result.bytes > 0);
 }

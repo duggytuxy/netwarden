@@ -27,7 +27,7 @@ node --test tests/chromium-update.mjs
 
 The update test uses the previous signed CRX and a fresh Chromium profile. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
 
-The browser suite imports each preset on its own and checks a navigation and a resource request before import, after import and after removal. To test full publisher snapshots, set `NETWARDEN_PRESET_FIXTURES` to a directory containing `hagezi.txt`, `adguard.txt` and `threats.txt`. The browser routes all probe domains to the local HTTPS server.
+The browser suite imports each preset on its own and checks a navigation and a resource request before import, after import and after removal. To test full publisher snapshots, set `NETWARDEN_PRESET_FIXTURES` to a directory containing `hagezi.txt`, `adguard.txt`, `threats.txt`, `oisd.txt` and `stevenblack.txt`. Use the direct downloads in the [filter list table](../README.md#filter-lists-and-sources). The browser routes all probe domains to the local HTTPS server.
 
 ## Try it manually on Fedora 45
 

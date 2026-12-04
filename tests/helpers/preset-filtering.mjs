@@ -26,11 +26,11 @@ function probes(text, dnsEndAnchors) {
   for (const excepted of [...anchored, ...exceptions]) {
     if (!exceptions.has(excepted)) continue;
     const ancestor = suffixes(excepted).slice(1).find(name => listed.has(name) && usable(name));
-    if (ancestor) return {blocked: ancestor, excepted};
+    if (ancestor) return {blocked: ancestor, excepted, domainCount: listed.size};
   }
   const blocked = parsed.domains.find(usable);
   assert.ok(blocked, "Preset must supply a blockable DNS name");
-  return {blocked};
+  return {blocked, domainCount: listed.size};
 }
 
 export async function presetFixtures(directory) {
@@ -39,6 +39,8 @@ export async function presetFixtures(directory) {
     let text;
     if (directory) text = await readFile(join(directory, id + ".txt"), "utf8");
     else if (id === "adguard") text = "||ads.adguard.example^\n@@||safe.ads.adguard.example^|\n";
+    else if (id === "oisd") text = "[Adblock Plus]\n! Title: oisd big\n||ads.oisd.example^\n";
+    else if (id === "stevenblack") text = "# StevenBlack hosts\n127.0.0.1 localhost\n0.0.0.0 ads.stevenblack.example\n";
     else text = Array.from({length: 300}, (_, i) => "entry" + i + "." + id + ".example").join("\n");
     fixtures.push({id, address, text, ...probes(text, id === "adguard")});
   }
@@ -46,7 +48,7 @@ export async function presetFixtures(directory) {
 }
 
 export function presetHosts(presets) {
-  return [neutral, ...presets.flatMap(p => [p.blocked, p.excepted].filter(Boolean))];
+  return [neutral, ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.excepted].filter(Boolean))];
 }
 
 export async function testPresetFiltering(preset, site, open, options, selectValue, listRecords) {
@@ -70,12 +72,16 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     await until("neutral page for subresource requests", () => probe.evaluate("document.title === 'Local inbox fixture'"));
     await check(preset.blocked, "before", true);
     await check(neutral, "before", true);
+    const downloads = () => site.hits.filter(hit => hit.host === source.host && hit.path === source.pathname).length;
+    assert.equal(downloads(), 0, "Opening settings must not fetch an optional preset");
     await selectValue("#list-source", preset.id);
     await options.click("#import-list");
     await until("isolated import of " + preset.id, () => options.evaluate(
       "document.querySelectorAll('#imported-lists li').length === 1 && !document.getElementById('import-editor').disabled"), 60000);
+    assert.equal(downloads(), 1, "The selected source must be fetched once on import");
     const [record] = await listRecords();
     assert.equal(record.name, source.host + source.pathname);
+    assert.equal(record.blocked, preset.domainCount);
     await check(preset.blocked, "installed", false);
     await check(neutral, "installed", true);
     if (preset.excepted) await check(preset.excepted, "exception", true);
