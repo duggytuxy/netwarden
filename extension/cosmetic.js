@@ -64,7 +64,10 @@
       workCard += ', body > #react-root > main:has(> ' + badge + '):has(' + trackedLink +
         '[data-testid$="__cta"]):not(:has(a[href]:not(' + trackedLink + ')))';
     }
-    const explicitFrame = 'iframe:is([title="advertisement" i], [componentkey$="_ad"])';
+    const explicitFrame = 'iframe:is([title="advertisement" i], [title="publicité" i], [componentkey$="_ad"])';
+    const blankFrame = 'iframe[src="about:blank" i]:only-of-type';
+    const adFeedback = 'dialog input[type="radio"][name="reason"][value^="MemberDisinterestReason_"]';
+    const frameWithFeedback = "div:not(:has(> :not(iframe, dialog))) > " + blankFrame + ":has(~ " + adFeedback + ")";
     const rail = ":is(.ad-banner, .ad-banner-container, .right-rail-ad-banner, [data-ad-banner])";
     const ad = ":is(" + trackedLink + ", " + explicitFrame + ")";
     const spotlightCard = creative + ":has(" + card + ")";
@@ -73,10 +76,25 @@
     const shell = ":is(div, aside, section):has(> iframe:only-child > " + frameMarker + ", > " +
       explicitFrame + ":only-child, > " + creative + ":only-child " + card + ", > " +
       workRoot + ":only-child " + evidence + ")";
+    // Both rail slots reserve space around an iframe and its closed feedback
+    // dialogs. The lower slot adds a component and a spacing wrapper. Follow
+    // only single-child paths so neighboring profile cards keep their layout.
+    const component = 'div[componentkey^="auto-component-"]';
+    const onlyDiv = "div:only-child > ";
+    const profileShells = [
+      ["div", "> "],
+      ["div", "> " + onlyDiv],
+      [component, "> " + onlyDiv + onlyDiv],
+      ["div", "> " + component + ":only-child > " + onlyDiv + onlyDiv]
+    ].map(([wrapper, path]) =>
+      wrapper + ":has(" + path + explicitFrame + ":only-of-type, " + path + blankFrame + " ~ " + adFeedback + ")" +
+      ":not(:has(" + path + ":not(iframe, dialog:not([open]))))"
+    );
     profileAds = {
       workCard,
       local: ad + ", " + rail + ":has(> " + ad + ":only-child)" + hide +
-        [spotlightCard, workCard, markedFrame].join(", ") + collapseSlot + shell + " { display: contents !important; }",
+        [spotlightCard, workCard, markedFrame, frameWithFeedback].join(", ") + collapseSlot +
+        [shell, ...profileShells].join(", ") + " { display: contents !important; }",
       embedded: ":root:has(> head > " + spotlightMeta + ") " + spotlightCard + ", " + workCard + collapseSlot
     };
     return profileAds;

@@ -32,7 +32,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Webmail reminder** | Enable protection from a dismissible prompt on recognized Gmail, Outlook, Yahoo Mail, AOL Mail, Proton Mail and Fastmail pages. Recognition uses the mailbox address locally. Enabling protection applies your rules across accessible sites. |
 | **Ad and tracker requests** | Block known ad delivery, analytics, tracking pixels and conversion requests before they load, plus recognized ad redirects and popunders on supported video sites. Built-in rules cover DoubleClick, Google Analytics, the Meta pixel and LinkedIn and Pinterest conversion tags. The same switch extends manual and imported rules to page resources. |
 | **Cosmetic filtering** | **Hide ad spaces** collapses recognized ad slots and empty containers, including placements added after load. It covers AdSense, Google Publisher Tag, AMP and Ezoic. On supported video sites it also hides inline ads and pauses their autoplay. Allow the page host or turn off this switch to restore its layout. |
-| **LinkedIn profiles** | Collapse recognized Spotlight and Work With Us cards, including sponsored company-follow placements in the right column when switching profiles. Network filtering also blocks the sponsored click redirect. |
+| **LinkedIn profiles** | With **Hide ad spaces** on, recognized sponsored slots at the top and bottom of the right column collapse when you open or switch profiles. This includes Spotlight and Work With Us cards. The profile cards between the slots stay visible. Network filtering also blocks the sponsored click redirect. |
 | **YouTube player and tracking** | On supported desktop and mobile YouTube pages, remove recognized ad placements from player data. Block dedicated ad delivery, impressions and streaming-statistics requests, including supported embedded-player beacons. Playback, captions and watch-history requests retain their normal paths. |
 | **YouTube ad controls and layout** | With **Hide ad spaces**, activate the player's visible **Skip Ad** button when available. If the click fails, NETwarden can advance separately identified ad media. Collapse promoted home, search and recommendation cards, ad-only Shorts and companion slots, and hide shopping stickers. These features work without YouTube Premium. |
 | **YouTube sponsor chapters** | Skip a creator-labeled sponsor or paid-promotion chapter once when its title matches the current chapter and the next timestamp supplies an end. NETwarden recognizes English, French, Italian and Spanish sponsor labels locally. You can rewind to watch the segment. |
@@ -72,20 +72,20 @@ Version 0.1.10 added Polish, German, Dutch and Portuguese, bringing the interfac
 
 | Language | Name in settings | Example browser locales | Available in |
 | --- | --- | --- | --- |
-| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.11 |
-| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.11 |
-| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.11 |
-| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.11 |
-| Polish | Polski | `pl-PL` | 0.1.10 and 0.1.11 |
-| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 and 0.1.11 |
-| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 and 0.1.11 |
-| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 and 0.1.11 |
+| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.12 |
+| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.12 |
+| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.12 |
+| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.12 |
+| Polish | Polski | `pl-PL` | 0.1.10 through 0.1.12 |
+| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 through 0.1.12 |
+| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 through 0.1.12 |
+| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 through 0.1.12 |
 
 Choose **Browser language** to follow Chromium automatically, or select a language under **Settings → Preferences → Interface language** and save. Regional variants share the same interface translation. Portuguese uses European Portuguese wording in the extension.
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.11 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.11/netwarden-0.1.11.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.12 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.12/netwarden-0.1.12.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -94,18 +94,18 @@ Choose **Browser language** to follow Chromium automatically, or select a langua
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.11 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.11/netwarden-0.1.11.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.12 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.12/netwarden-0.1.12.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.11.crx",
-     "external_version": "0.1.11"
+     "external_crx": "/absolute/path/to/netwarden-0.1.12.crx",
+     "external_version": "0.1.12"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.11** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.12** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 

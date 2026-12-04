@@ -13,6 +13,17 @@ const workWithUs = `<div id="react-root" data-ssr-props='{"contentType":"SAS_DYN
   '<p>Company updates</p><a data-testid="wwu-profile-and-company-container__cta" href="https://www.linkedin.com/li/tscp/sct?test=1">Follow</a>' +
   '<div data-testid="promoted-badge"><button data-testid="promoted-badge__button">Ad options</button></div></main></div>';
 const workWithUsDocument = '<!doctype html><title>Work With Us</title>' + workWithUs;
+// This profile slot exposes its ad controls in the parent, even with an empty frame.
+function feedbackSlot(id) {
+  return `<div id="${id}-shell"><div id="${id}-reservation">` +
+    `<iframe id="${id}-frame" src="about:blank" width="300" height="250" scrolling="no" title="publicité"></iframe>` +
+    '<dialog><button data-dialog-dismiss></button><div><header><h2>Ad options</h2></header>' +
+    '<div data-testid="dialog-content"><button>Hide this ad</button></div></div></dialog>' +
+    '<dialog><button data-dialog-dismiss></button><div><form><div data-testid="dialog-content"><fieldset>' +
+    '<input type="radio" name="reason" value="MemberDisinterestReason_ANNOYING_OR_NOT_INTERESTING">' +
+    '<input type="radio" name="reason" value="MemberDisinterestReason_SEEN_TOO_OFTEN">' +
+    '</fieldset></div></form></div></dialog></div></div>';
+}
 const profileAds = [
   {name: "Spotlight", cardId: "ads-container", path: "/local-spotlight-frame", document: spotlightDocument},
   {name: "Work With Us", cardId: "wwu-container", path: "/local-work-with-us-frame", document: workWithUsDocument}
@@ -91,8 +102,8 @@ const fixtures = [
   {
     host: "first-load.example",
     markup: '<a href="/li/tscp/sct?sample=1" id="link">Link</a><ytd-ad-slot-renderer id="card">Card</ytd-ad-slot-renderer>' +
-      '<div data-ad-zone="sample" id="zone">Section</div><ins data-spot-id="a" data-site-id="b" id="annotation">Update</ins>' + spotlight + workWithUs,
-    hidden: [], visible: ["link", "card", "zone", "annotation", "ads-container", "wwu-container"]
+      '<div data-ad-zone="sample" id="zone">Section</div><ins data-spot-id="a" data-site-id="b" id="annotation">Update</ins>' + spotlight + workWithUs + feedbackSlot("ad"),
+    hidden: [], visible: ["link", "card", "zone", "annotation", "ads-container", "wwu-container", "ad-frame"]
   }
 ];
 
@@ -111,6 +122,7 @@ export async function testSiteCosmetics(open, set) {
         "node => [node.id, node.getClientRects().length > 0]))");
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
+      if (host === "www.linkedin.com") await testProfileFeedbackSlot(page, set);
       if (host === "www.youtube.com") {
         await testYouTubeLayout(page, set);
         await testYouTubePanels(page, set);
@@ -162,6 +174,66 @@ export async function testSiteCosmetics(open, set) {
     }
   }
   for (const ad of profileAds) await testProfileFrame(open, set, ad);
+}
+
+async function testProfileFeedbackSlot(page, set) {
+  const top = feedbackSlot("ad");
+  const bottom = '<div id="lower-slot"><div id="auto-component-example" componentkey="auto-component-example">' +
+    feedbackSlot("lower") + '</div></div>';
+  const rail = '<style>#ad-shell, #ad-reservation, #lower-shell, #lower-reservation, #lower-slot, ' +
+    '[componentkey] { min-height:250px; padding:4px; }</style>' +
+    '<aside><section id="profile">Profile language</section>' + top +
+    '<section id="suggestions">People you may know</section>' + bottom +
+    '<section id="following">Account settings</section></aside>' +
+    '<iframe id="preview" title="Profile preview" src="about:blank" width="300" height="250" scrolling="no"></iframe>';
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(rail));
+  const layoutMatches = (showTop, showBottom) => page.evaluate(`(() => {
+    const rect = id => document.getElementById(id).getBoundingClientRect();
+    const slotMatches = (frame, before, after, shown) => {
+      const gap = rect(after).top - rect(before).bottom;
+      return shown ? rect(frame).height >= 250 && gap >= 250 : rect(frame).height === 0 && gap < 1;
+    };
+    return ['profile', 'suggestions', 'following'].every(id => rect(id).height > 0) && rect('preview').height >= 250 &&
+      slotMatches('ad-frame', 'profile', 'suggestions', ${showTop}) &&
+      slotMatches('lower-frame', 'suggestions', 'following', ${showBottom});
+  })()`);
+  const collapsed = () => layoutMatches(false, false);
+  const restored = () => layoutMatches(true, true);
+  await until("both French profile ads and their two or four reservations collapse", collapsed);
+  await page.evaluate(`history.pushState({}, '', '/in/example-member/');
+    document.getElementById('ad-shell').remove();
+    document.getElementById('lower-slot').remove();
+    document.getElementById('suggestions').insertAdjacentHTML('beforebegin', ${JSON.stringify(top)});
+    document.getElementById('following').insertAdjacentHTML('beforebegin', ${JSON.stringify(bottom)})`);
+  await until("both replacement feedback slots collapse on another profile", collapsed);
+  await set({allowlist: ["www.linkedin.com"]});
+  await until("allowlisting restores the profile feedback slot", restored);
+  await set({allowlist: []});
+  await until("removing the profile exception collapses the slot again", collapsed);
+  await set({cosmeticFiltering: false});
+  await until("disabling cosmetics restores the profile feedback slot", restored);
+  await set({cosmeticFiltering: true});
+  await until("re-enabling cosmetics collapses the profile feedback slot", collapsed);
+  await page.evaluate("document.getElementById('ad-frame').title = 'Advertisement feedback preview'");
+  await until("ad feedback fields identify the blank frame when its label changes", collapsed);
+  await page.evaluate(`for (const input of document.querySelectorAll('#ad-reservation input')) input.setAttribute('value', 'ordinary');
+    document.getElementById('ad-reservation').lastElementChild.open = true`);
+  await until("a regular blank frame and feedback form are visible without ad evidence", () => layoutMatches(true, false));
+  await page.evaluate("document.getElementById('ad-frame').title = 'publicité'");
+  assert.ok(await page.evaluate("document.querySelector('#ad-reservation dialog[open]').getClientRects().length > 0"));
+  await page.evaluate("document.getElementById('ad-reservation').lastElementChild.open = false");
+  await until("restoring the ad title hides the frame", collapsed);
+  await page.evaluate(`document.getElementById('ad-reservation').insertAdjacentHTML('beforeend',
+    '<a id="settings" href="/settings">Profile settings</a>');
+    document.getElementById('auto-component-example').insertAdjacentHTML('beforeend',
+    '<a id="news" href="/news">Company news</a>')`);
+  assert.deepEqual(await page.evaluate(`['settings', 'news', 'ad-frame', 'lower-frame'].map(id =>
+    document.getElementById(id).getClientRects().length > 0)`), [true, true, false, false]);
+  await page.evaluate(`document.getElementById('ad-frame').removeAttribute('title');
+    document.querySelector('#ad-reservation input').setAttribute('value', 'MemberDisinterestReason_SEEN_TOO_OFTEN')`);
+  assert.deepEqual(await page.evaluate(`['ad-frame', 'settings', 'lower-frame'].map(id =>
+    document.getElementById(id).getClientRects().length > 0)`), [true, true, false],
+  "a feedback dialog in a mixed section must not identify an untitled blank frame as an ad");
 }
 
 async function testYouTubeLayout(page, set) {
