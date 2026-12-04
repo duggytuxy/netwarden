@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers versions 0.1.9 through 0.1.11 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers versions 0.1.9 through 0.1.12 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 

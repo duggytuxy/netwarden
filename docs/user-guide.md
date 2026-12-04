@@ -20,13 +20,13 @@ Enter one hostname per line under **Allowed domains** or **Blocked domains**, up
 
 ## Additional protections
 
-In 0.1.11, **Additional protections** has five matching on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
+**Additional protections** has five on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
 
 The following three protections are on by default and take effect when the firewall is enabled.
 
 - **Block ad and tracker requests** uses a small offline starter set for known endpoints, including DoubleClick ad delivery, Google Analytics, the Facebook tracking pixel, and the LinkedIn and Pinterest conversion tags. On LinkedIn it blocks the sponsored `/li/tscp/sct` redirect. On supported video sites it also targets ad delivery and click redirects. Regular player and job URLs remain accessible in Blocklist only mode. Chromium can stop matching scripts, images, frames and other page requests before loading them. With this setting on, manual domain rules and imported lists also cover eligible resource requests. Turning it off keeps link filtering available.
 - **Block misleading links** checks for a username or password embedded in an HTTP or HTTPS address. In `https://accounts.example@shop.test/`, the destination host is `shop.test`. Legitimate services can also use this syntax. For a trusted destination, allow the specific hostname or turn off this check. It also detects an official domain embedded in another hostname and lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton domains formed by replacing one or two Latin letters with selected Greek or Cyrillic characters. These hostname checks also cover direct address-bar visits. Ordinary internationalized names are supported. New phishing sites can use ordinary-looking URLs. To block domains reported by a threat feed, import the optional **HaGeZi Threat Intelligence mini** preset.
-- **Hide ad spaces** collapses recognizable AdSense, Google Publisher Tag, AMP and Ezoic placements, including ones inserted after the page loads. On IT-Connect, it removes empty Ezoic placements below the menu and inside articles. On LinkedIn profiles, it hides Spotlight and Work With Us ads in the right rail, including company follow ads inserted when switching profiles. When the ad owns an identifiable frame, the reservation also collapses. Profile language and public profile links stay visible. A third-party frame without an ad marker on the profile page may keep its outer space. On supported video sites it hides recognized inline ads even after the original placeholder is replaced, and pauses their autoplay videos. An allowlist entry for the document host or turning off **Hide ad spaces** restores the original layout. Unmarked placeholders can still appear.
+- **Hide ad spaces** collapses recognizable AdSense, Google Publisher Tag, AMP and Ezoic placements, including ones inserted after the page loads. On IT-Connect, it removes empty Ezoic placements below the menu and inside articles. On supported video sites it hides recognized inline ads even after the original placeholder is replaced, and pauses their autoplay videos. An allowlist entry for the document host or turning off **Hide ad spaces** restores the original layout. Unmarked placeholders can still appear.
 
 The following two protections were introduced in 0.1.10. Both are off by default.
 
@@ -34,6 +34,12 @@ The following two protections were introduced in 0.1.10. Both are off by default
 - **Filter WebSocket connections** applies manual domain rules and eligible imported domain rules, including their exceptions, when a site opens a WS or WSS connection. Unlisted hosts remain available, including chat and live updates. An exact HTTP or HTTPS URL in a list keeps its original scope. Changing the switch affects new connections. The extension does not inspect messages or close connections already open. Chromium enforces these blocks without reporting them to NETwarden's tab counter or automatic blocklist.
 
 If a legitimate widget stops loading, allow the hostname serving the blocked resource. Allowing the page's own hostname still leaves requests to other destinations subject to their rules.
+
+## LinkedIn profiles
+
+Enable the firewall and turn on **Hide ad spaces** to collapse recognized sponsored slots at the top and bottom of the right column. Version 0.1.12 also recognizes an ad frame labeled in French or identified by the ad feedback controls beside it. The frame and the space reserved for it collapse even when LinkedIn replaces them as you switch profiles. This works alongside the existing Spotlight and Work With Us filters. Profile links, suggestions between the slots and ordinary embedded previews stay visible.
+
+To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains** and save. To turn off cosmetic filtering across sites, turn off **Hide ad spaces** and save. An embedded ad without a recognizable marker on the profile page can still leave a gap.
 
 ## YouTube
 
@@ -94,7 +100,7 @@ Chromium enforces every active native rule. The page guard can also stop a repea
 
 ## Updates and configuration transfer
 
-An update from 0.1.10 to 0.1.11 keeps the saved state of each protection when the extension ID stays the same.
+Updating to 0.1.12 keeps your saved protection settings when the extension ID stays the same.
 
 To update an unpacked installation, replace the extension files in the original folder, then select **Reload** on its card at `chrome://extensions`. Keeping the folder at the same path preserves the installation ID, preferences, imported lists and unexpired cache entries.
 
