@@ -330,6 +330,16 @@ async function testEmbeddedCreatives(page, set) {
       return rail.getBoundingClientRect().height === 0 && videos.length === 2 &&
         Array.from(videos).every(video => !video.getClientRects().length);
     })()`));
+    const markedTiles = id => page.evaluate("document.getElementById(" + JSON.stringify(id) +
+      ").querySelectorAll(':scope > [data-netwarden-inline-ad]').length");
+    await page.evaluate("document.querySelector('#sideRail style + div').className = 'ordinary-preview'");
+    await until("changing one creative restores only that tile", async () => await markedTiles("sideRail") === 1);
+    await page.evaluate("document.getElementById('sideRail').id = 'renamedRail'");
+    await until("renaming the slot rechecks its other tile", async () => await markedTiles("renamedRail") === 0);
+    await page.evaluate("document.getElementById('renamedRail').id = 'sideRail'");
+    await until("restoring the slot ID identifies the remaining ad", async () => await markedTiles("sideRail") === 1);
+    await page.evaluate("document.getElementById('preview').append(document.querySelector('#sideRail qvxyz:last-child'))");
+    await until("moving the tile out of its slot restores it", async () => await markedTiles("preview") === 0);
 
     await page.evaluate("document.querySelector('#slotB ins').outerHTML = " + JSON.stringify(videoCreative));
     await page.evaluate(`(() => {

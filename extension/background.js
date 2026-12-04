@@ -68,6 +68,13 @@ function serialized(work) {
   return result;
 }
 
+function addNavigationRule(rules, mode, initiators) {
+  if (!initiators.length || mode === "listed") return;
+  const condition = { resourceTypes: ["main_frame"], regexFilter: "^https?://", initiatorDomains: initiators };
+  if (mode === "external") condition.domainType = "thirdParty";
+  rules.push({ id: 1, priority: 1, action: { type: "block" }, condition });
+}
+
 function rulesFor(settings, initiators, catalog) {
   if (!settings.enabled) return [];
   const catalogMarker = 10 + 2 * catalog.version + Number(settings.blockResources);
@@ -84,11 +91,7 @@ function rulesFor(settings, initiators, catalog) {
         condition: { initiatorDomains: [chrome.runtime.id], resourceTypes: subresources } });
     }
   }
-  if (initiators.length && settings.mode !== "listed") {
-    const condition = { resourceTypes: ["main_frame"], regexFilter: "^https?://", initiatorDomains: initiators };
-    if (settings.mode === "external") condition.domainType = "thirdParty";
-    rules.push({ id: 1, priority: 1, action: { type: "block" }, condition });
-  }
+  addNavigationRule(rules, settings.mode, initiators);
   const resourceTypes = settings.blockResources ? allResources : ["main_frame"];
   if ((automatic || settings.mode !== "listed") && settings.allowlist.length) {
     rules.push({ id: 2, priority: 3, action: { type: "allow" },
@@ -116,11 +119,12 @@ function ruleSignature(value) {
 }
 
 async function applyRules(current, desired, removeFeedIds = [], addFeedRules = []) {
+  if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
   const previous = new Map(current.map(rule => [rule.id, rule]));
   const addRules = [];
   for (const rule of desired) {
     const installed = previous.get(rule.id);
-    if (installed && ruleSignature(installed) === ruleSignature(rule)) {
+    if (installed === rule || (installed && ruleSignature(installed) === ruleSignature(rule))) {
       previous.delete(rule.id);
     } else {
       addRules.push(rule);
@@ -138,7 +142,7 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
 async function load() {
   if (state) return state;
   const [local, session, current, catalog] = await Promise.all([
-    chrome.storage.local.get("settings"),
+    chrome.storage.local.get(["settings", "autoBlocks"]),
     chrome.storage.session.get("initiators"),
     dnr.getSessionRules({ ruleIds: coreIds }),
     store.snapshot()
@@ -168,6 +172,9 @@ async function load() {
     delete catalog.rollback;
   }
   await syncYouTubePlayer(settings);
+  // An interrupted catalog edit leaves the previous observations in their slots.
+  // Reconcile the paused projection against the restored native rules and catalog.
+  if (local.autoBlocks?.navigationPaused) await automaticBlocks.prune(catalog.version).catch(() => {});
   state = { settings, initiators, rules, catalog };
   await badges.configure(settings.enabled, settings.language).catch(() => {});
   return state;
@@ -177,21 +184,27 @@ function sourceOf(sender) {
   if (sender.id !== chrome.runtime.id) return;
   try {
     const url = new URL(sender.url);
-    if (url.protocol === "chrome-extension:" && url.hostname === chrome.runtime.id) {
-      return { extensionPage: true, options: url.pathname === "/options.html", popup: url.pathname === "/popup.html",
+    if (url.protocol === "chrome-extension:") {
+      const options = url.pathname === "/options.html", popup = url.pathname === "/popup.html";
+      if ((!options && !popup) || url.host !== chrome.runtime.id || sender.origin !== "chrome-extension://" + chrome.runtime.id ||
+          (sender.frameId !== undefined && sender.frameId !== 0)) return;
+      return { extensionPage: true, options, popup,
         incognito: sender.tab?.incognito === true || chrome.extension?.inIncognitoContext === true };
     }
     if (!Number.isInteger(sender.tab?.id) || sender.tab.id < 0) return;
-    const origin = new URL(sender.origin ?? url.origin);
+    // Sandboxed documents can have a web URL with an opaque origin.
+    const origin = new URL(sender.origin);
     if (origin.protocol !== "https:" && origin.protocol !== "http:") return;
+    const webDocument = url.protocol === "https:" || url.protocol === "http:";
+    if (webDocument && url.origin !== origin.origin) return;
+    if (!webDocument && !["about:", "data:", "blob:", "filesystem:"].includes(url.protocol)) return;
     // Keep the final DNS label or IPv4 octet. IPv6 and single-label hosts have no dot.
     // This lets DNR distinguish web initiators from typed URLs with no initiator.
     const host = origin.hostname.replace(/\.+$/, "");
     const suffix = host.split(".").at(-1);
     // A single label shaped like an extension ID must never cover extension pages.
     const initiator = /^[a-p]{32}$/.test(suffix) ? null : suffix;
-    const topLevelWebDocument = sender.frameId === 0 && origin.origin === url.origin &&
-      (url.protocol === "https:" || url.protocol === "http:");
+    const topLevelWebDocument = sender.frameId === 0 && webDocument;
     const mail = topLevelWebDocument && policy.isWebmail(url);
     const playerDocument = topLevelWebDocument && url.protocol === "https:" && !url.port &&
       playerHosts.includes(url.hostname) && typeof sender.documentId === "string" && sender.documentId;
@@ -212,7 +225,14 @@ async function update(current, patch, initiator) {
     initiators = [...initiators.slice(-4095), initiator];
   }
   if (!settingsChanged && initiators === current.initiators) return;
-  const rules = rulesFor(settings, initiators, current.catalog);
+  let rules = current.rules;
+  if (settingsChanged) {
+    rules = rulesFor(settings, initiators, current.catalog);
+  } else if (settings.mode !== "listed") {
+    // Registering a new initiator can change only the navigation rule.
+    rules = current.rules.filter(rule => rule.id !== 1);
+    addNavigationRule(rules, settings.mode, initiators);
+  }
   const switched = settings.enabled !== current.settings.enabled ||
     (settings.enabled && settings.blockResources !== current.settings.blockResources);
   const affected = switched && current.catalog.entries.length > 0;
@@ -237,7 +257,7 @@ async function update(current, patch, initiator) {
     } finally {
       const restore = oldIds.length ? scopedFeeds(feeds || await store.read(), current.settings) : [];
       await applyRules(rules, current.rules, newFeeds.map(rule => rule.id), restore);
-      await syncYouTubePlayer(current.settings);
+      if (settingsChanged) await syncYouTubePlayer(current.settings);
     }
     throw error;
   }
@@ -246,7 +266,7 @@ async function update(current, patch, initiator) {
   current.rules = rules;
   current.initiators = initiators;
   if (!settings.enabled) NetwardenRequestMatcher.clear();
-  await badges.configure(settings.enabled, settings.language).catch(() => {});
+  if (settingsChanged) await badges.configure(settings.enabled, settings.language).catch(() => {});
 }
 
 function summaries(catalog) {
@@ -319,19 +339,26 @@ async function changeList(current, message, refreshedSource) {
   const active = current.settings.enabled;
   const rules = rulesFor(current.settings, current.initiators, catalog);
   const oldIds = old?.ids || [];
-  await automaticBlocks.invalidate(catalog.version);
-  await applyRules(current.rules, rules, active ? oldIds : [], scopedFeeds(feedRules, current.settings));
+  await automaticBlocks.pauseNavigation(current.catalog.version);
+  let rulesApplied = false;
   try {
+    await applyRules(current.rules, rules, active ? oldIds : [], scopedFeeds(feedRules, current.settings));
+    rulesApplied = true;
     await store.write(name, replacement, feedRules, catalog.version);
   } catch (error) {
-    state = undefined;
-    const previous = active && old ? await store.read(name) : [];
-    await applyRules(rules, current.rules, active && replacement ? replacement.ids : [], scopedFeeds(previous, current.settings));
+    if (rulesApplied) {
+      state = undefined;
+      const previous = active && old ? await store.read(name) : [];
+      await applyRules(rules, current.rules, active && replacement ? replacement.ids : [], scopedFeeds(previous, current.settings));
+    }
+    await automaticBlocks.prune(current.catalog.version).catch(() => {});
     throw error;
   }
   current.catalog = catalog;
   current.rules = rules;
   NetwardenRequestMatcher.clear();
+  // A failed cache write remains recoverable from the committed catalog version.
+  await automaticBlocks.invalidate(catalog.version).catch(() => {});
   return refreshedSource ? {ok: true} : listResponse(catalog);
 }
 
@@ -386,7 +413,7 @@ async function restoreBackup(current, token) {
   // the journal and the native catalog marker to undo an interrupted restore.
   await store.prepareRestore(current.settings);
   try {
-    await automaticBlocks.invalidate(catalog.version);
+    await automaticBlocks.pauseNavigation(current.catalog.version);
     await applyRules(current.rules, rules, oldIds, newFeeds);
     await syncYouTubePlayer(settings);
     await chrome.storage.local.set({settings});
@@ -399,6 +426,7 @@ async function restoreBackup(current, token) {
   }
   NetwardenRequestMatcher.clear();
   state = {settings, initiators, rules, catalog};
+  await automaticBlocks.invalidate(catalog.version).catch(() => {});
   if (!settings.enabled && current.initiators.length) {
     await chrome.storage.session.set({initiators}).catch(() => { state = undefined; });
   }
@@ -537,10 +565,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return false;
   }
   serialized(() => handle(message, source)).then(result => {
-    reply(result);
     if (result.ok && ["importList", "removeList", "restoreBackup"].includes(message.type)) {
-      void feedRefresh.schedule().catch(() => {});
+      void feedRefresh.schedule(state?.catalog.entries).catch(() => {});
     }
+    reply(result);
   }, error => {
     const capacity = /ruleLimit|quota|limit exceeded|too many rules|too large/i.test(error?.message);
     reply({ ok: false, error: capacity ? "ruleLimit" : "storageError" });

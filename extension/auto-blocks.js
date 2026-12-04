@@ -14,6 +14,7 @@ globalThis.NetwardenAutoBlocks = (() => {
     "google-analytics.com", "script.hotjar.com", "snap.licdn.com", "static.hotjar.com"];
   const methods = ["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"];
   const domainConditions = new Set(["resourceTypes", "requestMethods", "requestDomains", "excludedRequestDomains"]);
+  const exactConditions = new Set(["resourceTypes", "urlFilter", "isUrlFilterCaseSensitive"]);
   const ruleCache = new Map();
   let state;
   let queue = Promise.resolve();
@@ -38,7 +39,7 @@ globalThis.NetwardenAutoBlocks = (() => {
 
   function projectionOf() {
     return {version: state.revision, catalogVersion: state.catalogVersion,
-      hosts: Array.from(state.navigation, ([host, expiresAt]) => ({host, expiresAt}))};
+      hosts: state.navigationPaused ? [] : Array.from(state.navigation, ([host, expiresAt]) => ({host, expiresAt}))};
   }
 
   function publicEntry({host, kind, expiresAt}) {
@@ -82,6 +83,7 @@ globalThis.NetwardenAutoBlocks = (() => {
       writes.autoNavigation = projectionOf();
     }
     writes.autoBlocks = {format: 2, catalogVersion: state.catalogVersion, revision: state.revision, sequence: state.sequence};
+    if (state.navigationPaused) writes.autoBlocks.navigationPaused = true;
     try {
       await chrome.storage.local.set(writes);
     } catch (error) {
@@ -99,7 +101,7 @@ globalThis.NetwardenAutoBlocks = (() => {
     state = {revision, catalogVersion: meta?.catalogVersion ?? version, nextExpiry: Infinity, sequence: 0,
       byHost: new Map(), navigation: new Map(), free: []};
     const writes = {};
-    let repair = false;
+    let repair = meta?.navigationPaused === true;
     const occupied = new Set();
     if (Array.isArray(meta?.entries)) {
       // The legacy snapshot is authoritative after a downgrade. Remove any
@@ -169,12 +171,13 @@ globalThis.NetwardenAutoBlocks = (() => {
     if (!state) await load(version, now);
     const changedCatalog = state.catalogVersion !== version;
     const removeFeeds = changedCatalog || invalidate;
-    if (!removeFeeds && now < state.nextExpiry) return;
+    if (!removeFeeds && !state.navigationPaused && now < state.nextExpiry) return;
     if (removeFeeds) ruleCache.clear();
     state.catalogVersion = version;
     state.nextExpiry = Infinity;
     const writes = {};
-    let publish = changedCatalog;
+    let publish = changedCatalog || state.navigationPaused;
+    state.navigationPaused = false;
     for (const entry of state.byHost.values()) {
       if (entry.expiresAt <= now || (removeFeeds && entry.kind === "imported")) {
         if (removeEntry(entry, writes)) publish = true;
@@ -189,28 +192,43 @@ globalThis.NetwardenAutoBlocks = (() => {
     if (ruleCache.has(id)) return ruleCache.get(id);
     const [rule] = await chrome.declarativeNetRequest.getSessionRules({ruleIds: [id]});
     if (rule?.id !== id || rule.action.type !== "block") return null;
-    // Large domain chunks are inspected once per cache residency, never copied to a tab.
+    const condition = rule.condition;
+    if (!Array.isArray(condition.resourceTypes)) return null;
+    const keys = Object.keys(condition);
+    let evidence;
+    if (typeof condition.urlFilter === "string" && condition.isUrlFilterCaseSensitive === true &&
+        keys.every(key => exactConditions.has(key))) {
+      evidence = {resourceTypes: condition.resourceTypes, urlFilter: condition.urlFilter};
+    } else if (Array.isArray(condition.requestDomains) && keys.every(key => domainConditions.has(key))) {
+      // The native rule can contain thousands of hosts. Index them once per cache residency.
+      evidence = {resourceTypes: condition.resourceTypes, domains: new Set(condition.requestDomains),
+        excluded: new Set(condition.excludedRequestDomains), navigation: condition.resourceTypes.includes("main_frame") &&
+          (!condition.requestMethods || methods.every(method => condition.requestMethods.includes(method)))};
+    } else return null;
     if (ruleCache.size >= 8) ruleCache.delete(ruleCache.keys().next().value);
-    ruleCache.set(id, rule.condition);
-    return rule.condition;
+    ruleCache.set(id, evidence);
+    return evidence;
   }
 
   async function importedEvidence(id, url, host, type) {
     const condition = await activeRule(id);
-    if (!condition || !condition.resourceTypes?.includes(type)) return null;
-    if (condition.urlFilter) {
+    if (!condition || !condition.resourceTypes.includes(type)) return null;
+    if (condition.urlFilter !== undefined) {
       url.hash = "";
-      return condition.isUrlFilterCaseSensitive && condition.urlFilter === "|" + url.href + "|" ?
+      return condition.urlFilter === "|" + url.href + "|" ?
         { kind: "imported", ruleId: id } : null;
     }
-    // Require a compiled feed domain rule, checking the observed host again in
-    // case a delayed match refers to an ID reused by a newer catalog.
-    if (!Object.keys(condition).every(key => domainConditions.has(key)) ||
-        !condition.requestDomains?.some(domain => domainMatches(host, domain)) ||
-        condition.excludedRequestDomains?.some(domain => domainMatches(host, domain))) return null;
-    const navigation = condition.resourceTypes.includes("main_frame") &&
-      (!condition.requestMethods || methods.every(method => condition.requestMethods.includes(method)));
-    return navigation ? { kind: "imported", ruleId: id, navigation: true } : { kind: "imported", ruleId: id };
+    // An exclusion at any label takes precedence over a matching parent domain.
+    let matched = false;
+    for (let suffix = host; ;) {
+      if (condition.excluded.has(suffix)) return null;
+      if (condition.domains.has(suffix)) matched = true;
+      const dot = suffix.indexOf(".");
+      if (dot === -1) break;
+      suffix = suffix.slice(dot + 1);
+    }
+    if (!matched) return null;
+    return condition.navigation ? { kind: "imported", ruleId: id, navigation: true } : { kind: "imported", ruleId: id };
   }
 
   async function remember(host, evidence) {
@@ -316,6 +334,17 @@ globalThis.NetwardenAutoBlocks = (() => {
     return serial(() => ready(version, true));
   }
 
+  function pauseNavigation(version) {
+    if (privateContext(false)) return Promise.resolve();
+    return serial(async () => {
+      await ready(version);
+      if (!state.navigation.size) return;
+      // Keep the observed hosts until IndexedDB commits the replacement catalog.
+      state.navigationPaused = true;
+      await commit({}, true);
+    });
+  }
+
   function projection(version) {
     if (privateContext(false)) return Promise.resolve({version: 0, catalogVersion: version, hosts: []});
     return serial(async () => {
@@ -328,5 +357,5 @@ globalThis.NetwardenAutoBlocks = (() => {
     ruleCache.clear();
   }
 
-  return Object.freeze({record, recordDeceptive, recordSiteAd, list, page, prune, clear, invalidate, projection, resetRuleCache});
+  return Object.freeze({record, recordDeceptive, recordSiteAd, list, page, prune, clear, invalidate, pauseNavigation, projection, resetRuleCache});
 })();

@@ -153,12 +153,18 @@
       observer.disconnect();
       marker.remove();
     }
-    window.addEventListener("pagehide", pause);
-    window.addEventListener("pageshow", start);
+    function onPageHide(event) {
+      if (event.isTrusted) pause();
+    }
+    function onPageShow(event) {
+      if (event.isTrusted && event.persisted) start();
+    }
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     start();
     return () => {
-      window.removeEventListener("pagehide", pause);
-      window.removeEventListener("pageshow", start);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       pause();
     };
   }
@@ -188,16 +194,27 @@
       if (video?.localName === "video" && !video.paused) video.pause();
     }
     const observer = new MutationObserver(records => {
-      const changed = new Set();
-      for (const {target, removedNodes} of records) {
-        let slot = target;
-        while (slot && !slots.has(slot)) slot = slot.parentElement;
-        if (slot) changed.add(slot);
-        if (target === slot) {
-          for (const node of removedNodes) if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute(inlineAd)) check(node);
+      const renamedSlots = new Set();
+      const changedHosts = new Set();
+      for (const {target, type, addedNodes, removedNodes} of records) {
+        if (slots.has(target)) {
+          // All sibling signatures depend on the slot ID. Inserting or removing
+          // a sibling only changes the ancestry of that sibling.
+          if (type === "attributes") renamedSlots.add(target);
+          for (const node of addedNodes) {
+            if (node.nodeType === Node.ELEMENT_NODE && node.parentElement === target) changedHosts.add(node);
+          }
+          for (const node of removedNodes) {
+            if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute(inlineAd)) changedHosts.add(node);
+          }
+        } else {
+          let host = target;
+          while (host && !slots.has(host.parentElement)) host = host.parentElement;
+          if (host) changedHosts.add(host);
         }
       }
-      for (const slot of changed) for (const host of slot.children) check(host);
+      for (const slot of renamedSlots) for (const host of slot.children) changedHosts.add(host);
+      for (const host of changedHosts) check(host);
     });
     function discover(style) {
       if (style.localName !== "style") return;

@@ -192,3 +192,38 @@ test("private options allow saved copies and removal while blocking subscription
   assert.equal(requests.at(-1).type, "removeList");
   assert.deepEqual(calls, []);
 });
+
+test("backup files reach storage only after the options tab is confirmed as regular", async () => {
+  for (const [tab, contextPrivate, allowed] of [
+    [{incognito: true}, false, false], [{incognito: false}, true, false],
+    [undefined, false, false], [{incognito: false}, false, true]
+  ]) {
+    const document = elements();
+    const section = {};
+    const restore = document.getElementById("restore-backup");
+    restore.closest = () => section;
+    const fixture = new Blob(["settings"]);
+    document.getElementById("backup-file").files = [fixture];
+    let resolveTab;
+    const calls = [];
+    const ctx = vm.createContext({document,
+      chrome: {extension: {inIncognitoContext: contextPrivate},
+        tabs: {getCurrent: () => new Promise(resolve => { resolveTab = resolve; })},
+        runtime: {sendMessage: async message => { calls.push(message.type); return {ok: true}; }}},
+      crypto: {randomUUID: () => "token"}, NetwardenI18n: {t: (_language, key) => key},
+      NetwardenSettingsBackup: {maxBytes: 100},
+      NetwardenImportStore: {stageTransfer: async (_token, file) => calls.push(file),
+        takeTransfer: async () => calls.push("cleanup")}});
+    load(ctx, "options-backup.js");
+    const ready = ctx.NetwardenBackupPanel.start(() => calls.push("restored"));
+    assert.equal(restore.disabled, true);
+    await restore.listeners.click();
+    assert.deepEqual(calls, []);
+    resolveTab(tab);
+    await ready;
+    assert.equal(restore.disabled, !allowed);
+    assert.equal(Boolean(section.hidden), !allowed);
+    await restore.listeners.click();
+    assert.deepEqual(calls, allowed ? [fixture, "restoreBackup", "restored", "cleanup"] : []);
+  }
+});

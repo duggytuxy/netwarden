@@ -214,18 +214,12 @@
       }
       observeShadow(root === undefined ? path[0].shadowRoot : root);
     }
+    const activation = userActivation(event, path);
+    const submission = event.type === "submit";
+    let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter);
     for (const node of path) {
       if (node instanceof ShadowRoot) observeShadow(node);
-    }
-    const activation = userActivation(event, path);
-    let blocked;
-    if (event.type === "submit") {
-      blocked = event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter);
-    } else {
-      for (const node of path) {
-        blocked = blocksElement(node, event);
-        if (blocked) break;
-      }
+      else if (!submission && !blocked) blocked = blocksElement(node, event);
     }
     if (blocked) {
       const alreadyCanceled = event.defaultPrevented;
@@ -436,7 +430,7 @@
       applySettings(changes.settings.newValue);
       if (!wasEnabled && settings.enabled) registerDocument();
     }
-    if (settings.enabled && canReceiveProjection() && Object.hasOwn(changes, "autoNavigation")) {
+    if (Object.hasOwn(changes, "autoNavigation") && settings.enabled && canReceiveProjection()) {
       const value = changes.autoNavigation.newValue;
       if (registered) {
         if (!acceptProjection(value)) clearProjection();
@@ -446,7 +440,7 @@
     }
   });
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) {
+    if (event.isTrusted && event.persisted) {
       revision++;
       clearProjection();
       loadSettings();

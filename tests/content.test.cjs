@@ -287,7 +287,7 @@ test("local expiry, feed invalidation and registration epochs prevent stale cach
   assert.equal(click(), false);
   p.project({ version: 6, hosts: renewed });
   assert.equal(click(), true);
-  p.window.emit("pageshow", { persisted: true });
+  p.window.emit("pageshow", { isTrusted: true, persisted: true });
   assert.equal(click(), false);
   await settle();
   assert.equal(click(), true);
@@ -462,6 +462,17 @@ test("recognizes retargeted activation inside a closed shadow root during captur
   assert.equal(inside.defaultPrevented, true);
 });
 
+test("a blocked link inside an open shadow root still registers its local form guard", async () => {
+  const p = page();
+  await settle();
+  const host = p.make("div");
+  const root = host.attachShadow({ mode: "open" });
+  const link = p.make("a", { href: "https://other.example/" });
+  assert.ok(p.activate("click", [link, root, host]).defaultPrevented);
+  const form = p.make("form", { action: "https://other.example/send" });
+  assert.ok(root.emit("submit", { target: form, composedPath: () => [form, root] }).defaultPrevented);
+});
+
 test("an invalidated extension context retires its page and closed-root guards", async () => {
   for (const idCleared of [true, false]) {
     const p = page();
@@ -479,7 +490,7 @@ test("an invalidated extension context retires its page and closed-root guards",
     assert.equal(p.activate("click", [host]).defaultPrevented, false);
     assert.equal(inside().defaultPrevented, false);
     assert.equal(p.activate("click", [link]).defaultPrevented, false);
-    p.window.emit("pageshow", { persisted: true });
+    p.window.emit("pageshow", { isTrusted: true, persisted: true });
     await settle();
     assert.deepEqual(p.messages, ["getSettings"]);
   }
@@ -521,7 +532,11 @@ test("standby pages leave the worker asleep and restored active pages register a
   assert.deepEqual(p.messages, []);
   p.change({ enabled: true });
   assert.deepEqual(p.messages, ["getSettings"]);
-  p.window.emit("pageshow", { persisted: true });
+  p.window.emit("pageshow", { isTrusted: false, persisted: true });
+  p.window.emit("pageshow", { isTrusted: true, persisted: false });
+  await settle();
+  assert.deepEqual(p.messages, ["getSettings"]);
+  p.window.emit("pageshow", { isTrusted: true, persisted: true });
   await settle();
   assert.deepEqual(p.messages, ["getSettings", "getSettings"]);
 });

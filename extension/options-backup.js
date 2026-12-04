@@ -7,18 +7,18 @@ globalThis.NetwardenBackupPanel = (() => {
   const restore = document.getElementById("restore-backup");
   const status = document.getElementById("backup-status");
   const errors = new Set(["invalidBackup", "backupTooLarge", "ruleLimit", "storageError"]);
-  let language = "auto", message = "", busy = false;
+  let language = "auto", message = "", busy = false, allowed = false;
 
   function render() {
-    choose.disabled = save.disabled = busy;
-    restore.disabled = busy || !file.files.length;
+    choose.disabled = save.disabled = busy || !allowed;
+    restore.disabled = choose.disabled || !file.files.length;
     document.getElementById("backup-name").textContent = file.files[0]?.name || "";
     status.dataset.error = String(errors.has(message));
     status.textContent = message ? NetwardenI18n.t(language, message) : "";
   }
 
   async function transfer(isRestore, restored) {
-    if (busy) return;
+    if (busy || !allowed) return;
     const token = crypto.randomUUID();
     busy = true;
     message = "backupWorking";
@@ -55,11 +55,21 @@ globalThis.NetwardenBackupPanel = (() => {
     }
   }
 
-  function start(restored) {
+  async function start(restored) {
+    render();
     choose.addEventListener("click", () => file.click());
     file.addEventListener("change", () => { message = ""; render(); });
     save.addEventListener("click", () => transfer(false, restored));
     restore.addEventListener("click", () => transfer(true, restored));
+    try {
+      // Check the options tab before staging a private file in the extension database.
+      const tab = await chrome.tabs.getCurrent();
+      allowed = tab?.incognito === false && !chrome.extension.inIncognitoContext;
+      if (!allowed) restore.closest("section").hidden = true;
+    } catch {
+      message = "storageError";
+    }
+    render();
   }
 
   function localize(preference) {
