@@ -350,27 +350,47 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`);
     }
 
-    await t.test("both optional protections start off and their switches persist independently", async () => {
+    await t.test("five accessible protection switches persist independently with keyboard and pointer input", async () => {
+      const expected = {blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
+        blockUnsafePasswords: false, blockWebSockets: false};
+      const ids = Object.keys(expected);
       const readSwitches = () => options.evaluate(
-        "['blockUnsafePasswords', 'blockWebSockets'].map(id => document.getElementById(id).checked)");
+        JSON.stringify(ids) + ".map(id => document.getElementById(id).checked)");
       const ready = () => until("saved settings displayed", () => options.evaluate(
         "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
       await ready();
-      assert.deepEqual(await readSwitches(), [false, false]);
-      for (const [id, password, sockets] of [
-        ["blockUnsafePasswords", true, false], ["blockWebSockets", true, true],
-        ["blockUnsafePasswords", false, true], ["blockWebSockets", false, false]
-      ]) {
-        await options.click("#" + id);
-        await options.click("#save");
-        await until("persisted independent switches", async () => {
-          const current = (await settings()).settings;
-          return current.blockUnsafePasswords === password && current.blockWebSockets === sockets;
-        });
-        await ready();
-        await options.call("Page.reload");
-        await ready();
-        assert.deepEqual(await readSwitches(), [password, sockets]);
+      assert.deepEqual(await readSwitches(), Object.values(expected));
+      const {nodes} = await options.call("Accessibility.getFullAXTree");
+      const switches = nodes.filter(node => node.role?.value === "switch");
+      assert.equal(switches.length, ids.length);
+      const messages = await options.evaluate("NetwardenInterfaceMessages.fr");
+      for (const id of ids) {
+        const node = switches.find(item => item.name.value === messages[id]);
+        assert.ok(node, id);
+        assert.equal(node.description.value, messages[id + "Help"]);
+        assert.equal(node.properties.find(prop => prop.name === "checked").value.value, String(expected[id]));
+      }
+      for (const input of ["keyboard", "pointer"]) {
+        for (const id of ids) {
+          if (input === "keyboard") {
+            await options.evaluate("document.getElementById(" + JSON.stringify(id) + ").focus()");
+            for (const type of ["keyDown", "keyUp"]) {
+              await options.call("Input.dispatchKeyEvent", {type, key: " ", code: "Space", windowsVirtualKeyCode: 32});
+            }
+          } else {
+            await options.click("#" + id);
+          }
+          expected[id] = !expected[id];
+          await options.click("#save");
+          await until("persisted " + id, async () => {
+            const current = (await settings()).settings;
+            return ids.every(key => current[key] === expected[key]);
+          });
+          await ready();
+          await options.call("Page.reload");
+          await ready();
+          assert.deepEqual(await readSwitches(), Object.values(expected));
+        }
       }
     });
 

@@ -100,16 +100,16 @@
             <p class="section-help" data-i18n="protectionsHelp">These settings apply when the firewall is on.</p>
             <div class="protection-grid">
               <label class="protection-option">
-                <input type="checkbox" name="blockResources" id="blockResources">
-                <span><strong data-i18n="blockResources">Block ad and tracker requests</strong><small data-i18n="blockResourcesHelp">Block known ad and tracking requests. Also apply imported network rules to page resources.</small></span>
+                <input type="checkbox" role="switch" name="blockResources" id="blockResources" aria-labelledby="resources-switch-label" aria-describedby="resources-switch-help">
+                <span><strong id="resources-switch-label" data-i18n="blockResources">Block ad and tracker requests</strong><small id="resources-switch-help" data-i18n="blockResourcesHelp">Block known ad and tracking requests. Also apply imported network rules to page resources.</small></span>
               </label>
               <label class="protection-option">
-                <input type="checkbox" name="blockDeceptive" id="blockDeceptive">
-                <span><strong data-i18n="blockDeceptive">Block misleading links</strong><small data-i18n="blockDeceptiveHelp">Block disguised sign-in links and selected lookalikes of well-known service domains.</small></span>
+                <input type="checkbox" role="switch" name="blockDeceptive" id="blockDeceptive" aria-labelledby="deceptive-switch-label" aria-describedby="deceptive-switch-help">
+                <span><strong id="deceptive-switch-label" data-i18n="blockDeceptive">Block misleading links</strong><small id="deceptive-switch-help" data-i18n="blockDeceptiveHelp">Block disguised sign-in links and selected lookalikes of well-known service domains.</small></span>
               </label>
               <label class="protection-option">
-                <input type="checkbox" name="cosmeticFiltering" id="cosmeticFiltering">
-                <span><strong data-i18n="cosmeticFiltering">Hide ad spaces</strong><small data-i18n="cosmeticFilteringHelp">Hide recognized ad slots. On YouTube, skip video ads when the player offers a Skip button.</small></span>
+                <input type="checkbox" role="switch" name="cosmeticFiltering" id="cosmeticFiltering" aria-labelledby="cosmetic-switch-label" aria-describedby="cosmetic-switch-help">
+                <span><strong id="cosmetic-switch-label" data-i18n="cosmeticFiltering">Hide ad spaces</strong><small id="cosmetic-switch-help" data-i18n="cosmeticFilteringHelp">Hide recognized ad slots. On YouTube, skip video ads when the player offers a Skip button.</small></span>
               </label>
               <label class="protection-option">
                 <input type="checkbox" role="switch" name="blockUnsafePasswords" id="blockUnsafePasswords" aria-labelledby="password-switch-label" aria-describedby="password-switch-help">
