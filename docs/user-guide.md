@@ -6,7 +6,7 @@ To install in desktop Chrome, open the official listing, select **Add to Chrome*
 
 Protection starts **off**. Select **Enable** in the toolbar popup to apply your settings across accessible websites. On a recognized webmail page, you can also turn it on from the in-page reminder. **External links** blocks navigation to a different origin by default. To browse normally while blocking known ads, trackers and listed destinations, open the gear, select **Blocklist only**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
 
-In 0.1.13, selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
+Selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
 
 **Browser language** uses the first supported language from Chromium's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
@@ -14,17 +14,19 @@ In 0.1.13, selecting **Enable** or **Disable** in the toolbar reloads the curren
 
 ## Choose what to block
 
-| Filter mode | What happens when you follow a link |
-| --- | --- |
-| **External links** (default) | Blocks links that change the scheme, hostname or port. For example, a link from `mail.example.com` to `accounts.example.com` changes the origin. |
-| **All links** | Also blocks same-origin links, including links to a section of the current page. |
-| **Blocklist only** | Allows ordinary navigation. Manual blocks, imported rules and enabled additional protections still apply. |
+Open **Firewall settings → Filter mode**. Version 0.1.14 lists the modes from least to most restrictive and shows an example under each one in all eight interface languages. Choose one mode and select **Save changes**.
+
+| Filter mode | When to use it | What happens when you follow a link |
+| --- | --- | --- |
+| **Blocklist only** | Read an article and follow the sources it cites. | Links can open within a site or across sites. Manual blocks, imported rules and enabled additional protections still apply. |
+| **External links** (default) | Read webmail and open messages while preventing an accidental click from taking you elsewhere. | Blocks links that change the scheme, hostname or port. For example, going from `mail.example.com` to `accounts.example.com` changes the origin. |
+| **All links** | Read an article without accidentally following a link, even to another page on the same site. | Blocks external and same-origin links, including links to a section of the current page. |
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over automatic network rules and the navigation mode. Use hostnames without a scheme, port, path or wildcard.
 
 ## Navigation warnings
 
-In 0.1.13, **Navigation blocked** can appear in a regular tab when you follow a same-tab link or Chromium blocks a top-level HTTP or HTTPS GET navigation, including a direct visit. NETwarden checks the destination against its enabled misleading-link rules and imported lists on your device. A block caused solely by a link mode or manual domain rule keeps the usual in-page notice or Chromium error. A blocked image or script leaves the page in place.
+**Navigation blocked** can appear in a regular tab when you follow a same-tab link or Chromium blocks a top-level HTTP or HTTPS GET navigation, including a direct visit. NETwarden checks the destination against its enabled misleading-link rules and imported lists on your device. A block caused solely by a link mode or manual domain rule keeps the usual in-page notice or Chromium error. A blocked image or script leaves the page in place.
 
 **Requested destination** shows the hostname. **Matching rules and lists** gives the rule number and explains what matched, such as a lookalike hostname, an imported domain or an exact address. Presets appear by name, custom HTTPS subscriptions by hostname, and file imports by filename when suitable for display. Other file labels appear as **Filter list**. Each list's own exceptions apply. Chromium's `ERR_BLOCKED_BY_CLIENT` can also come from another blocker, so a matching rule identifies what NETwarden would block.
 
@@ -113,7 +115,7 @@ Chromium enforces every active native rule. The page guard can also stop a repea
 
 ## Updates and configuration transfer
 
-Updating from 0.1.12 to 0.1.13 keeps your saved settings when the extension ID stays the same. The new relative link protection starts off.
+When you update from 0.1.13 to 0.1.14 using the same installation, NETwarden keeps your selected filter mode and other settings. On a fresh installation, **External links** is selected and protection starts off.
 
 Chrome handles updates for the Chrome Web Store installation.
 

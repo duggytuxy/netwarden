@@ -350,6 +350,23 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const options = await open(extensionUrl + "/options.html");
     await until("settings controls", () => options.evaluate("document.getElementById('settings-form')?.hidden === false"));
 
+    await t.test("filter modes run from least to most restrictive and each describes a use case", async () => {
+      const modes = await options.evaluate(`Array.from(document.querySelectorAll('input[name="mode"]'), radio => {
+        const label = radio.labels[0];
+        const example = label.querySelector('.mode-example');
+        return {
+          value: radio.value,
+          name: document.getElementById(radio.getAttribute('aria-labelledby'))?.innerText,
+          example: example?.innerText,
+          describesExample: radio.getAttribute('aria-describedby')?.split(' ').includes(example?.id)
+        };
+      })`);
+      assert.deepEqual(modes.map(mode => mode.value), ["listed", "external", "all"]);
+      for (const mode of modes) {
+        assert.ok(mode.name?.trim() && mode.example?.trim() && mode.describesExample, mode.value);
+      }
+    });
+
     async function selectValue(selector, value) {
       await options.evaluate(`(() => {
         const node = document.querySelector(${JSON.stringify(selector)});

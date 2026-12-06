@@ -57,16 +57,31 @@
             <h2 id="mode-title" data-i18n="modeTitle">Filter mode</h2>
             <fieldset class="choices" aria-labelledby="mode-title">
               <label class="choice">
-                <input type="radio" name="mode" value="external" required>
-                <span><strong data-i18n="modeExternal">External links</strong><small data-i18n="modeExternalHelp">Block links to a different origin, including changes to the protocol, host or port.</small></span>
+                <input type="radio" name="mode" value="listed" required
+                  aria-labelledby="mode-listed-label" aria-describedby="mode-listed-help mode-listed-example">
+                <span>
+                  <strong id="mode-listed-label" data-i18n="modeListed">Blocklist only</strong>
+                  <small id="mode-listed-help" data-i18n="modeListedHelp">Block destinations that match your blocklist.</small>
+                  <small id="mode-listed-example" class="mode-example" data-i18n="modeListedExample">Read an article and follow the sources it cites.</small>
+                </span>
               </label>
               <label class="choice">
-                <input type="radio" name="mode" value="all">
-                <span><strong data-i18n="modeAll">All links</strong><small data-i18n="modeAllHelp">Block links even when they stay within the same site.</small></span>
+                <input type="radio" name="mode" value="external"
+                  aria-labelledby="mode-external-label" aria-describedby="mode-external-help mode-external-example">
+                <span>
+                  <strong id="mode-external-label" data-i18n="modeExternal">External links</strong>
+                  <small id="mode-external-help" data-i18n="modeExternalHelp">Block links to a different origin, including changes to the protocol, host or port.</small>
+                  <small id="mode-external-example" class="mode-example" data-i18n="modeExternalExample">Check webmail without accidentally opening an external site.</small>
+                </span>
               </label>
               <label class="choice">
-                <input type="radio" name="mode" value="listed">
-                <span><strong data-i18n="modeListed">Blocklist only</strong><small data-i18n="modeListedHelp">Block destinations that match your blocklist.</small></span>
+                <input type="radio" name="mode" value="all"
+                  aria-labelledby="mode-all-label" aria-describedby="mode-all-help mode-all-example">
+                <span>
+                  <strong id="mode-all-label" data-i18n="modeAll">All links</strong>
+                  <small id="mode-all-help" data-i18n="modeAllHelp">Block links even when they stay within the same site.</small>
+                  <small id="mode-all-example" class="mode-example" data-i18n="modeAllExample">Read a document without accidentally leaving the page.</small>
+                </span>
               </label>
             </fieldset>
           </section>
