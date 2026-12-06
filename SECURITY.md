@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.1.13](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.13) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.14](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.14) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 ## Report a vulnerability
 

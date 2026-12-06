@@ -169,6 +169,7 @@ input[type="radio"], input[type="checkbox"] { flex-shrink: 0; width: 17px; heigh
 .choice strong, .check-option strong, .field-label { font-weight: 650; font-size: 14px; }
 .choice small, .check-option small, .section-help { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .choice small, .check-option small { margin-top: 2px; }
+.choice .mode-example { margin-top: 5px; color: var(--green); }
 .field-label { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
 select, textarea, input[type="url"] { border: 1px solid var(--input-line); background: var(--input-bg); color: var(--ink); border-radius: 8px; }
 select, input[type="url"] { width: 100%; padding: 8px 10px; min-height: 40px; }

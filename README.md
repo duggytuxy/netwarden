@@ -23,16 +23,16 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | Feature | What you can do with NETwarden |
 | --- | --- |
 | **Browser and platform support** | Use Chrome or Chromium 119 or later on Windows, Linux and macOS. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
-| **WatchCat toolbar** | Enable or disable protection, see the active filter mode and this tab's block count, or open settings. In 0.1.13, switching protection reloads the current accessible HTTP or HTTPS page once the setting is saved. Protection starts off. The popup and settings show the installed version. |
-| **Three navigation modes** | **External links** blocks links that change scheme, hostname or port. **All links** also blocks same-origin links. **Blocklist only** allows ordinary navigation while applying your rules and selected protections. |
+| **WatchCat toolbar** | Enable or disable protection, see the active filter mode and this tab's block count, or open settings. Switching protection reloads the current accessible HTTP or HTTPS page once the setting is saved. Protection starts off. The popup and settings show the installed version. |
+| **Three navigation modes** | In 0.1.14, settings list the modes from least to most restrictive, each with a usage example. Choose **Blocklist only** to read an article and follow its sources with your rules active, **External links** (default) to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. |
 | **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, Chromium also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
 | **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over automatic rules and the navigation mode. Blocked domains and matching imported rules also apply to direct address-bar visits. |
 | **Additional protections** | Six switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering and relative link protection start off. |
 | **Unsafe password forms** | Optionally stop a standard form from sending a password over HTTP or putting it in the URL through GET, even on HTTPS. NETwarden honors the submit button's destination and method and checks no field values. |
 | **WebSocket connections** | Optionally apply manual and imported domain rules to new WS and WSS connections. Unlisted destinations remain available for chat, live updates and other real-time features. The switch works independently of ad and tracker request blocking. |
-| **Relative link protection** | Version 0.1.13 can prevent a page or embedded frame from using another host as the base for relative links, form actions and resources. The browser enforces the policy when the document loads. |
+| **Relative link protection** | Prevent a page or embedded frame from using another host as the base for relative links, form actions and resources. The browser enforces the policy when the document loads. |
 | **Misleading links and phishing** | Detect embedded sign-in credentials, official domains disguised inside another hostname, and selected Greek or Cyrillic lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton. An optional threat feed adds domains reported for phishing or malware. |
-| **Navigation warnings** | In 0.1.13, eligible blocked visits in a regular tab show the destination hostname and matching local rules or lists. Go back, or accept the risk for one visit to the exact address when available. [How to read a warning](docs/user-guide.md#navigation-warnings) |
+| **Navigation warnings** | Eligible blocked visits in a regular tab show the destination hostname and matching local rules or lists. Go back, or accept the risk for one visit to the exact address when available. [How to read a warning](docs/user-guide.md#navigation-warnings) |
 | **Webmail reminder** | Enable protection from a dismissible prompt on recognized Gmail, Outlook, Yahoo Mail, AOL Mail, Proton Mail and Fastmail pages. Recognition uses the mailbox address locally. Enabling protection applies your rules across accessible sites. |
 | **Ad and tracker requests** | Block known ad delivery, analytics, tracking pixels and conversion requests before they load, plus recognized ad redirects and popunders on supported video sites. Built-in rules cover DoubleClick, Google Analytics, the Meta pixel and LinkedIn and Pinterest conversion tags. The same switch extends manual and imported rules to page resources. |
 | **Cosmetic filtering** | **Hide ad spaces** collapses recognized ad slots and empty containers, including placements added after load. It covers AdSense, Google Publisher Tag, AMP and Ezoic. On supported video sites it also hides inline ads and pauses their autoplay. Allow the page host or turn off this switch to restore its layout. |
@@ -76,14 +76,14 @@ Version 0.1.10 added Polish, German, Dutch and Portuguese, bringing the interfac
 
 | Language | Name in settings | Example browser locales | Available in |
 | --- | --- | --- | --- |
-| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.13 |
-| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.13 |
-| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.13 |
-| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.13 |
-| Polish | Polski | `pl-PL` | 0.1.10 through 0.1.13 |
-| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 through 0.1.13 |
-| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 through 0.1.13 |
-| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 through 0.1.13 |
+| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.14 |
+| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.14 |
+| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.14 |
+| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.14 |
+| Polish | Polski | `pl-PL` | 0.1.10 through 0.1.14 |
+| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 through 0.1.14 |
+| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 through 0.1.14 |
+| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 through 0.1.14 |
 
 Choose **Browser language** to follow Chromium automatically, or select a language under **Settings → Preferences → Interface language** and save. Regional variants share the same interface translation. Portuguese uses European Portuguese wording in the extension.
 
@@ -93,7 +93,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.13 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.13/netwarden-0.1.13.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.14 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.14/netwarden-0.1.14.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -102,18 +102,18 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.13 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.13/netwarden-0.1.13.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.14 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.14/netwarden-0.1.14.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.13.crx",
-     "external_version": "0.1.13"
+     "external_crx": "/absolute/path/to/netwarden-0.1.14.crx",
+     "external_version": "0.1.14"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.13** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.14** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 
