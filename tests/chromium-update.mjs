@@ -12,7 +12,7 @@ import { registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousFile = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.13.crx");
+const previousFile = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.14.crx");
 const currentFile = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function packageVersion(file) {
@@ -34,7 +34,7 @@ async function workerVersion(browser, extensionUrl) {
   }
 }
 
-test("a signed Chromium update preserves configured protection, imported sources and original cache expiry", {timeout: 120000}, async () => {
+test("a signed Chromium update preserves filter modes, configured protection, imported sources and original cache expiry", {timeout: 180000}, async t => {
   const temp = await mkdtemp(join(tmpdir(), "netwarden-update-"));
   const profile = join(temp, "profile");
   const previous = packageVersion(previousFile);
@@ -65,7 +65,7 @@ test("a signed Chromium update preserves configured protection, imported sources
     const {targetId} = await browser.send("Target.createTarget", {url});
     return browser.page(targetId);
   }
-  async function launch(file, version, updating = false) {
+  async function launch(profile, file, version, updating = false) {
     const id = await registerPackage(profile, file, version);
     const origin = "chrome-extension://" + id;
     const maps = hosts.map(host => "MAP " + host + " 127.0.0.1:" + server.address().port);
@@ -100,6 +100,12 @@ test("a signed Chromium update preserves configured protection, imported sources
     };
     return {id, page, options, send};
   }
+  async function closeProfile(instance) {
+    await instance.page.close();
+    await instance.options.close();
+    await browser.close();
+    browser = undefined;
+  }
   async function fetchFrom(page, url, shouldLoad) {
     const before = hits.filter(hit => hit === url).length;
     const result = await page.evaluate("fetch(" + JSON.stringify(url) +
@@ -110,7 +116,7 @@ test("a signed Chromium update preserves configured protection, imported sources
   try {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    const old = await launch(previousFile, previous);
+    const old = await launch(profile, previousFile, previous);
     const {settings: saved} = await old.send({type: "updateSettings", patch: settings});
     assert.deepEqual(saved, settings);
     for (const list of rules) await old.send({type: "importList", ...list});
@@ -131,12 +137,9 @@ test("a signed Chromium update preserves configured protection, imported sources
       assert.equal(entry?.kind, kind);
       assert.ok(entry.expiresAt > Date.now());
     }
-    await old.page.close();
-    await old.options.close();
-    await browser.close();
-    browser = undefined;
+    await closeProfile(old);
 
-    const updated = await launch(currentFile, current, true);
+    const updated = await launch(profile, currentFile, current, true);
     assert.equal(updated.id, old.id);
     assert.deepEqual((await updated.send({type: "getSettings"})).settings, {
       blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false, ...saved
@@ -158,6 +161,37 @@ test("a signed Chromium update preserves configured protection, imported sources
     ]) await fetchFrom(updated.page, url, allowed);
     const {entries} = await updated.send({type: "getAutoBlocks"});
     for (const original of recorded) assert.deepEqual(entries.find(row => row.host === original.host), original);
+    await closeProfile(updated);
+
+    for (const mode of ["untouched", "external", "all"]) {
+      await t.test("preserves the " + mode + " profile across the signed update", async scenario => {
+        scenario.after(async () => {
+          await browser?.close();
+          browser = undefined;
+        });
+        const modeProfile = join(temp, mode);
+        const old = await launch(modeProfile, previousFile, previous);
+        if (mode !== "untouched") {
+          // Saving another preference also persists an explicit choice of the old default.
+          await old.send({type: "updateSettings", patch: {mode, theme: "dark"}});
+        }
+        const before = (await old.send({type: "getSettings"})).settings;
+        const stored = await old.options.evaluate("chrome.storage.local.get('settings')");
+        if (mode !== "untouched") {
+          assert.equal(stored.settings.mode, mode);
+        } else if (previous === "0.1.14") {
+          assert.equal(before.mode, "external");
+          assert.equal(stored.settings, undefined);
+        }
+        await closeProfile(old);
+
+        const updated = await launch(modeProfile, currentFile, current, true);
+        assert.equal(updated.id, old.id);
+        assert.equal((await updated.send({type: "getSettings"})).settings.mode, before.mode);
+        await until("saved mode visible in settings", () => updated.options.evaluate(
+          "document.querySelector('input[name=mode]:checked')?.value === " + JSON.stringify(before.mode)));
+      });
+    }
   } finally {
     await browser?.close();
     server.closeAllConnections();

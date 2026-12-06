@@ -38,6 +38,7 @@ const conversionPixels = [
 ];
 const fixture = `<!doctype html><meta charset="utf-8"><title>Local inbox fixture</title>
   <a id="direct" href="${other}/cached">Direct link</a>
+  <a id="source" href="${other}/article">Article source</a>
   <a id="local" href="/local">Local</a>
   <a id="bounce" href="/bounce">Redirect</a>
   <a id="nested" href="${other}/nested"><button>External link</button></a>
@@ -211,6 +212,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     await t.test("a fresh French Chromium profile localizes the popup, settings and inbox prompt automatically", async () => {
       await enabled(false);
       assert.equal((await settings()).settings.language, "auto");
+      assert.equal((await settings()).settings.mode, "listed");
+      assert.equal(await popup.evaluate("document.querySelector('#active-mode').innerText"),
+        await popup.evaluate("NetwardenInterfaceMessages.fr.modeListed"));
       assert.match(await popup.evaluate("chrome.i18n.getUILanguage()"), /^fr(?:[-_]|$)/i);
       assert.equal(await popup.evaluate("document.documentElement.lang"), "fr");
       assert.equal(await popup.evaluate("document.querySelector('#enable').textContent"), "Activer");
@@ -239,6 +243,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         const { nodes: settingsNodes } = await localizedOptions.call("Accessibility.getFullAXTree");
         assert.ok(settingsNodes.some(n => n.role?.value === "link" && n.name?.value === donationLabel));
         assert.equal(await localizedOptions.evaluate("document.querySelector('#language').value"), "auto");
+        assert.equal(await localizedOptions.evaluate("document.querySelector('input[name=mode]:checked').value"), "listed");
         assert.equal(await localizedOptions.evaluate("document.querySelector('h1').textContent"),
           await localizedOptions.evaluate("NetwardenInterfaceMessages.fr.settingsTitle"));
         const title = await popup.evaluate("NetwardenPageMessages.fr.webmailTitle");
@@ -274,10 +279,27 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       assert.equal(await page.evaluate("performance.timeOrigin"), inboxDocument);
     });
 
+    await t.test("the initial mode allows an external link until its destination is listed", async () => {
+      await page.click("#source");
+      await until("ordinary external article opens", () => page.evaluate("location.href === " + JSON.stringify(other + "/article")));
+      assert.equal(count("/article"), 1);
+      await set({ blocklist: ["destination.test"] });
+      try {
+        await goInbox();
+        await page.click("#source");
+        await until("blocklisted article shows a notice", () => page.evaluate("!!" + notice("blocked")));
+        assert.equal(await page.evaluate("location.href"), inbox);
+        assert.equal(count("/article"), 1);
+      } finally {
+        await set({ blocklist: [] });
+      }
+    });
+
     await t.test("toolbar changes reload only the selected HTTP or HTTPS tab", () =>
       testToolbarReload(browser, popup, open, targets, extensionUrl, set, site));
 
     await t.test("external nested links and form submissions stop before leaving the inbox", async () => {
+      await set({ mode: "external" });
       for (const selector of ["#nested button", "#submit"]) {
         await goInbox();
         await page.click(selector);

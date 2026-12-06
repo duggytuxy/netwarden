@@ -9,7 +9,7 @@
 
   function defaults() {
     return {
-      enabled: false, mode: "external", allowlist: [], blocklist: [],
+      enabled: false, mode: "listed", allowlist: [], blocklist: [],
       webmailPrompt: true, language: "auto", theme: "auto",
       blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
       blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false
@@ -48,6 +48,7 @@
     raw = raw || {};
     return {
       enabled: raw.enabled === true,
+      // Existing profiles without a stored mode used External links through 0.1.14.
       mode: modes.includes(raw.mode) ? raw.mode : "external",
       allowlist: normalizeList(raw.allowlist),
       blocklist: normalizeList(raw.blocklist),

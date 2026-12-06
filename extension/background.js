@@ -16,6 +16,7 @@ const allResources = ["main_frame", ...subresources];
 const navigationOnly = ["main_frame"];
 let queue = Promise.resolve();
 let state;
+let freshInstallPending = false;
 let playerMatches;
 const playerHosts = ["m.youtube.com", "www.youtube.com", "youtube.com"];
 const pendingPlayerTabs = new Map();
@@ -180,10 +181,13 @@ async function load() {
     dnr.getSessionRules({ ruleIds: coreIds }),
     store.snapshot()
   ]);
-  const settings = policy.normalizeSettings(catalog.rollback ?? local.settings);
+  const stored = catalog.rollback ?? local.settings;
+  const initializeSettings = freshInstallPending && stored === undefined;
+  const settings = initializeSettings ? policy.defaults() : policy.normalizeSettings(stored);
   const migrated = catalog.entries.filter(NetwardenFeedRefresh.migrate);
   if (migrated.length) await store.updateEntries(migrated);
-  if (catalog.rollback) await chrome.storage.local.set({ settings });
+  if (initializeSettings || catalog.rollback) await chrome.storage.local.set({ settings });
+  freshInstallPending = false;
   const initiators = settings.enabled ? session.initiators || [] : [];
   const rules = rulesFor(settings, initiators, catalog);
   automaticBlocks.resetRuleCache();
@@ -694,6 +698,7 @@ async function restoreOpenDocuments() {
 }
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "install") freshInstallPending = true;
   reconcile();
   if (reason === "install" || reason === "update") {
     void restoreOpenDocuments().catch(() => { /* The browser may already be shutting down. */ });
