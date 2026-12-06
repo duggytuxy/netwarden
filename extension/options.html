@@ -119,6 +119,10 @@
                 <input type="checkbox" role="switch" name="blockWebSockets" id="blockWebSockets" aria-labelledby="socket-switch-label" aria-describedby="socket-switch-help">
                 <span><strong id="socket-switch-label" data-i18n="blockWebSockets">Filter WebSocket connections</strong><small id="socket-switch-help" data-i18n="blockWebSocketsHelp">Apply manual and imported domain rules when a site opens a WebSocket connection.</small></span>
               </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="restrictBaseUri" id="restrictBaseUri" aria-labelledby="base-uri-switch-label" aria-describedby="base-uri-switch-help">
+                <span><strong id="base-uri-switch-label" data-i18n="restrictBaseUri">Prevent relative link hijacking</strong><small id="base-uri-switch-help" data-i18n="restrictBaseUriHelp">Stop pages from using another site as the base for relative links and form actions. Reload open pages to apply changes.</small></span>
+              </label>
             </div>
           </section>
           <section class="panel domains-panel" aria-labelledby="rules-title">

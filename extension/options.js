@@ -8,7 +8,7 @@
   const status = document.getElementById("save-status");
   const loadStatus = document.getElementById("load-status");
   const chip = document.getElementById("state-chip");
-  const toggles = ["webmailPrompt", "blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords", "blockWebSockets"];
+  const toggles = ["webmailPrompt", "blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords", "blockWebSockets", "restrictBaseUri"];
   const fields = ["mode", "allowlist", "blocklist", "language", "theme", ...toggles];
   const lists = ["allowlist", "blocklist"];
   let stored;

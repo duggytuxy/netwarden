@@ -21,30 +21,35 @@ globalThis.NetwardenThreats = (() => {
 
   function idnDomains() {
     if (lookalikes) return lookalikes;
-    lookalikes = new Set();
-    function addVariants(domain, start, remaining) {
+    lookalikes = new Map();
+    function addVariants(domain, original, start, remaining) {
       for (let i = start, end = domain.indexOf("."); i < end; i++) {
         for (const alternate of confusables[domain[i]] || "") {
           const mixed = domain.slice(0, i) + alternate + domain.slice(i + 1);
-          lookalikes.add(new URL("https://" + mixed).hostname);
-          if (remaining > 1) addVariants(mixed, i + 1, remaining - 1);
+          lookalikes.set(new URL("https://" + mixed).hostname, original);
+          if (remaining > 1) addVariants(mixed, original, i + 1, remaining - 1);
         }
       }
     }
-    for (const domain of official) addVariants(domain, 0, 2);
+    for (const domain of official) addVariants(domain, domain, 0, 2);
     return lookalikes;
   }
 
-  function isLookalike(hostname) {
+  function misleadingBrand(hostname) {
     const host = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
     if (host.includes("xn--")) {
       // Configured brands have one label before the public suffix.
       const suffix = host.lastIndexOf(".");
       const start = host.lastIndexOf(".", suffix - 1) + 1;
-      if (host.startsWith("xn--", start) && suffixes.has(host.slice(suffix + 1)) &&
-          idnDomains().has(host.slice(start))) return true;
+      if (host.startsWith("xn--", start) && suffixes.has(host.slice(suffix + 1))) {
+        const domain = idnDomains().get(host.slice(start));
+        if (domain) return {kind: "lookalike", ruleId: 57, domain};
+      }
     }
-    return embeddedHost.test(host) && !official.some(domain => host.endsWith("." + domain));
+    const match = embeddedHost.exec(host);
+    if (match && !official.some(domain => host.endsWith("." + domain))) {
+      return {kind: "embeddedBrand", ruleId: 56, domain: match[2]};
+    }
   }
 
   function rules(allowlist = [], priority) {
@@ -54,9 +59,9 @@ globalThis.NetwardenThreats = (() => {
       { id: 56, priority, action: {type: "block"}, condition: { ...base, regexFilter: embeddedUrl, isUrlFilterCaseSensitive: true,
         excludedRequestDomains: [...new Set([...official, ...allowlist])] } },
       { id: 57, priority, action: {type: "block"}, condition: { ...base, ...excluded,
-        requestDomains: [...idnDomains()], regexFilter: "^https?://" } }
+        requestDomains: [...idnDomains().keys()], regexFilter: "^https?://" } }
     ];
   }
 
-  return Object.freeze({isLookalike, rules});
+  return Object.freeze({isLookalike: hostname => Boolean(misleadingBrand(hostname)), misleadingBrand, rules});
 })();

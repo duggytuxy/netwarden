@@ -31,12 +31,20 @@
     feedback.textContent = NetwardenI18n.t(language, "updateError");
   }
 
+  async function selectedTab() {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!Number.isInteger(tab?.id) || tab.id < 0 || tab.pendingUrl || !/^https?:\/\//.test(tab.url)) return;
+    return { tabId: tab.id, windowId: tab.windowId, url: tab.url };
+  }
+
   async function setEnabled(enabled) {
+    if (busy) return;
     busy = true;
     enable.disabled = disable.disabled = true;
     feedback.textContent = "";
     try {
-      const settings = await ui.send({ type: "updateSettings", patch: { enabled } });
+      const target = await selectedTab().catch(() => undefined);
+      const settings = await ui.send({ type: "setPopupProtection", enabled, target });
       busy = false;
       display(settings);
     } catch {

@@ -101,6 +101,17 @@ test("direct navigation enforces explicit blocks while link modes require a regi
   assert.equal(await match("https://same.co.uk/path", {type: "main_frame", initiator: "https://other.co.uk"}), null);
 });
 
+test("document header changes supply no block evidence and preserve feed attribution", async () => {
+  const {match, state, first} = setup();
+  state.rules.push({id: 6, priority: 11, action: {type: "modifyHeaders", responseHeaders: [
+    {header: "content-security-policy", operation: "append", value: "base-uri 'self'"}
+  ]}, condition: {resourceTypes: ["main_frame", "sub_frame"], regexFilter: "^https?://"}});
+  for (const type of ["main_frame", "sub_frame"]) {
+    assert.equal(await match("https://ordinary.example/", {type, initiator: undefined}), null);
+    assert.equal(await match("https://feed.test/", {type, initiator: undefined}), first[0].id);
+  }
+});
+
 test("YouTube mid-roll requests match only the dedicated endpoint", async () => {
   const {match} = setup();
   const request = {type: "xmlhttprequest", initiator: "https://www.youtube.com"};
@@ -236,13 +247,14 @@ test("feed evidence enforces per-source exclusions, exact URLs, method and curre
   assert.equal(reads(), 2);
 });
 
-test("long URL hosts retain eligible suffixes and exact URL matching ignores fragments", async () => {
+test("long URL hosts retain eligible suffixes and exact navigation rules see fragments", async () => {
   const {match, first} = setup();
   const prefix = "a.".repeat(2048);
   assert.equal(await match("https://" + prefix + "feed.test/a"), first[0].id);
   assert.equal(await match("https://" + prefix + "safe.feed.test/a"), null);
   assert.equal(await match("https://url.test/Exact?x=Yes#"), first[1].id);
   assert.equal(await match("https://url.test/Exact?x=Yes#section"), first[1].id);
+  assert.equal(await match("https://url.test/Exact?x=Yes#section", {type: "main_frame", initiator: ""}), null);
   assert.equal(await match("https://url.test/Exact?x=Yes%23section"), null);
 });
 

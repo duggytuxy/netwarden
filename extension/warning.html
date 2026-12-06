@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>NETwarden</title>
+  <link rel="icon" href="icons/warden.svg">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="warning.css">
+  <script defer src="locale-data.js"></script>
+  <script defer src="locales/interface.js"></script>
+  <script defer src="locales/warning.js"></script>
+  <script defer src="i18n.js"></script>
+  <script defer src="ui.js"></script>
+  <script defer src="warning.js"></script>
+</head>
+<body class="warning-page">
+  <main class="warning-shell">
+    <header class="warning-brand">
+      <img src="icons/manager.svg" width="36" height="36" alt="">
+      <span class="wordmark" role="img" aria-label="NETwarden"></span>
+      <span class="warning-version" data-i18n="installedVersion"></span>
+    </header>
+    <article class="warning-card" aria-labelledby="warning-title">
+      <div class="warning-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m10.3 4.6-8 14a2 2 0 0 0 1.7 3h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.7m0 3v.1"/></svg>
+      </div>
+      <h1 id="warning-title" data-i18n="loading">Loading…</h1>
+      <p id="warning-summary" class="warning-intro"></p>
+      <div id="warning-details" hidden>
+        <div class="warning-destination">
+          <span data-i18n="warningDestination">Requested destination</span>
+          <bdi id="warning-host" dir="ltr"></bdi>
+        </div>
+        <h2 data-i18n="warningEvidence">Matching rules and lists</h2>
+        <ul id="evidence-list"></ul>
+      </div>
+      <footer class="warning-footer" hidden>
+        <div class="warning-actions">
+          <button type="button" class="button" id="warning-back">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3m4-4L3 8l4 4"/></svg>
+            <span data-i18n="warningBack">Go back</span>
+          </button>
+          <button type="button" class="secondary-button" id="warning-continue" hidden data-i18n="warningContinue">Accept the risk and continue</button>
+        </div>
+        <p id="warning-scope" hidden data-i18n="warningScope">Continuing allows one visit to this address in this tab.</p>
+        <p id="warning-feedback" role="status" aria-live="polite"></p>
+      </footer>
+    </article>
+  </main>
+</body>
+</html>

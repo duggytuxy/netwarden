@@ -6,7 +6,7 @@ const { webcrypto } = require("node:crypto");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const files = Object.fromEntries(["background.js", "threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
+const files = Object.fromEntries(["background.js", "threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "auto-blocks.js", "request-matcher.js", "warning-broker.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
   name => [name, readFileSync(path.join(__dirname, "../extension", name), "utf8")]
 ));
 
@@ -352,6 +352,77 @@ test("failed DNR or preference writes preserve the previous setting and its netw
   assert.equal((await send(popup, patch({ enabled: false }))).settings.enabled, false);
 });
 
+function popupReloadFixture() {
+  const instance = worker();
+  const { chrome, data } = instance;
+  const target = { tabId: 8, windowId: 2, url: "https://mail.test/inbox" };
+  const tab = { id: target.tabId, windowId: target.windowId, url: target.url, active: true };
+  const document = { id: "current-document", visible: true, accessible: true };
+  const reloads = [];
+  chrome.tabs.query = async query => {
+    if (!query.active || !query.lastFocusedWindow) return [];
+    return tab.active && query.windowId === tab.windowId ? [tab] : [];
+  };
+  chrome.scripting.executeScript = async ({target: frames, func, args}) => {
+    if (!document.accessible || frames.tabId !== tab.id || (frames.documentIds && !frames.documentIds.includes(document.id))) {
+      throw new Error("Document unavailable");
+    }
+    const window = {};
+    window.top = window;
+    const result = vm.runInNewContext("(" + func.toString() + ")(...args)", {
+      args, window, document: { visibilityState: document.visible ? "visible" : "hidden" }, location: { href: tab.url }
+    });
+    return [{ documentId: document.id, frameId: 0, result }];
+  };
+  chrome.tabs.reload = async id => { reloads.push({ id, enabled: data.local.settings.enabled }); };
+  const toggle = enabled => ({ type: "setPopupProtection", enabled, target });
+  return { ...instance, document, tab, reloads, toggle };
+}
+
+test("only a committed toolbar switch reloads the clicked document", async () => {
+  const { send, failures, toggle, reloads } = popupReloadFixture();
+  assert.equal((await send(options, toggle(true))).error, "notAllowed");
+  assert.equal((await send(website, toggle(true))).error, "notAllowed");
+  assert.equal((await send(popup, toggle(true))).settings.enabled, true);
+  assert.equal((await send(popup, toggle(true))).settings.enabled, true);
+  failures.local = true;
+  assert.equal((await send(popup, toggle(false))).error, "storageError");
+  assert.equal((await send(popup, toggle(false))).settings.enabled, false);
+  await send(options, patch({ enabled: true }));
+  await send(popup, patch({ enabled: false }));
+  await send({ ...popup, tab: { id: 11 } }, toggle(true));
+  await send({ ...popup, tab: { id: 11 } }, toggle(false));
+  await send(webmail, enable);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reloads, [{ id: 8, enabled: true }, { id: 8, enabled: false }]);
+});
+
+test("a toolbar switch survives a closed, replaced, restricted or background page", async () => {
+  for (const afterCommit of [
+    ({ tab }) => { tab.id++; },
+    ({ tab }) => { tab.active = false; },
+    ({ tab }) => { tab.windowId++; },
+    ({ tab }) => { tab.url += "#draft"; },
+    ({ tab }) => { tab.pendingUrl = "https://another.test/"; },
+    ({ tab }) => { tab.url = "chrome://settings/"; },
+    ({ document }) => { document.id = "same-url-replacement"; },
+    ({ document }) => { document.visible = false; },
+    ({ document }) => { document.accessible = false; }
+  ]) {
+    const fixture = popupReloadFixture();
+    const save = fixture.chrome.storage.local.set;
+    fixture.chrome.storage.local.set = async value => { await save(value); afterCommit(fixture); };
+    assert.equal((await fixture.send(popup, fixture.toggle(true))).settings.enabled, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(fixture.reloads, []);
+  }
+  const fixture = popupReloadFixture();
+  fixture.chrome.tabs.reload = async () => { throw new Error("Tab closed"); };
+  assert.equal((await fixture.send(popup, fixture.toggle(true))).settings.enabled, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await fixture.send(popup, get)).settings.enabled, true);
+});
+
 test("worker startup repairs stale rules and external preference changes reconcile", async () => {
   const first = worker();
   await first.send(popup, patch({ enabled: true }));
@@ -649,6 +720,74 @@ test("first-load resource rules and manual overrides work before source registra
   assert.equal(rule(5), undefined);
 });
 
+test("document base protection follows its own opt-in, destination allowlist and worker recovery", async () => {
+  const {send, data, failures, counts} = worker();
+  const rule = () => data.rules.find(item => item.id === 6);
+  assert.equal((await send(options, patch({restrictBaseUri: true}))).ok, true);
+  assert.deepEqual(data.rules, []);
+  await send(options, patch({enabled: true, mode: "listed", blockDeceptive: false, blockResources: false}));
+  assert.deepEqual(data.rules.map(item => item.id), [6]);
+  assert.deepEqual(rule().condition, {regexFilter: "^https?://", resourceTypes: ["main_frame", "sub_frame"]});
+  assert.deepEqual(rule().action, {type: "modifyHeaders", responseHeaders: [
+    {header: "content-security-policy", operation: "append", value: "base-uri 'self'"}
+  ]});
+
+  await send(options, importList("Feed", fixture));
+  await send(options, patch({blockResources: true, blockWebSockets: true, allowlist: ["Trusted.Test."]}));
+  assert.deepEqual(rule().condition.excludedRequestDomains, ["trusted.test"]);
+  assert.ok(rule().priority > data.rules.find(item => item.id === 5).priority);
+  const unchanged = structuredClone(data.rules.filter(item => item.id !== 6));
+  const reads = counts.payloadReads;
+  for (const failure of ["rules", "local"]) {
+    failures[failure] = true;
+    assert.equal((await send(options, patch({restrictBaseUri: false}))).error, "storageError");
+    assert.equal(data.local.settings.restrictBaseUri, true);
+    assert.deepEqual(rule().condition.excludedRequestDomains, ["trusted.test"]);
+  }
+  assert.equal((await send(options, patch({restrictBaseUri: false}))).ok, true);
+  assert.deepEqual(data.rules, unchanged);
+  assert.equal(counts.payloadReads, reads);
+  await send(options, patch({restrictBaseUri: true}));
+  data.rules = data.rules.filter(item => item.id !== 6);
+  const resumed = worker(data);
+  await resumed.send(options, get);
+  assert.deepEqual(rule().condition.excludedRequestDomains, ["trusted.test"]);
+  assert.equal(resumed.counts.payloadReads, 0);
+  delete data.local.settings.restrictBaseUri;
+  const olderProfile = worker(data);
+  assert.equal((await olderProfile.send(options, get)).settings.restrictBaseUri, false);
+  assert.equal(rule(), undefined);
+  assert.equal(olderProfile.counts.payloadReads, 0);
+});
+
+test("a full legacy catalog stays transferable and the document rule reserves one slot when selected", async () => {
+  const {send, data, chrome} = worker();
+  const dnr = chrome.declarativeNetRequest;
+  const token = "6f6cbafa-09ff-46cd-957d-12b117520265";
+  const exportBackup = {type: "exportBackup", token}, restore = {type: "restoreBackup", token};
+  dnr.MAX_NUMBER_OF_SESSION_RULES = 8;
+  await send(options, importList("Feed", fixture));
+  assert.equal((await send(options, patch({enabled: true, restrictBaseUri: true}))).ok, true);
+  await send(options, exportBackup);
+  const extended = data.transfer.blob;
+  await send(options, patch({restrictBaseUri: false}));
+  await send(options, exportBackup);
+  const legacy = data.transfer.blob;
+  dnr.MAX_NUMBER_OF_SESSION_RULES = 7;
+  data.transfer = {token, blob: extended};
+  assert.equal((await send(options, restore)).error, "ruleLimit");
+  assert.equal((await send(options, patch({restrictBaseUri: true}))).error, "ruleLimit");
+  assert.equal(data.local.settings.restrictBaseUri, false);
+  assert.equal(data.rules.some(item => item.id === 6), false);
+  data.transfer = {token, blob: legacy};
+  assert.equal((await send(options, restore)).ok, true);
+  assert.equal(data.feeds.get("Feed").entry.ids.length, 2);
+  await send(options, removeList("Feed"));
+  await send(options, patch({enabled: false, restrictBaseUri: true}));
+  assert.equal((await send(options, importList("Feed", fixture))).error, "ruleLimit");
+  assert.equal((await send(options, importList("Feed", "example.test"))).ok, true);
+});
+
 test("WebSocket scopes reuse domain rule IDs across toggles, worker wakes and failed settings writes", async () => {
   const {send, data, failures, chrome} = worker();
   await send(options, importList("Feed", fixture));
@@ -753,7 +892,7 @@ test("backups restore saved settings and effective rules per source without tran
   const text = await exported.text();
   assert.doesNotMatch(text, /private-history|badge\.4|fingerprint|ruleId/);
   const records = text.trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false}, saved);
+  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false}, saved);
   assert.deepEqual(records[1].exceptions, ["safe.filter.test"]);
   const old = await send(popup, patch({enabled: false, language: "it", theme: "light"}));
   await send(options, removeList("First"));

@@ -15,6 +15,9 @@ import { respondYouTubePlayerData, testYouTubePlayerData } from "./helpers/youtu
 import { testYouTubeSponsorChapters } from "./helpers/youtube-chapters.mjs";
 import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { testPasswordForms } from "./helpers/password-forms.mjs";
+import { respondBaseUri, testBaseUri } from "./helpers/base-uri.mjs";
+import { testToolbarReload } from "./helpers/toolbar-reload.mjs";
+import { testWarningNavigation } from "./helpers/warning-navigation.mjs";
 import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./helpers/websocket-filtering.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
@@ -63,6 +66,7 @@ async function localServer(temp) {
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     hits.push({ host: req.headers.host, path: req.url });
+    if (respondBaseUri(req, res)) return;
     if (subscription.respond(req, res)) return;
     if (respondYouTubePlayerData(req, res)) return;
     if (req.url.startsWith("/preset-probe/")) {
@@ -146,7 +150,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const site = await localServer(temp);
     server = site.server;
     sockets = await startWebSocketFixture(server);
-    const maps = ["mail.google.com", "destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    const maps = ["mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "m.youtube.com", "www.youtube-nocookie.com", "media.googlevideo.com", doubleIdnFixture, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
@@ -255,6 +259,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await page.click("#nested button");
       await until("unfiltered link request", () => count("/nested") === 1);
       await goInbox();
+      const inboxDocument = await page.evaluate("performance.timeOrigin");
       await until("the trusted enable control", async () => {
         const { nodes } = await page.call("Accessibility.getFullAXTree");
         const button = nodes.find(n => n.role?.value === "button" && n.name?.value === "Enable");
@@ -266,7 +271,11 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       });
       await enabled(true);
       assert.equal((await settings()).settings.enabled, true);
+      assert.equal(await page.evaluate("performance.timeOrigin"), inboxDocument);
     });
+
+    await t.test("toolbar changes reload only the selected HTTP or HTTPS tab", () =>
+      testToolbarReload(browser, popup, open, targets, extensionUrl, set, site));
 
     await t.test("external nested links and form submissions stop before leaving the inbox", async () => {
       for (const selector of ["#nested button", "#submit"]) {
@@ -350,9 +359,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`);
     }
 
-    await t.test("five accessible protection switches persist independently with keyboard and pointer input", async () => {
+    await t.test("accessible protection switches persist independently with keyboard and pointer input", async () => {
       const expected = {blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
-        blockUnsafePasswords: false, blockWebSockets: false};
+        blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false};
       const ids = Object.keys(expected);
       const readSwitches = () => options.evaluate(
         JSON.stringify(ids) + ".map(id => document.getElementById(id).checked)");
@@ -418,6 +427,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     const listRecords = () => options.evaluate("chrome.runtime.sendMessage({type:'getLists'}).then(r => r.lists)");
+    await t.test("a blocked navigation identifies matching lists and allows one visit in the warning tab", () =>
+      testWarningNavigation(open, options, set, site, extensionUrl, targets));
+
     await t.test("direct navigation enforces manual domains and exact imported URLs", async () => {
       const exact = other + "/direct-exact?item=1";
       const nearby = other + "/direct-exact?item=2";
@@ -489,6 +501,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     await t.test("linked files update hourly and reconnect after transfer", () => testLinkedFiles(options));
     await t.test("password form submissions follow the transport, method and destination exceptions",
       () => testPasswordForms(open, set, site, settings));
+    await t.test("document and frame base URI policies preserve relative links, forms and server restrictions",
+      () => testBaseUri(open, set, settings, site));
     await t.test("native WebSocket filtering applies domain rules and preserves ordinary connections",
       () => testWebSocketFiltering(options, set, open, sockets));
     await t.test("hourly HTTPS subscriptions refresh native blocks and retain valid rules on failure",
@@ -511,8 +525,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         return slot.offsetHeight;
       })()`), 0);
       await page.click("#userinfo");
-      await until("embedded-username link intercepted", () => page.evaluate("!!" + notice("blocked")));
-      assert.equal(await page.evaluate("location.href"), url);
+      await until("credential warning without a continuation", () => page.evaluate(
+        "document.querySelector('#warning-host')?.textContent === 'destination.test' && " +
+        "document.querySelector('.warning-rule')?.textContent.includes('52') && document.querySelector('#warning-continue').hidden"));
+      assert.ok(!(await page.evaluate("document.body.innerText")).includes("inbox.example"));
+      await page.click("#warning-back");
+      await until("return to the original layout", () => page.evaluate("location.href === " + JSON.stringify(url)));
       await set({ cosmeticFiltering: false, blockResources: false });
       await until("restored ad wrapper", () => page.evaluate("document.querySelector('.ad-wrapper').offsetHeight === 180"));
       await page.call("Page.reload");
@@ -604,7 +622,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await set({ enabled: true });
     });
 
-    await t.test("confirmed imported hosts stop repeat links locally and respect a removed list", async () => {
+    await t.test("confirmed imported hosts show the source for repeat links and respect a removed list", async () => {
       await set({ enabled: true, mode: "listed", blockResources: true, allowlist: [], blocklist: [] });
       const manage = message => options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(message) + ")");
       assert.equal((await manage({ type: "importList", name: "domain-cache.txt", text: "destination.test\n" })).ok, true);
@@ -613,10 +631,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await until("verified early block entry", () => options.evaluate(
         "chrome.storage.local.get('autoNavigation').then(v=>v.autoNavigation?.hosts.some(x=>x.host==='destination.test'))"));
       await page.click("#direct");
-      await until("in-page block from the imported host cache", () => page.evaluate("!!" + notice("blocked")));
-      assert.equal(await page.evaluate("location.href"), inbox);
+      await until("warning for the cached host", () => page.evaluate(
+        "document.querySelector('#evidence-list')?.innerText.includes('domain-cache.txt')"));
       assert.equal(count("/cache-seed"), 0);
       assert.equal(count("/cached"), 0);
+      await page.click("#warning-back");
+      await atInbox();
       await manage({ type: "removeList", name: "domain-cache.txt" });
       await page.click("#direct");
       await until("released link after removing the source", () => count("/cached") === 1);
@@ -797,6 +817,10 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         const denied = await page.call("Page.navigate", {url});
         assert.equal(denied.errorText, "net::ERR_BLOCKED_BY_CLIENT");
         assert.equal(reached(), false);
+        const rule = host === embeddedFixture ? "56" : "57";
+        await until("warning for built-in rule " + rule, () => page.evaluate(
+          "document.querySelector('#warning-host')?.textContent === " + JSON.stringify(host) +
+          " && document.querySelector('.warning-rule')?.textContent.includes(" + JSON.stringify(rule) + ")"));
         await until("cached deceptive destination", async () =>
           (await recent()).entries.some(entry => entry.host === host && entry.kind === "deceptive"));
         await set({allowlist: [host]});
