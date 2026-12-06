@@ -8,7 +8,6 @@
 [![Plumber Score](https://score.getplumber.io/github.com/duggytuxy/netwarden.svg)](https://score.getplumber.io/github.com/duggytuxy/netwarden)
 [![Plumber pipeline on main](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml?query=branch%3Amain)
 [![CI on main](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml?query=branch%3Amain)
-[![RepoGrade](https://www.repo-grade.com/api/badge/duggytuxy/netwarden)](https://www.repo-grade.com/report/duggytuxy/netwarden)
 
 NETwarden is a mini firewall for Chrome, Chromium and compatible desktop browsers on Windows, Linux and macOS. It uses Manifest V3 to stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. [Interface languages](#interface-languages)
 
