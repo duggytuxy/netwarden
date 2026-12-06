@@ -79,8 +79,10 @@ globalThis.NetwardenRequestMatcher = (() => {
 
   function coreFor(rules) {
     if (lastCore !== rules) {
-      // The catalog marker can only exempt non-HTTP requests. This observer handles HTTP(S).
-      coreMatchers = rules.filter(rule => rule.id > 0 && rule.id !== 4 && rule.id < 100)
+      // Only block and allow rules can explain a blocked HTTP(S) request.
+      // The catalog marker (4) only exempts non-HTTP requests.
+      coreMatchers = rules.filter(rule => rule.id > 0 && rule.id !== 4 && rule.id < 100 &&
+        (rule.action.type === "block" || rule.action.type === "allow"))
         .map(rule => ({rule, matches: compileCore(rule)}))
         .sort((a, b) => b.rule.priority - a.rule.priority ||
           Number(b.rule.action.type === "allow") - Number(a.rule.action.type === "allow"));
@@ -108,7 +110,7 @@ globalThis.NetwardenRequestMatcher = (() => {
         for (const domain of c.requestDomains) addCandidate(domains, domain, candidate);
       } else if (Object.keys(c).every(key => exactKeys.has(key)) && c.isUrlFilterCaseSensitive === true &&
                  typeof c.urlFilter === "string" && c.urlFilter.startsWith("|") && c.urlFilter.endsWith("|")) {
-        urls.set(c.urlFilter.slice(1, -1), rule.id);
+        addCandidate(urls, c.urlFilter.slice(1, -1), rule.id);
       }
     }
     return {domains, urls};
@@ -134,7 +136,47 @@ globalThis.NetwardenRequestMatcher = (() => {
         if (id !== null) return id;
       }
     }
-    return index.urls.get(url.href) ?? null;
+    const exact = index.urls.get(url.href);
+    return (Array.isArray(exact) ? exact[0] : exact) ?? null;
+  }
+
+  async function indexedFeeds(version, readFeeds) {
+    if (indexedVersion !== version || !feedIndex) {
+      indexedVersion = version;
+      feedIndex = readFeeds().then(indexFeeds);
+    }
+    const pending = feedIndex;
+    try {
+      return await pending;
+    } catch (error) {
+      if (feedIndex === pending) feedIndex = undefined;
+      throw error;
+    }
+  }
+
+  // Every matching source can explain a warning. Respect each chunk's own
+  // exclusions and retain exact URL matches separately from domain evidence.
+  async function navigationEvidence(url, catalog, readFeeds) {
+    if (!catalog.entries.length) return [];
+    const index = await indexedFeeds(catalog.version, readFeeds);
+    const suffixes = hostSuffixes(url.hostname);
+    const result = new Map();
+    for (const domain of suffixes) {
+      const found = index.domains.get(domain);
+      if (found === undefined) continue;
+      for (const candidate of Array.isArray(found) ? found : [found]) {
+        if (matchingCandidate(candidate, suffixes, "get") !== null && !result.has(candidate.id)) {
+          result.set(candidate.id, {ruleId: candidate.id, domain});
+        }
+      }
+    }
+    // Chromium evaluates an anchored main-frame urlFilter against the
+    // navigation URL, including any fragment available to the browser.
+    const exact = index.urls.get(url.href);
+    if (exact !== undefined) {
+      for (const ruleId of Array.isArray(exact) ? exact : [exact]) result.set(ruleId, {ruleId, exact: true});
+    }
+    return [...result.values()];
   }
 
   function clear() {
@@ -154,7 +196,7 @@ globalThis.NetwardenRequestMatcher = (() => {
       if (details.initiator && details.initiator !== "null") initiator = new URL(details.initiator).hostname;
     } catch { return null; }
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    if (url.href.includes("#")) url.hash = "";
+    if (details.type !== "main_frame" && url.href.includes("#")) url.hash = "";
     // DNR treats trailing DNS dots differently across URL and domain conditions.
     // Leave those uncommon errors unattributed.
     const host = url.hostname;
@@ -166,7 +208,6 @@ globalThis.NetwardenRequestMatcher = (() => {
     for (const {rule, matches} of coreFor(current.rules)) {
       if (!matches(details, url, requestSuffixes, initiatorSuffixes)) continue;
       if (rule.action.type === "allow") return null;
-      if (rule.action.type !== "block") continue;
       if (rule.priority >= 2) return rule.id;
       navigationMode = rule.id;
       break;
@@ -174,22 +215,11 @@ globalThis.NetwardenRequestMatcher = (() => {
     const {catalog, settings} = current;
     if (!catalog.entries.length || (details.type !== "main_frame" &&
         !(settings.blockResources && NetwardenProtectionRules.resourceTypes.includes(details.type)))) return navigationMode;
-    if (indexedVersion !== catalog.version || !feedIndex) {
-      indexedVersion = catalog.version;
-      feedIndex = readFeeds().then(indexFeeds);
-    }
-    const pending = feedIndex;
-    let index;
-    try {
-      index = await pending;
-    } catch (error) {
-      if (feedIndex === pending) feedIndex = undefined;
-      throw error;
-    }
+    const index = await indexedFeeds(catalog.version, readFeeds);
     const raw = details.method?.toLowerCase();
     const method = raw && (knownMethods.has(raw) ? raw : "other");
     return matchFeed(index, url, requestSuffixes, method) ?? navigationMode;
   }
 
-  return Object.freeze({match, clear});
+  return Object.freeze({match, navigationEvidence, clear});
 })();

@@ -7,6 +7,8 @@ globalThis.NetwardenSettingsBackup = (() => {
   const format = "netwarden-settings";
   const legacySettingsKeys = ["enabled", "mode", "allowlist", "blocklist", "webmailPrompt", "language", "theme",
     "blockResources", "blockDeceptive", "cosmeticFiltering"];
+  const version3Keys = [...legacySettingsKeys, "blockUnsafePasswords", "blockWebSockets"];
+  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, [...version3Keys, "restrictBaseUri"]];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -34,9 +36,11 @@ globalThis.NetwardenSettingsBackup = (() => {
       parts.push(part);
     }
     // Keep exports readable by earlier versions when the new protections are off.
-    const {blockUnsafePasswords, blockWebSockets, ...legacySettings} = settings;
-    const extended = blockUnsafePasswords || blockWebSockets;
-    add({format, version: extended ? 3 : 2, settings: extended ? settings : legacySettings, sources: entries.length});
+    let version = 2;
+    if (settings.blockUnsafePasswords || settings.blockWebSockets) version = 3;
+    if (settings.restrictBaseUri) version = 4;
+    const saved = Object.fromEntries(settingsKeys[version].map(key => [key, settings[key]]));
+    add({format, version, settings: saved, sources: entries.length});
     for (const {summary, source} of entries) {
       const domains = [], exceptions = new Set(), urls = [];
       for (const {condition} of await read(summary.name)) {
@@ -87,16 +91,18 @@ globalThis.NetwardenSettingsBackup = (() => {
     }
   }
 
-  async function decode(file, capacity) {
-    let header;
+  async function decode(file, feedCapacity) {
+    let header, capacity;
     const sources = [], names = new Set(), occupied = new Set();
     for await (const row of records(file)) {
       if (!header) {
         if (!hasKeys(row, ["format", "version", "settings", "sources"]) || row.format !== format ||
-            ![1, 2, 3].includes(row.version) || !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
-            !hasKeys(row.settings, row.version < 3 ? legacySettingsKeys : Object.keys(NetwardenPolicy.defaults())) ||
+            !Number.isInteger(row.version) || row.version < 1 || row.version >= settingsKeys.length ||
+            !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
+            !hasKeys(row.settings, settingsKeys[row.version]) ||
             !NetwardenPolicy.validPatch(row.settings)) invalid();
         header = row;
+        capacity = feedCapacity(row.settings);
         continue;
       }
       const fields = ["name", "domains", "exceptions", "urls", "counts"];

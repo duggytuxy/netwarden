@@ -217,6 +217,9 @@ test("reports only a canonical host for genuine deceptive native destinations", 
   p.change({ allowlist: ["xn--bcher-kva.test"], blocklist: [] });
   assert.equal(p.activate("click", [link], click).stopped, false);
   const reports = p.payloads.filter(x => x.type === "blockedInteraction").map(x => ({ ...x }));
+  for (const warning of p.payloads.filter(x => x.type === "openLinkWarning")) {
+    assert.equal(warning.target, "https://redacted@xn--bcher-kva.test/");
+  }
   assert.deepEqual(reports, [
     { type: "blockedInteraction", deceptiveHost: "xn--bcher-kva.test" },
     { type: "blockedInteraction", deceptiveHost: "xn--bcher-kva.test" },
@@ -245,7 +248,9 @@ test("cached imported domains only intercept eligible exact-host native same-tab
   const href = "https://known.test/path";
   const link = p.make("a", { href });
   assert.ok(p.activate("click", [link], click).stopped);
-  assert.deepEqual(Object.keys(p.payloads.at(-1)), ["type"]);
+  assert.deepEqual(p.payloads.slice(-2).map(message => ({...message})), [
+    {type: "blockedInteraction"}, {type: "openLinkWarning", target: href}
+  ]);
   for (const attrs of [{ href: "https://child.known.test/" }, { href, target: "_blank" },
     { href, target: "namedFrame" }, { href, download: "" }, { href: href + "#section" },
     { href: "ftp://known.test/" }]) {

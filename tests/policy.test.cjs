@@ -15,7 +15,8 @@ test("new profiles start in standby with a webmail invitation", () => {
   assert.deepEqual(normalizeSettings(null), defaults());
   assert.deepEqual(defaults(), {
     enabled: false, mode: "external", allowlist: [], blocklist: [], webmailPrompt: true, language: "auto", theme: "auto",
-    blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false, blockWebSockets: false
+    blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
+    blockWebSockets: false, restrictBaseUri: false
   });
   assert.notEqual(defaults().blocklist, defaults().blocklist);
   assert.equal(blocked("https://denied.test", { enabled: false, blocklist: ["denied.test"] }), false);
@@ -57,11 +58,13 @@ test("stored settings recover field-by-field and input patches reject invalid fi
   for (const patch of [
     {}, [], null, { enabled: "true" }, { language: "invalid" }, { mode: "other" }, { theme: "unknown" },
     { allowlist: Array(257).fill("safe.test") }, { allowlist: ["bad:443"] },
-    { blocklist: "test" }, { webmailPrompt: 0 }, { unexpected: true }
+    { blocklist: "test" }, { webmailPrompt: 0 }, { restrictBaseUri: "true" }, { unexpected: true }
   ]) assert.equal(validPatch(patch), false);
   assert.equal(validPatch({ ...defaults(), blocklist: ["safe.test"], language: "es" }), true);
   assert.equal(normalizeSettings({ theme: "dark" }).theme, "dark");
   assert.equal(validPatch({ theme: "light" }), true);
+  assert.equal(normalizeSettings({ restrictBaseUri: "true" }).restrictBaseUri, false);
+  assert.equal(normalizeSettings({ restrictBaseUri: true }).restrictBaseUri, true);
 });
 
 test("external mode compares exact browser origins including scheme and effective port", () => {

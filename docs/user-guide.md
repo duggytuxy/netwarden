@@ -2,7 +2,11 @@
 
 ## Use the extension
 
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+
 Protection starts **off**. Select **Enable** in the toolbar popup to apply your settings across accessible websites. On a recognized webmail page, you can also turn it on from the in-page reminder. **External links** blocks navigation to a different origin by default. To browse normally while blocking known ads, trackers and listed destinations, open the gear, select **Blocklist only**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
+
+In 0.1.13, selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
 
 **Browser language** uses the first supported language from Chromium's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
@@ -18,9 +22,17 @@ Protection starts **off**. Select **Enable** in the toolbar popup to apply your 
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over automatic network rules and the navigation mode. Use hostnames without a scheme, port, path or wildcard.
 
+## Navigation warnings
+
+In 0.1.13, **Navigation blocked** can appear in a regular tab when you follow a same-tab link or Chromium blocks a top-level HTTP or HTTPS GET navigation, including a direct visit. NETwarden checks the destination against its enabled misleading-link rules and imported lists on your device. A block caused solely by a link mode or manual domain rule keeps the usual in-page notice or Chromium error. A blocked image or script leaves the page in place.
+
+**Requested destination** shows the hostname. **Matching rules and lists** gives the rule number and explains what matched, such as a lookalike hostname, an imported domain or an exact address. Presets appear by name, custom HTTPS subscriptions by hostname, and file imports by filename when suitable for display. Other file labels appear as **Filter list**. Each list's own exceptions apply. Chromium's `ERR_BLOCKED_BY_CLIENT` can also come from another blocker, so a matching rule identifies what NETwarden would block.
+
+**Go back to the previous page** returns to the page you were on, skipping Chromium's failed navigation entry when necessary. With no usable previous entry, the extension opens a blank page. **Accept the risk and continue**, when available, permits one visit to the requested address in this tab. A later reload or a visit in another tab is checked again. Manual blocks take priority. Addresses containing credentials, addresses over 2,000 characters, expired warnings and warnings whose matching evidence has changed cannot be continued. [Warning data and retention](../PRIVACY.md#what-stays-in-your-browser)
+
 ## Additional protections
 
-**Additional protections** has five on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
+**Additional protections** has six on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
 
 The following three protections are on by default and take effect when the firewall is enabled.
 
@@ -28,10 +40,11 @@ The following three protections are on by default and take effect when the firew
 - **Block misleading links** checks for a username or password embedded in an HTTP or HTTPS address. In `https://accounts.example@shop.test/`, the destination host is `shop.test`. Legitimate services can also use this syntax. For a trusted destination, allow the specific hostname or turn off this check. It also detects an official domain embedded in another hostname and lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton domains formed by replacing one or two Latin letters with selected Greek or Cyrillic characters. These hostname checks also cover direct address-bar visits. Ordinary internationalized names are supported. New phishing sites can use ordinary-looking URLs. To block domains reported by a threat feed, import the optional **HaGeZi Threat Intelligence mini** preset.
 - **Hide ad spaces** collapses recognizable AdSense, Google Publisher Tag, AMP and Ezoic placements, including ones inserted after the page loads. On IT-Connect, it removes empty Ezoic placements below the menu and inside articles. On supported video sites it hides recognized inline ads even after the original placeholder is replaced, and pauses their autoplay videos. An allowlist entry for the document host or turning off **Hide ad spaces** restores the original layout. Unmarked placeholders can still appear.
 
-The following two protections were introduced in 0.1.10. Both are off by default.
+The following three protections are off by default.
 
 - **Block unsafe password forms** stops a standard HTML form from sending a named, enabled password field over HTTP or including it in a GET URL, even on HTTPS. The check uses the destination and method of the button you submit with. A regular HTTPS POST can proceed. To make an exception, add the receiving hostname to **Allowed domains**. A manual block still takes priority. The check runs on the browser's form submission event. A site that sends data directly from JavaScript can bypass that event.
 - **Filter WebSocket connections** applies manual domain rules and eligible imported domain rules, including their exceptions, when a site opens a WS or WSS connection. Unlisted hosts remain available, including chat and live updates. An exact HTTP or HTTPS URL in a list keeps its original scope. Changing the switch affects new connections. The extension does not inspect messages or close connections already open. Chromium enforces these blocks without reporting them to NETwarden's tab counter or automatic blocklist.
+- **Prevent relative link hijacking** adds a Content Security Policy (`base-uri 'self'`) to HTTP and HTTPS document responses, including embedded frames. With the switch on, Chromium ignores a `<base href>` that points to another host. A same-host upgrade from HTTP to HTTPS can also satisfy Chromium’s CSP rules. For example, a relative form action on a sign-in page still resolves on that page's origin. The site's own policies also apply. If a site relies on an external base, you can turn the switch off or add the document hostname to **Allowed domains**. Reload the page after changing the setting. Documents served entirely by a site's service worker can bypass network rules.
 
 If a legitimate widget stops loading, allow the hostname serving the blocked resource. Allowing the page's own hostname still leaves requests to other destinations subject to their rules.
 
@@ -100,7 +113,9 @@ Chromium enforces every active native rule. The page guard can also stop a repea
 
 ## Updates and configuration transfer
 
-Updating to 0.1.12 keeps your saved protection settings when the extension ID stays the same.
+Updating from 0.1.12 to 0.1.13 keeps your saved settings when the extension ID stays the same. The new relative link protection starts off.
+
+Chrome handles updates for the Chrome Web Store installation.
 
 To update an unpacked installation, replace the extension files in the original folder, then select **Reload** on its card at `chrome://extensions`. Keeping the folder at the same path preserves the installation ID, preferences, imported lists and unexpired cache entries.
 
@@ -108,7 +123,9 @@ Starting with 0.1.5, NETwarden automatically restores its link guard in open HTT
 
 For a signed update, download the new CRX, change the file path and version in this JSON file, and restart Chromium. The CRX signing key preserves the extension ID across releases. Other Linux builds may use a system-wide external-extension directory. [Chrome Linux packaging](https://developer.chrome.com/docs/extensions/how-to/distribute/host-on-linux) · [Chrome external installations](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions)
 
-When switching from an unpacked installation to the signed CRX, each ID has its own storage. Update the original unpacked folder first, export your configuration from its settings, then restore the file in the signed installation. The export includes preferences, manual rules, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
+The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
+
+Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 
 ![Transfer settings with the Export backup, Choose backup and Restore backup buttons](transfer-settings.png)
 

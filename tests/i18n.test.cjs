@@ -13,7 +13,7 @@ const supported = ["de", "en", "es", "fr", "it", "nl", "pl", "pt"];
 function loadCatalogs(interfacePage, browserLanguage = "en") {
   const context = vm.createContext({ chrome: { i18n: { getUILanguage: () => browserLanguage } } });
   const scripts = ["locale-data.js", "i18n.js"];
-  if (interfacePage) scripts.push("locales/interface.js");
+  if (interfacePage) scripts.push("locales/interface.js", "locales/warning.js");
   for (const file of scripts) vm.runInContext(read(file), context, { filename: file });
   return context;
 }
@@ -74,9 +74,9 @@ test("automatic language follows the browser UI then its ordered language prefer
   assert.equal(context.NetwardenI18n.resolveLanguage("auto"), "it");
 });
 
-test("every declared popup and options label has a translation", () => {
+test("every declared popup, options and warning label has a translation", () => {
   const { NetwardenI18n } = loadCatalogs(true);
-  for (const html of ["popup.html", "options.html"]) {
+  for (const html of ["popup.html", "options.html", "warning.html"]) {
     for (const match of read(html).matchAll(/data-i18n(?:-label)?="([^"]+)"/g)) {
       for (const language of supported) {
         assert.notEqual(NetwardenI18n.t(language, match[1]), match[1], language + "." + match[1]);

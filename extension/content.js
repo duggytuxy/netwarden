@@ -29,6 +29,7 @@
   let registrationEpoch = 0;
   let projectionVersion = -1;
   let importedHosts = new Map();
+  let catalogVersion = 0;
 
   function sourceURL() {
     if (location.protocol === "http:" || location.protocol === "https:") return location;
@@ -60,10 +61,12 @@
       globalThis.origin === location.origin && ["http:", "https:"].includes(location.protocol);
   }
 
-  function isSameTabLink(node, event, url) {
-    if (event.type !== "click" || !event.isTrusted || event.button !== 0 || event.defaultPrevented ||
+  function isSameTabLink(node, event, url, forWarning = false) {
+    const followsLink = (event.type === "click" && event.button === 0) ||
+      (forWarning && event.type === "keydown" && event.key === "Enter" && !event.repeat);
+    if (!followsLink || !event.isTrusted || event.defaultPrevented ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        attribute(node, "download") !== null || url.hash) return false;
+        attribute(node, "download") !== null || (!forWarning && url.hash)) return false;
     const path = event.composedPath();
     for (const child of path) {
       if (child === node) break;
@@ -137,7 +140,21 @@
       const native = node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
         htmlHref !== null && attribute(node, "download") === null;
       const block = href !== null && blockedDestination(href, node.baseURI, native ? node : null, event);
-      if (block) return block;
+      if (block) {
+        const checkLists = catalogVersion > 0 && (block.reason === "external" || block.reason === "all");
+        if (native && window === window.top && !chrome.extension?.inIncognitoContext &&
+            (block.reason === "deceptive" || block.reason === "imported" || checkLists)) {
+          try {
+            const target = new URL(href, node.baseURI);
+            if ((target.protocol === "http:" || target.protocol === "https:") && isSameTabLink(node, event, target, true)) {
+              // Credentialed addresses cannot be replayed or imported as exact URL rules.
+              block.warningTarget = target.username || target.password
+                ? target.protocol + "//redacted@" + target.host + "/" : target.href;
+            }
+          } catch { /* Invalid addresses retain the ordinary blocked-link notice. */ }
+        }
+        return block;
+      }
     }
     if (button || role === "link") {
       for (const name of ["href", "data-href", "data-url"]) {
@@ -248,6 +265,10 @@
       const password = blocked.reason === "unsafePassword";
       if (!password) event.stopImmediatePropagation();
       if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation, blocked);
+      if (!alreadyCanceled && event.defaultPrevented && blocked.warningTarget) {
+        // The worker checks its own rules before replacing this top-level document.
+        chrome.runtime.sendMessage({type: "openLinkWarning", target: blocked.warningTarget}).catch(() => {});
+      }
       if (!password || !alreadyCanceled) showNotice(password ? "unsafePassword" : "blocked");
     }
   }
@@ -366,6 +387,7 @@
     registered = false;
     registrationEpoch++;
     importedHosts.clear();
+    catalogVersion = 0;
   }
 
   function acceptProjection(value) {
@@ -383,6 +405,7 @@
       }
       importedHosts = current;
       projectionVersion = value.version;
+      catalogVersion = value.catalogVersion || 0;
     }
     return true;
   }

@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.1.12](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.12) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.13](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.13) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 ## Report a vulnerability
 
@@ -16,6 +16,8 @@ Changes to permissions, message handlers, rule precedence, imported syntax or st
 
 On extension updates, the service worker uses the `scripting` permission to restore the packaged page guard in Chromium's isolated world on eligible open tabs. The update handler does not read form contents, move the caret or navigate tabs. [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 
+An explicit protection switch in the toolbar can reload one accessible HTTP or HTTPS page after the settings commit. The worker checks the original visible top-level document, focused window, active tab and exact address. Saving preferences, restoring a backup and activating the webmail reminder have no reload action.
+
 With network protection enabled, the worker also registers a packaged script in the page world on eligible top-level YouTube HTTPS pages. It removes recognized ad arrays from playable video metadata. Player data stays in the page. The script has no extension messaging bridge, and the worker passes only eligible YouTube hostnames when it updates open tabs. Disabling protection or allowing the host restores the page hooks for subsequent player responses.
 
 ## Filter subscriptions and navigation rules
@@ -25,6 +27,12 @@ HTTPS subscriptions are read as bounded UTF-8 data. The parser accepts supported
 A configuration backup includes the full addresses of its HTTPS subscriptions and can contain private query parameters. Restoring a backup authorizes scheduled contact with those sources. The backup excludes operating system file handles, browsing history and the automatic domain cache.
 
 Link modes use web initiators to distinguish clicks from direct visits. The catalog marker used to reconcile rules after worker suspension has no matching HTTP(S) destination. Explicit manual blocks and threat-feed matches therefore also apply to direct navigations. Changes to rule ordering should be checked with direct visits, redirects, allowlisted exceptions and ordinary unlisted pages.
+
+## Navigation warnings
+
+The worker checks misleading-link rules and imported domain or exact URL matches locally, with manual precedence and source-specific exceptions. It verifies the reporting top-level document for a clicked link. For a native GET error, it checks the failed address against the committed tab before opening a warning. Chromium's `ERR_BLOCKED_BY_CLIENT` does not establish which blocker acted. The warning lists the verified rules that apply. Each packaged warning page is bound to its regular tab and a random token. Its URL contains only that token after the fragment delimiter.
+
+The worker accepts a continuation only from the matching warning page after rechecking the evidence. Credentials and addresses longer than 2,000 characters are ineligible. A temporary session rule permits an extension-initiated top-level GET to the exact network address in one tab. Manual blocks have higher priority. The worker removes the permit on response headers, completion, an error or a URL change, with a five-second fallback. Settings and catalog changes revoke outstanding permits, and worker startup clears orphaned rules. At most 16 permits and 64 warning records are active at once. Warning records expire after five minutes. [Warning data in session storage](PRIVACY.md#what-stays-in-your-browser)
 
 ## Local block reporting
 
