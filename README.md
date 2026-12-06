@@ -24,7 +24,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | --- | --- |
 | **Browser and platform support** | Use Chrome or Chromium 119 or later on Windows, Linux and macOS. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
 | **WatchCat toolbar** | Enable or disable protection, see the active filter mode and this tab's block count, or open settings. Switching protection reloads the current accessible HTTP or HTTPS page once the setting is saved. Protection starts off. The popup and settings show the installed version. |
-| **Three navigation modes** | In 0.1.14, settings list the modes from least to most restrictive, each with a usage example. Choose **Blocklist only** to read an article and follow its sources with your rules active, **External links** (default) to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. |
+| **Three navigation modes** | Choose **Blocklist only** (the default on a fresh 0.1.15 installation) to read an article and follow its sources with your rules active, **External links** to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. Updates keep your existing mode. |
 | **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, Chromium also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
 | **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over automatic rules and the navigation mode. Blocked domains and matching imported rules also apply to direct address-bar visits. |
 | **Additional protections** | Six switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering and relative link protection start off. |
@@ -76,14 +76,14 @@ Version 0.1.10 added Polish, German, Dutch and Portuguese, bringing the interfac
 
 | Language | Name in settings | Example browser locales | Available in |
 | --- | --- | --- | --- |
-| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.14 |
-| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.14 |
-| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.14 |
-| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.14 |
-| Polish | Polski | `pl-PL` | 0.1.10 through 0.1.14 |
-| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 through 0.1.14 |
-| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 through 0.1.14 |
-| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 through 0.1.14 |
+| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.15 |
+| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.15 |
+| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.15 |
+| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.15 |
+| Polish | Polski | `pl-PL` | 0.1.10 through 0.1.15 |
+| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 through 0.1.15 |
+| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 through 0.1.15 |
+| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 through 0.1.15 |
 
 Choose **Browser language** to follow Chromium automatically, or select a language under **Settings → Preferences → Interface language** and save. Regional variants share the same interface translation. Portuguese uses European Portuguese wording in the extension.
 
@@ -93,7 +93,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.14 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.14/netwarden-0.1.14.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.15 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.15/netwarden-0.1.15.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -102,24 +102,24 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.14 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.14/netwarden-0.1.14.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.15 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.15/netwarden-0.1.15.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.14.crx",
-     "external_version": "0.1.14"
+     "external_crx": "/absolute/path/to/netwarden-0.1.15.crx",
+     "external_version": "0.1.15"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.14** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.15** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 
-Open WatchCat in the toolbar and select **Enable**. In the default **External links** mode, a link from your inbox to another website displays a blocked notice. Links within the same origin still open.
+On a fresh installation of 0.1.15, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat in the toolbar and select **Enable**. Ordinary links open while your blocklists and enabled protections apply. If you update from 0.1.14, you keep your previous mode, including **External links** if you used the old default.
 
-For everyday browsing with ad and tracker blocking, open the gear, choose **Blocklist only**, leave **Block ad and tracker requests** selected and select **Save changes**. To pause filtering, open WatchCat and select **Disable**. Your preferences and imported lists are kept. [Filter modes and examples](docs/user-guide.md#choose-what-to-block)
+To block links from your inbox to other websites, open the gear, choose **External links** and select **Save changes**. To pause filtering, open WatchCat and select **Disable**. Your preferences and imported lists are kept. [Filter modes and examples](docs/user-guide.md#choose-what-to-block)
 
 ## Support NETwarden
 

@@ -488,6 +488,17 @@ test("a frozen YouTube tab does not delay preference writes and receives the lat
   assert.deepEqual(calls.at(-1), {target: {tabId: 4, documentIds: ["resumed-document"]}, enabled: false});
 });
 
+test("fresh installation retries a failed settings write and keeps a saved choice on repeated installation", async () => {
+  const { chrome, data, failures, send } = worker();
+  failures.local = true;
+  chrome.runtime.onInstalled.emit({ reason: "install" });
+  assert.equal((await send(popup, get)).settings.mode, "listed");
+  assert.equal(data.local.settings.enabled, false);
+  await send(options, patch({ mode: "all" }));
+  chrome.runtime.onInstalled.emit({ reason: "install" });
+  assert.equal((await send(popup, get)).settings.mode, "all");
+});
+
 test("installation and extension updates attach the packaged guard to existing web tabs", async () => {
   const { chrome } = worker();
   const manifest = JSON.parse(readFileSync(path.join(__dirname, "../extension/manifest.json"), "utf8"));

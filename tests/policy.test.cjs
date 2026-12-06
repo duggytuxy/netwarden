@@ -12,13 +12,13 @@ function blocked(target, patch = {}, origin = source) {
 }
 
 test("new profiles start in standby with a webmail invitation", () => {
-  assert.deepEqual(normalizeSettings(null), defaults());
   assert.deepEqual(defaults(), {
-    enabled: false, mode: "external", allowlist: [], blocklist: [], webmailPrompt: true, language: "auto", theme: "auto",
+    enabled: false, mode: "listed", allowlist: [], blocklist: [], webmailPrompt: true, language: "auto", theme: "auto",
     blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
     blockWebSockets: false, restrictBaseUri: false
   });
   assert.notEqual(defaults().blocklist, defaults().blocklist);
+  assert.equal(blocked("https://outside.test"), false);
   assert.equal(blocked("https://denied.test", { enabled: false, blocklist: ["denied.test"] }), false);
 });
 
@@ -52,9 +52,10 @@ test("hostname entry rejects URLs, empty labels, wildcards, credentials and ambi
 });
 
 test("stored settings recover field-by-field and input patches reject invalid fields", () => {
+  for (const stored of [undefined, null, {}]) assert.equal(normalizeSettings(stored).mode, "external");
   assert.deepEqual(normalizeSettings({
     enabled: true, mode: "other", language: "other", allowlist: ["test", "TEST.", "a/b"], webmailPrompt: false
-  }), { ...defaults(), enabled: true, allowlist: ["test"], webmailPrompt: false });
+  }), { ...defaults(), enabled: true, mode: "external", allowlist: ["test"], webmailPrompt: false });
   for (const patch of [
     {}, [], null, { enabled: "true" }, { language: "invalid" }, { mode: "other" }, { theme: "unknown" },
     { allowlist: Array(257).fill("safe.test") }, { allowlist: ["bad:443"] },
@@ -68,15 +69,16 @@ test("stored settings recover field-by-field and input patches reject invalid fi
 });
 
 test("external mode compares exact browser origins including scheme and effective port", () => {
+  const external = { mode: "external" };
   for (const target of ["/inbox", "#next", "https://mail.example.test:443/inbox"]) {
-    assert.equal(blocked(target), false, target);
+    assert.equal(blocked(target, external), false, target);
   }
   for (const target of [
     "http://mail.example.test/inbox", "https://mail.example.test:444/",
     "//files.example.test", "https://mail.example.test@other.test", "mailto:help@example.test",
     "data:text/plain,preview", "javascript:void(0)", "http://["
-  ]) assert.equal(blocked(target), true, target);
-  assert.equal(blocked("https://mail.example.test", {}, "null"), true);
+  ]) assert.equal(blocked(target, external), true, target);
+  assert.equal(blocked("https://mail.example.test", external, "null"), true);
 });
 
 test("explicit deny takes precedence over allow and mode at DNS label boundaries", () => {
@@ -90,8 +92,8 @@ test("explicit deny takes precedence over allow and mode at DNS label boundaries
   }
   assert.equal(blocked("https://outside.test", { ...patch, mode: "listed" }), false);
   assert.equal(blocked("mailto:recipient@example.test", { mode: "listed" }), false);
-  assert.equal(blocked("https://example.test.invalid", patch), true);
-  assert.equal(blocked("https://notexample.test", patch), true);
+  assert.equal(blocked("https://example.test.invalid", { ...patch, mode: "external" }), true);
+  assert.equal(blocked("https://notexample.test", { ...patch, mode: "external" }), true);
   assert.equal(blocked("#next", { mode: "all" }), true);
 });
 

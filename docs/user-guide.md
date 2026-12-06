@@ -4,7 +4,7 @@
 
 To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-Protection starts **off**. Select **Enable** in the toolbar popup to apply your settings across accessible websites. On a recognized webmail page, you can also turn it on from the in-page reminder. **External links** blocks navigation to a different origin by default. To browse normally while blocking known ads, trackers and listed destinations, open the gear, select **Blocklist only**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
+On a fresh installation of 0.1.15, protection starts **off** and **Blocklist only** is selected. Select **Enable** in the toolbar popup to apply your blocklists and enabled protections while browsing. On a recognized webmail page, you can also turn protection on from the in-page reminder. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
 
 Selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
 
@@ -14,12 +14,12 @@ Selecting **Enable** or **Disable** in the toolbar reloads the current accessibl
 
 ## Choose what to block
 
-Open **Firewall settings → Filter mode**. Version 0.1.14 lists the modes from least to most restrictive and shows an example under each one in all eight interface languages. Choose one mode and select **Save changes**.
+Open **Firewall settings → Filter mode**. The modes are listed from least to most restrictive, each with an example in all eight interface languages. Choose one mode and select **Save changes**.
 
 | Filter mode | When to use it | What happens when you follow a link |
 | --- | --- | --- |
-| **Blocklist only** | Read an article and follow the sources it cites. | Links can open within a site or across sites. Manual blocks, imported rules and enabled additional protections still apply. |
-| **External links** (default) | Read webmail and open messages while preventing an accidental click from taking you elsewhere. | Blocks links that change the scheme, hostname or port. For example, going from `mail.example.com` to `accounts.example.com` changes the origin. |
+| **Blocklist only** (fresh install in 0.1.15) | Read an article and follow the sources it cites. | Links can open within a site or across sites. Manual blocks, imported rules and enabled additional protections still apply. |
+| **External links** | Read webmail and open messages while preventing an accidental click from taking you elsewhere. | Blocks links that change the scheme, hostname or port. For example, going from `mail.example.com` to `accounts.example.com` changes the origin. |
 | **All links** | Read an article without accidentally following a link, even to another page on the same site. | Blocks external and same-origin links, including links to a section of the current page. |
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over automatic network rules and the navigation mode. Use hostnames without a scheme, port, path or wildcard.
@@ -115,7 +115,7 @@ Chromium enforces every active native rule. The page guard can also stop a repea
 
 ## Updates and configuration transfer
 
-When you update from 0.1.13 to 0.1.14 using the same installation, NETwarden keeps your selected filter mode and other settings. On a fresh installation, **External links** is selected and protection starts off.
+When you update from 0.1.14 to 0.1.15 in the same installation, NETwarden keeps your filter mode and the current on/off state. If you never changed any settings in 0.1.14, you keep its **External links** default.
 
 Chrome handles updates for the Chrome Web Store installation.
 
