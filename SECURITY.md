@@ -2,7 +2,9 @@
 
 ## Supported versions
 
-NETwarden [0.1.16](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.16) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.17](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.17) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+
+Users of 0.1.16 and earlier releases should upgrade to receive security fixes.
 
 ## Report a vulnerability
 
@@ -19,6 +21,8 @@ On extension updates, the service worker uses the `scripting` permission to rest
 An explicit protection switch in the toolbar can reload one accessible HTTP or HTTPS page after the settings commit. The worker checks the original visible top-level document, focused window, active tab and exact address. Saving preferences, restoring a backup and activating the webmail reminder have no reload action.
 
 With network protection enabled, the worker also registers a packaged script in the page world on eligible top-level YouTube HTTPS pages. It removes recognized ad arrays from playable video metadata. Player data stays in the page. The script has no extension messaging bridge, and the worker passes only eligible YouTube hostnames when it updates open tabs. Disabling protection or allowing the host restores the page hooks for subsequent player responses.
+
+The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
 
 ## Filter subscriptions and navigation rules
 

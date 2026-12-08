@@ -36,9 +36,13 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Ad and tracker requests** | Block known ad delivery, analytics, tracking pixels and conversion requests before they load, plus recognized ad redirects and popunders on supported video sites. Built-in rules cover DoubleClick, Google Analytics, the Meta pixel and LinkedIn and Pinterest conversion tags. The same switch extends manual and imported rules to page resources. |
 | **Cosmetic filtering** | **Hide ad spaces** collapses recognized ad slots and empty containers, including placements added after load. It covers AdSense, Google Publisher Tag, AMP and Ezoic. On supported video sites it also hides inline ads and pauses their autoplay. Allow the page host or turn off this switch to restore its layout. |
 | **LinkedIn profiles** | With **Hide ad spaces** on, recognized sponsored slots at the top and bottom of the right column collapse when you open or switch profiles. This includes Spotlight and Work With Us cards. The profile cards between the slots stay visible. Network filtering also blocks the sponsored click redirect. |
-| **YouTube player and tracking** | On supported desktop and mobile YouTube pages, remove recognized ad placements from player data. Block dedicated ad delivery, impressions and streaming-statistics requests, including supported embedded-player beacons. Playback, captions and watch-history requests retain their normal paths. |
+| **YouTube player and tracking** | Remove recognized player ads and block dedicated ad delivery, impressions, streaming statistics and player event logging. The built-in rules allow playback and watch-time reports on the regular YouTube site so that YouTube can save progress when watch history is enabled. NETwarden blocks those reports on privacy-enhanced embed hosts. |
 | **YouTube ad controls and layout** | With **Hide ad spaces**, activate the player's visible **Skip Ad** button when available. If the click fails, NETwarden can advance separately identified ad media. Collapse promoted home, search and recommendation cards, ad-only Shorts and companion slots, and hide shopping stickers. These features work without YouTube Premium. |
 | **YouTube sponsor chapters** | Skip a creator-labeled sponsor or paid-promotion chapter once when its title matches the current chapter and the next timestamp supplies an end. NETwarden recognizes English, French, Italian and Spanish sponsor labels locally. You can rewind to watch the segment. |
+| **Dailymotion** | Block known audience-measurement requests, collapse recognized display ads and companion banners, and use the embedded player's visible, enabled **Skip Ad** button. |
+| **Vimeo** | Block known player analytics requests while keeping ordinary player configuration and media delivery accessible under the built-in rules. |
+| **Twitch** | Block known ad delivery and telemetry requests and collapse recognized display ads. The built-in rules keep the GraphQL player API and video playlists accessible. |
+| **Sponsor chapters on Dailymotion, Vimeo and Twitch** | Skip a labeled sponsor chapter once on supported recordings when the player supplies a seekable end confirmed by the following chapter. You can rewind to replay it. Unmarked sponsorships and ads stitched into live streams can still play. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch) |
 | **Filter sources and presets** | Choose from five optional subscriptions, import a one-time text file, link a local file or subscribe to your own HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within Chromium's rule budget. Unsupported rules are counted as skipped. |
 | **List updates and status** | NETwarden checks subscriptions and linked files about hourly, even with filtering off. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and source removal. |
@@ -62,9 +66,9 @@ Version 0.1.10 added **oisd big** and **StevenBlack Unified Hosts**. To subscrib
 | AdGuard DNS filter | Advertising and tracking domains, with source-specific exceptions | [AdguardTeam/AdGuardSDNSFilter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | [DNS filter file](https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt) |
 | oisd big | Advertising, tracking, phishing and malware domains | [sjhgvr/oisd](https://github.com/sjhgvr/oisd) · [oisd list descriptions](https://oisd.nl/setup) | [Adblock-format list](https://big.oisd.nl/) |
 | StevenBlack Unified Hosts | The base adware and malware list, without optional content categories | [StevenBlack/hosts](https://github.com/StevenBlack/hosts) | [Unified hosts file](https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts) |
-| Built-in ad and tracker rules | Known ad delivery, conversion and tracking endpoints | NETwarden, packaged with the extension | [Network rules](extension/protection-rules.js) |
+| Built-in ad and tracker rules | Known ad delivery, conversion and tracking endpoints, including video player analytics | NETwarden, packaged with the extension | [Network rules](extension/protection-rules.js) |
 | Built-in misleading-host rules | Embedded brand domains and selected lookalikes | NETwarden, packaged with the extension | [Hostname checks](extension/threats.js) |
-| Built-in cosmetic and player rules | Recognized ad slots, YouTube ad placements and creator-labeled sponsor chapters | NETwarden, packaged with the extension | [Cosmetic filters and sponsor labels](extension/cosmetic.js) · [YouTube player filters](extension/youtube-player-data.js) |
+| Built-in cosmetic and player rules | Recognized display slots, player ad controls and explicitly labeled sponsor chapters on supported video sites | NETwarden, packaged with the extension | [Cosmetic filters and sponsor labels](extension/cosmetic.js) · [YouTube player filters](extension/youtube-player-data.js) |
 | Allowed domains and blocked domains | Your exceptions and blocks for hostnames and their subdomains | You, in Firewall settings | [Manual rule priority](docs/user-guide.md#choose-what-to-block) |
 | Automatic blocklist | Locally recorded blocked hostnames with a 24-hour expiry | NETwarden, in your browser profile | [Automatic blocklist](docs/user-guide.md#automatic-blocklist) |
 | Custom lists | One-time text files, linked local files and subscriptions to a direct HTTPS URL | The file or publisher you select | [Supported formats and import options](docs/user-guide.md#import-a-text-list) |
@@ -92,7 +96,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.16 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.16/netwarden-0.1.16.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.17 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.17/netwarden-0.1.17.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -101,18 +105,18 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.16 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.16/netwarden-0.1.16.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.17 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.17/netwarden-0.1.17.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.16.crx",
-     "external_version": "0.1.16"
+     "external_crx": "/absolute/path/to/netwarden-0.1.17.crx",
+     "external_version": "0.1.17"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.16** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.17** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 

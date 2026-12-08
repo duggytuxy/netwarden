@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const scripts = ["policy.js", "auto-blocks.js"].map(file =>
+const scripts = ["policy.js", "protection-rules.js", "auto-blocks.js"].map(file =>
   readFileSync(path.join(__dirname, "../extension", file), "utf8"));
 const ttl = 24 * 60 * 60 * 1000;
 
@@ -65,6 +65,18 @@ test("automatic history keeps only confirmed hosts and drops credentials, paths,
   assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "tracker", "tracker", "tracker", "tracker", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
   assert.doesNotMatch(JSON.stringify(data), /secret|password|login|banner|private|frag|https:/);
+});
+
+test("video host telemetry and ad delivery keep separate categories without creating navigation blocks", async () => {
+  const {api, record, data} = start();
+  await record(50, "https://fresnel-events.vimeocdn.com/add/vimeo.play_video?session=private", "ping");
+  await record(50, "https://pebed.dm-event.net/?session=private", "xmlhttprequest");
+  await record(50, "https://edge.ads.twitch.tv/ads?session=private", "xmlhttprequest");
+  await record(55, "https://arclight.vimeo.com/add/player-stats?session=private", "ping");
+  await record(55, "https://lensflare.vimeo.com/add/vimeo.play_video?session=private", "ping");
+  assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["tracker", "tracker", "ad", "tracker", "tracker"]);
+  assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
+  assert.doesNotMatch(JSON.stringify(data), /session|private|play_video/);
 });
 
 test("YouTube ad metadata and CDN initialization store the hostname without blocking navigation", async () => {

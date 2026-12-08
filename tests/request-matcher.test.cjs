@@ -149,13 +149,13 @@ test("YouTube first-party measurement blocks exact beacon paths and preserves me
     assert.equal(await match("https://destination.test" + path), null);
     assert.equal(await match(origin + path + "_extra"), null);
   }
-  for (const path of ["/api/stats/watchtime", "/api/stats/playback", "/api/stats/atr", "/api/timedtext",
-    "/youtubei/v1/log_event", "/youtubei/v1/get_watch", "/youtubei/v1/search", "/watch?v=local&next=/ptracking"]) {
+  for (const path of ["/api/stats/atr", "/api/timedtext", "/youtubei/v1/get_watch", "/youtubei/v1/search",
+    "/watch?v=local&next=/ptracking"]) {
     assert.equal(await match(origin + path, {type: "xmlhttprequest"}), null, path);
   }
 });
 
-test("YouTube quality and embedded-player beacons keep playback, history and mixed events accessible", async () => {
+test("YouTube quality and embedded-player beacons preserve unrelated quality events and playback APIs", async () => {
   const {match} = setup();
   const disabled = setup({blockResources: false});
   for (const host of ["www.youtube.com", "www.youtube-nocookie.com"]) {
@@ -168,11 +168,82 @@ test("YouTube quality and embedded-player beacons keep playback, history and mix
     }
     for (const path of ["/api/stats/qoe?event=play", "/api/stats/qoe?other=event=streamingstats",
       "/api/stats/qoe?event=streamingstats_extra", "/api/stats/qoe?next=%26event=streamingstats",
-      "/api/stats/watchtime", "/api/stats/playback", "/youtubei/v1/log_event", "/api/timedtext"]) {
+      "/api/timedtext", "/youtubei/v1/player"]) {
       assert.equal(await match(origin + path, {type: "xmlhttprequest"}), null, path);
     }
   }
   assert.equal(await match("https://destination.test/api/stats/qoe?event=streamingstats"), null);
+});
+
+test("web player telemetry requires an exact YouTube player host, endpoint and beacon type", async () => {
+  const {match} = setup();
+  const disabled = setup({blockResources: false});
+  const logging = "/youtubei/v1/log_event";
+  const routes = ["/api/stats/watchtime", "/api/stats/playback", logging];
+  for (const route of routes) {
+    for (const host of ["youtube.com", "www.youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"]) {
+      const url = "https://" + host + route;
+      const expected = route === logging || host.endsWith("youtube-nocookie.com") ? 51 : null;
+      for (const type of ["ping", "image", "xmlhttprequest"]) {
+        assert.equal(await match(url + "?local=1", {type, initiator: "https://" + host}), expected);
+        assert.equal(await match(url, {type, method: "POST"}), expected);
+      }
+      assert.equal(await match("https://" + host + ":8443" + route), expected);
+      for (const type of ["main_frame", "media", "script"]) assert.equal(await match(url, {type, initiator: "https://" + host}), null);
+      for (const suffix of ["_test", "/details"]) assert.equal(await match(url + suffix), null);
+      assert.equal(await disabled.match(url), null);
+    }
+    for (const host of ["music.youtube.com", "studio.youtube.com", "tv.youtube.com", "fakewww.youtube.com",
+      "m.youtube-nocookie.com", "fakewww.youtube-nocookie.com", "youtubei.googleapis.com",
+      "www.facebook.com", "y.facebook.com", "youtube.com.unrelated.test", "unrelated.test"]) {
+      for (const port of ["", ":8443"]) assert.equal(await match("https://" + host + port + route), null);
+    }
+  }
+  assert.equal(await match("https://www.youtube.com/tr?id=1"), null);
+  assert.equal(await match("https://youtu.be/watch?redirect=/api/stats/watchtime"), null);
+  const allowed = setup();
+  allowed.state.rules.find(rule => rule.id === 2).condition = {requestDomains: ["youtube.com"], resourceTypes: ["ping"]};
+  assert.equal(await allowed.match("https://www.youtube.com" + logging, {type: "ping"}), null);
+});
+
+test("streaming ad and telemetry hosts are separate from video, configuration and navigation", async () => {
+  const {match} = setup();
+  const disabled = setup({blockResources: false});
+  for (const url of ["https://pebed.dm-event.net/", "https://secure-gl.imrworldwide.com/cgi-bin/m",
+    "https://ep1.adtrafficquality.google/getconfig/sodar", "https://ep2.adtrafficquality.google/sodar/sodar2/257/runner.html",
+    "https://bidr.io/", "https://fresnel.vimeocdn.com/add/player-stats", "https://fresnel-events.vimeocdn.com/add/vimeo.play_video",
+    "https://player-telemetry.vimeo.com/", "https://analytics.m7g.twitch.tv/", "https://spade.twitch.tv/track",
+    "https://edge.ads.twitch.tv/ads"]) {
+    for (const type of ["ping", "image", "xmlhttprequest"]) assert.equal(await match(url, {type}), 50);
+    assert.equal(await disabled.match(url), null);
+    assert.equal(await match(url, {type: "main_frame", initiator: new URL(url).origin}), null);
+  }
+  for (const url of ["https://dmxleo.dailymotion.com/cdn/manifest/video/fixture.m3u8", "https://geo.dailymotion.com/player.html",
+    "https://player.vimeo.com/video/123/config", "https://i.vimeocdn.com/video/poster.jpg",
+    "https://gql.twitch.tv/gql", "https://usher.ttvnw.net/api/channel/hls/test.m3u8",
+    "https://vod-secure.twitch.tv/edge.ads.twitch.tv/ads"]) {
+    assert.equal(await match(url, {type: "xmlhttprequest"}), null, url);
+  }
+});
+
+test("Vimeo first-party measurement requires a player initiator, the exact host and the SDK route", async () => {
+  const {match} = setup();
+  const source = {initiator: "https://player.vimeo.com", type: "ping"};
+  const disabled = setup({blockResources: false});
+  for (const url of ["https://arclight.vimeo.com/add/player-stats", "https://arclight.vimeo.com/player-events",
+    "https://arclight.vimeo.com/player-events/log/start?client=test", "https://lensflare.vimeo.com/add/vimeo.play_video"]) {
+    assert.equal(await match(url, source), 55);
+    assert.equal(await match(url, {...source, type: "xmlhttprequest"}), 55);
+    assert.equal(await match(url, {...source, initiator: "https://publisher.test"}), null);
+    assert.equal(await match(url, {...source, type: "main_frame", initiator: new URL(url).origin}), null);
+    assert.equal(await disabled.match(url, source), null);
+  }
+  for (const url of ["https://arclight.vimeo.com/player-events-preview", "https://arclight.vimeo.com/add/player-stats-preview",
+    "https://arclight.vimeo.com/.com/config", "https://arclight.vimeo.com/video/config",
+    "https://other.arclight.vimeo.com/player-events", "https://lensflare.vimeo.com/video/config",
+    "https://lensflare.vimeo.com/player-events", "https://arclight.vimeo.com/add/vimeo.play_video"]) {
+    assert.equal(await match(url, source), null, url);
+  }
 });
 
 test("YouTube ad metadata and TV ad initialization require the player, endpoint and explicit ad marker", async () => {

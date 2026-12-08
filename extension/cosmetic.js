@@ -31,6 +31,10 @@
   let stopWatchingCreatives;
   const videoSite = /(^|\.)you-?porn\.com$/;
   const youtubeSite = /^(?:(?:www|m)\.)?youtube\.com$/;
+  const streamingSite = /^(?:(?:www\.)?(?:dailymotion\.com|vimeo\.com|twitch\.tv)|geo\.dailymotion\.com|player\.(?:vimeo\.com|twitch\.tv))$/;
+  const dailymotionPlayerPath = /^\/player(?:\/[a-z\d]+)?\.html$/;
+  const withoutPlayer = ':not(:has(video, audio, [data-a-target="video-player"], ' +
+    'iframe:not([title="advertisement" i], [title="publicité" i], [id^="google_ads_iframe_"], [name^="google_ads_iframe_"])))';
   const inlineAd = "data-netwarden-inline-ad";
 
   const linkedInOrigin = /^https?:\/\/(?:[a-z0-9-]+\.)*linkedin\.com(?::[0-9]+)?$/i;
@@ -282,13 +286,140 @@
     return link.origin === location.origin && link.pathname === "/watch" && new URLSearchParams(link.search).get("v");
   }
 
+  const sponsorLabel = /^(?:sponsors?|sponsorship|sponsored segment|sponsored message|paid promotion|paid partnership|publicité|segment sponsorisé|partenariat rémunéré|partenariat commercial|pubblicità|segmento sponsorizzato|publicidad|segmento patrocinado)$/i;
+  const sponsorCredit = /^(?:sponsored by|sponsorisée? par|sponsorizzat[oa] da|patrocinad[oa] por) \S/i;
+
+  function isSponsorChapter(title) {
+    if (typeof title !== "string") return false;
+    const label = title.normalize("NFC").split(/[:|]|\s+-\s+/, 1)[0].trim().replace(/\s+/g, " ");
+    return sponsorLabel.test(label) || sponsorCredit.test(label);
+  }
+
+  function recordedVideoRoute(host) {
+    const path = location.pathname;
+    if (host === "player.vimeo.com") return /^\/video\/\d+\/?$/.test(path);
+    if (host.endsWith("vimeo.com")) return /^\/\d+(?:\/[a-z\d]+)?\/?$/i.test(path);
+    if (host === "player.twitch.tv") {
+      const params = new URLSearchParams(location.search);
+      return !params.has("channel") && /^v?\d+$/.test(params.get("video"));
+    }
+    if (host.endsWith("twitch.tv")) return /^\/videos\/\d+\/?$/.test(path);
+    if (host === "geo.dailymotion.com") {
+      return dailymotionPlayerPath.test(path) && /^[a-z\d]+$/i.test(new URLSearchParams(location.search).get("video") || "");
+    }
+    return /^\/(?:embed\/)?video\/[a-z\d]+(?:_[^/]*)?\/?$/i.test(path);
+  }
+
+  function watchNativeChapters(host) {
+    const skipped = new WeakSet();
+    function check({isTrusted, target: video}) {
+      if (!isTrusted || !(video instanceof HTMLVideoElement) || !video.textTracks.length ||
+          video.paused || video.seeking || video.ended || !Number.isFinite(video.duration)) return;
+      let cue;
+      for (const track of video.textTracks) {
+        if (track.kind !== "chapters" || !track.activeCues?.length) continue;
+        if (cue || track.activeCues.length !== 1) return;
+        cue = track.activeCues[0];
+      }
+      if (!cue || skipped.has(cue) || typeof cue.text !== "string" || cue.text.length > 512 ||
+          !isSponsorChapter(cue.text) || !recordedVideoRoute(host)) return;
+      // Only a bounded chapter in an available recording can move its playhead.
+      // Live DVR windows slide and may report a finite duration.
+      const now = video.currentTime;
+      const end = cue.endTime;
+      const ranges = video.seekable;
+      if (!(cue.startTime >= 0 && cue.startTime <= now && now < end && end < video.duration) ||
+          !ranges.length || ranges.start(0) > 0.1) return;
+      const chapters = cue.track.cues;
+      if (!chapters || chapters.length > 512) return;
+      const index = Array.prototype.indexOf.call(chapters, cue);
+      const next = index >= 0 && chapters[index + 1];
+      if (!next || Math.abs(next.startTime - end) > 0.05 || !(next.endTime > next.startTime)) return;
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) <= now && ranges.end(i) >= end) {
+          skipped.add(cue);
+          video.currentTime = end;
+          break;
+        }
+      }
+    }
+    // Native media events cover newly attached tracks and replacement players.
+    // No page observer, polling, track activation or additional requests are needed.
+    document.addEventListener("timeupdate", check, true);
+    return () => document.removeEventListener("timeupdate", check, true);
+  }
+
+  function watchDailymotionSkip() {
+    const selector = 'button.ad_button.ad_button_skip[data-testid="ad-button"]:enabled';
+    const clicked = new WeakSet();
+    const pending = new Set();
+    let player, frame;
+    function trySkip() {
+      frame = undefined;
+      if (!player?.isConnected || !player.querySelector(":scope > .video_view > video#video")) return;
+      for (const button of pending) {
+        if (!player.contains(button) || !button.matches(selector) || button.form || button.closest("a, form")) {
+          pending.delete(button);
+          continue;
+        }
+        if (button.closest("[hidden], [inert], [aria-hidden=true i], [aria-disabled=true i]") ||
+            !button.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+        const rect = button.getBoundingClientRect();
+        if (!rect.width || !rect.height ||
+            !button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) continue;
+        pending.delete(button);
+        clicked.add(button);
+        button.click();
+        break;
+      }
+    }
+    function schedule() {
+      if (pending.size && frame === undefined) frame = requestAnimationFrame(trySkip);
+    }
+    function discover(node) {
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.matches(selector) && !clicked.has(node)) pending.add(node);
+      for (const button of node.querySelectorAll(selector)) {
+        if (!clicked.has(button)) pending.add(button);
+      }
+    }
+    const observer = new MutationObserver(records => {
+      for (const {type, target, addedNodes} of records) {
+        if (type === "attributes") {
+          if (target.localName === "button") discover(target);
+        } else for (const node of addedNodes) discover(node);
+      }
+      schedule();
+    });
+    function bind() {
+      const next = document.querySelector("main > .player");
+      if (player === next) return;
+      player?.removeEventListener("timeupdate", schedule, true);
+      observer.disconnect();
+      pending.clear();
+      player = next;
+      if (!player) return;
+      observer.observe(player, {childList: true, subtree: true, attributes: true,
+        attributeFilter: ["class", "data-testid", "disabled"]});
+      player.addEventListener("timeupdate", schedule, true);
+      discover(player);
+      schedule();
+    }
+    // The embed mounts after document_start and may replace the player for a new video.
+    document.addEventListener("DOMContentLoaded", bind);
+    document.addEventListener("loadstart", bind, true);
+    bind();
+    return () => {
+      observer.disconnect();
+      player?.removeEventListener("timeupdate", schedule, true);
+      document.removeEventListener("DOMContentLoaded", bind);
+      document.removeEventListener("loadstart", bind, true);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }
+
   // Use only chapters the creator explicitly timestamped in this episode's description.
   function watchSponsorChapters(player) {
-    const sponsorLabels = new Set([
-      "sponsor", "sponsors", "sponsorship", "sponsored segment", "sponsored message", "paid promotion", "paid partnership",
-      "publicité", "segment sponsorisé", "partenariat rémunéré", "partenariat commercial",
-      "pubblicità", "segmento sponsorizzato", "publicidad", "segmento patrocinado"
-    ]);
     let episode;
     let spans = [];
     const skipped = new Set();
@@ -365,8 +496,7 @@
       if (chapters.length < 3) return;
       for (let i = 0; i < chapters.length - 1; i++) {
         const chapter = chapters[i];
-        const label = chapter.title.split(/[:|]|\s+-\s+/, 1)[0].trim().toLowerCase();
-        if (sponsorLabels.has(label) || /^(?:sponsored by|sponsorisée? par|sponsorizzat[oa] da|patrocinad[oa] por) \S/.test(label)) {
+        if (isSponsorChapter(chapter.title)) {
           spans.push({...chapter, end: chapters[i + 1].start});
         }
       }
@@ -574,6 +704,14 @@
 
   function siteRules(host) {
     switch (videoSite.test(host) ? "youporn.com" : host) {
+      case "dailymotion.com":
+      case "www.dailymotion.com":
+        return ':is(div[class^="AdBanner"], div[class^="DisplayAd"], div[class^="NewWatchingDiscovery__adSection"], ' +
+          'div[class^="VideoInfo__videoInfoAdContainer"])' + withoutPlayer + collapseSlot;
+      case "twitch.tv":
+      case "www.twitch.tv":
+      case "player.twitch.tv":
+        return ':is(.stream-display-ad__wrapper, [data-test-selector="sda-wrapper"])' + withoutPlayer + collapseSlot;
       case "youtube.com":
       case "www.youtube.com":
       case "m.youtube.com": {
@@ -634,9 +772,12 @@
     const parentOrigin = location.ancestorOrigins?.[0];
     const linkedInParent = linkedInOrigin.test(parentOrigin);
     const policy = globalThis.NetwardenPolicy;
+    const streaming = streamingSite.test(location.hostname);
     const active = settings.enabled && settings.cosmeticFiltering &&
       policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist" &&
-      !(linkedInParent && policy.evaluate(settings, parentOrigin, parentOrigin, hostRules).reason === "allowlist");
+      !(linkedInParent && policy.evaluate(settings, parentOrigin, parentOrigin, hostRules).reason === "allowlist") &&
+      !(streaming && settings.allowlist?.length && Array.from(location.ancestorOrigins).some(origin =>
+        policy.evaluate(settings, origin, origin, hostRules).reason === "allowlist"));
     if (!active && !sheet) return;
     const installed = document.adoptedStyleSheets;
     if (active) {
@@ -648,6 +789,16 @@
         let extra = siteRules(location.hostname);
         if (videoSite.test(location.hostname)) stopWatchingCreatives = watchInlineCreatives();
         if (youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
+        if (streaming) {
+          // A paid-link image is a separate placement. Text links and labels stay visible.
+          extra += 'a[href][rel~="sponsored" i] > :is(img, picture):only-child' + collapseSlot;
+          const stopChapters = watchNativeChapters(location.hostname);
+          if (location.hostname === "geo.dailymotion.com" && dailymotionPlayerPath.test(location.pathname)) {
+            extra += 'main > .player .companion_ad_slot .np_CompanionAdContainer:not(:has(button))' + withoutPlayer + collapseSlot;
+            const stopSkip = watchDailymotionSkip();
+            stopWatchingCreatives = () => { stopChapters(); stopSkip(); };
+          } else stopWatchingCreatives = stopChapters;
+        }
         if (linkedIn || filterEmbedded) {
           const ads = linkedInAds(linkedIn, linkedInParent);
           extra += linkedIn ? ads.local : ads.embedded;
