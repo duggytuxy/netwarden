@@ -187,7 +187,8 @@ test("private options allow saved copies and removal while blocking subscription
   assert.match(find("import-status").textContent, /regular window/);
   source.value = "file";
   await submit();
-  assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1))), {type: "importList", name: "copy.txt", text: "blocked.test"});
+  assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1))),
+    {type: "importList", name: "copy.txt", text: "blocked.test", fileImport: true});
   await actions[0].listeners.click();
   assert.equal(requests.at(-1).type, "removeList");
   assert.deepEqual(calls, []);

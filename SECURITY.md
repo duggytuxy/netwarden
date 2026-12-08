@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.1.15](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.15) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.16](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.16) is the current supported release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 ## Report a vulnerability
 
@@ -22,11 +22,11 @@ With network protection enabled, the worker also registers a packaged script in 
 
 ## Filter subscriptions and navigation rules
 
-HTTPS subscriptions are read as bounded UTF-8 data. The parser accepts supported domain and exact URL formats and never evaluates downloaded code or selectors. Revalidation uses the exact configured URL, with redirects disabled and credentials omitted. A transfer timeout, partial response, invalid filter list or lost file permission keeps the installed rules. Removing or replacing a subscription invalidates outstanding work for its old identity. Local file checks use a read handle granted by the user. Reconnecting after a backup restore requires a fresh permission.
+HTTPS subscriptions are read as bounded UTF-8 data. The parser accepts supported domain and exact URL formats and never evaluates downloaded code or selectors. Revalidation uses the exact configured URL, with redirects disabled and credentials omitted. A transfer timeout, partial response, ineffective replacement or lost file permission keeps the installed rules. This applies to manual reimports and scheduled updates. Two local files sharing a name require an explicit choice before one replaces the other. Removing or replacing a subscription invalidates outstanding work for its old identity. Local file checks use a read handle granted by the user. Reconnecting after a backup restore requires a fresh permission.
 
-A configuration backup includes the full addresses of its HTTPS subscriptions and can contain private query parameters. Restoring a backup authorizes scheduled contact with those sources. The backup excludes operating system file handles, browsing history and the automatic domain cache.
+A configuration backup includes the full addresses of its HTTPS subscriptions and can contain private query parameters. In 0.1.16, restoring a backup checks subscription identities using their full canonical URLs. Before enabling new or changed subscriptions, the options page displays their origins and asks for a decision. A snapshot restored offline grants no permission to contact its source. The backup excludes operating system file handles, browsing history and the automatic domain cache.
 
-Link modes use web initiators to distinguish clicks from direct visits. The catalog marker used to reconcile rules after worker suspension has no matching HTTP(S) destination. Explicit manual blocks and threat-feed matches therefore also apply to direct navigations. Changes to rule ordering should be checked with direct visits, redirects, allowlisted exceptions and ordinary unlisted pages.
+Enabled manual, imported and built-in network rules persist across browser restarts and cover the first eligible requests from restored tabs. External links and All links modes use web initiators to distinguish clicks from direct visits. Private-tab initiators have separate session records that expire on tab closure. Page-generated events that do not navigate receive no rule verdict from the page guard. A page can still observe an actual network outcome or the cancellation of an unsafe form. The catalog marker used to reconcile rules after worker suspension has no matching HTTP(S) destination. Explicit manual blocks and threat-feed matches therefore also apply to direct navigations. Changes to rule ordering should be checked with direct visits, redirects, allowlisted exceptions and ordinary unlisted pages.
 
 ## Navigation warnings
 

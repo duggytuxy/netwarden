@@ -60,9 +60,35 @@ export async function testLinkedFiles(options) {
     await choose();
     await options.click("#imported-lists .list-actions button:nth-child(2)");
     await until("local file reconnected", async () => (await info())?.status === "current");
+
+    await options.evaluate(`globalThis.showOpenFilePicker = async () => {
+      const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("another-folder", {create:true});
+      const handle = await directory.getFileHandle("hourly-linked.txt", {create:true});
+      const writer = await handle.createWritable();
+      await writer.write("second.example"); await writer.close();
+      return [handle];
+    }; true`);
+    await options.click("#choose-file");
+    await until("second file selected", () => options.evaluate("document.getElementById('file-name').textContent === 'hourly-linked.txt'"));
+    await options.click("#import-list");
+    await until("collision dialog", () => options.evaluate("document.getElementById('file-collision').open"));
+    await options.click('#file-collision button[value="keep"]');
+    const labels = async () => (await message({type:"getLists"})).lists.map(row => row.name);
+    await until("both files retained", async () => (await labels()).includes(name + " (2)"));
+    assert.deepEqual(await blockedHosts(), ["updated.example"]);
+    const second = async () => (await message({type:"getLists"})).refresh[name + " (2)"];
+    const original = (await second()).id;
+    await options.click("#import-list");
+    await until("same linked file updates its numbered entry", async () => (await second()).id !== original);
+    assert.deepEqual(await labels(), [name, name + " (2)"]);
+    // Removing the original keeps the distinct source and its rules installed.
+    await message({type:"removeList", name});
+    assert.deepEqual(await labels(), [name + " (2)"]);
   } finally {
     await message({type:"removeList", name});
+    await message({type:"removeList", name: name + " (2)"});
     await options.evaluate("navigator.storage.getDirectory().then(d => d.removeEntry('hourly-linked.txt')).catch(() => {})");
+    await options.evaluate("navigator.storage.getDirectory().then(d => d.removeEntry('another-folder', {recursive:true})).catch(() => {})");
     await options.call("Page.reload");
     await until("settings ready after local file checks", () => options.evaluate("document.getElementById('settings-form')?.hidden === false"));
   }

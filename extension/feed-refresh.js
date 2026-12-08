@@ -61,6 +61,7 @@ globalThis.NetwardenFeedRefresh = (() => {
   function info(entries) {
     return Object.fromEntries(entries.map(({summary, source}) => [summary.name, {
       type: source?.type || "snapshot", status: source?.status || "needsReconnect",
+      id: source?.id, origin: source?.type === "https" ? new URL(source.url).origin : undefined,
       lastChecked: source?.lastChecked ?? null, lastUpdated: source?.lastUpdated ?? null
     }]));
   }
@@ -71,12 +72,38 @@ globalThis.NetwardenFeedRefresh = (() => {
     const existing = entries.find(entry => entry.summary.name === base);
     // Older versions saved only the display name for custom URL imports.
     if (!existing?.source || existing.source.type === "snapshot") return base;
+    return unusedName(entries, base);
+  }
+
+  function unusedName(entries, base) {
     const occupied = new Set(entries.map(entry => entry.summary.name));
+    if (!occupied.has(base)) return base;
     for (let number = 2; ; number++) {
       const suffix = " (" + number + ")";
       const candidate = base.slice(0, 256 - suffix.length) + suffix;
       if (!occupied.has(candidate)) return candidate;
     }
+  }
+
+  async function fileDestination(entries, name, source, message) {
+    const existing = entries.find(entry => entry.summary.name === name);
+    // A row's reconnect action or an explicit collision choice identifies the generation
+    // the user saw. A removed or replaced row must never silently become the target.
+    if (message.replaceSourceId) {
+      if (!existing) return {error: "invalidList"};
+      return message.replaceSourceId === existing.source.id ? {name} : {error: "fileCollision", id: existing.source.id};
+    }
+    if (source.handle) {
+      for (const entry of entries) {
+        if (entry.source?.filename !== source.filename || !entry.source.handle) continue;
+        try {
+          if (await source.handle.isSameEntry(entry.source.handle)) return {name: entry.summary.name};
+        } catch { /* A revoked or unavailable handle cannot establish file identity. */ }
+      }
+    }
+    if (message.keepBoth === true) return {name: unusedName(entries, name)};
+    if (!existing) return {name};
+    return {error: "fileCollision", id: existing.source.id};
   }
 
   function dueAt(source, now) {
@@ -171,5 +198,5 @@ globalThis.NetwardenFeedRefresh = (() => {
     return {schedule, run};
   }
 
-  return Object.freeze({alarmName, create, forImport, migrate, info, validators, subscriptionName});
+  return Object.freeze({alarmName, create, forImport, migrate, info, validators, subscriptionName, fileDestination});
 })();

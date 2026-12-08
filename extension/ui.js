@@ -36,5 +36,11 @@ globalThis.NetwardenUI = (() => {
     return result.settings;
   }
 
-  return Object.freeze({ localize, send, setTheme });
+  function chooseInDialog(dialog) {
+    dialog.returnValue = "";
+    dialog.showModal();
+    return new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue), {once: true}));
+  }
+
+  return Object.freeze({ localize, send, setTheme, chooseInDialog });
 })();

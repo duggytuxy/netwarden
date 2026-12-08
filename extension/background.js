@@ -1,16 +1,18 @@
 "use strict";
 
 importScripts("threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-store.js", "import-rules.js", "protection-rules.js",
-  "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js", "warning-broker.js");
+  "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js", "warning-broker.js", "navigation-initiators.js");
 
 const policy = globalThis.NetwardenPolicy;
+const navigation = globalThis.NetwardenNavigationInitiators;
 const dnr = chrome.declarativeNetRequest;
 const store = globalThis.NetwardenImportStore;
 const badges = globalThis.NetwardenBlockCount;
 const automaticBlocks = globalThis.NetwardenAutoBlocks;
 const warnings = globalThis.NetwardenWarnings;
-// Reconciliation removes unused visit permits left by a stopped worker.
-const coreIds = [1, 2, 3, 4, 5, 6, ...Array.from({ length: 30 }, (_, i) => 50 + i), ...warnings.permitIds];
+// Only initiator rules depend on the browsing session. The warning broker owns its permits.
+const sessionCoreIds = [1, 7];
+const durableCoreIds = [2, 3, 4, 5, 6, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
 const subresources = NetwardenProtectionRules.resourceTypes;
 const allResources = ["main_frame", ...subresources];
 const navigationOnly = ["main_frame"];
@@ -72,13 +74,6 @@ function serialized(work) {
   return result;
 }
 
-function addNavigationRule(rules, mode, initiators) {
-  if (!initiators.length || mode === "listed") return;
-  const condition = { resourceTypes: ["main_frame"], regexFilter: "^https?://", initiatorDomains: initiators };
-  if (mode === "external") condition.domainType = "thirdParty";
-  rules.push({ id: 1, priority: 1, action: { type: "block" }, condition });
-}
-
 function rulesFor(settings, initiators, catalog) {
   if (!settings.enabled) return [];
   const httpTypes = settings.blockResources ? allResources : navigationOnly;
@@ -100,7 +95,7 @@ function rulesFor(settings, initiators, catalog) {
         condition: { initiatorDomains: [chrome.runtime.id], resourceTypes: subresources } });
     }
   }
-  addNavigationRule(rules, settings.mode, initiators);
+  navigation.addRules(rules, settings.mode, initiators);
   if ((automatic || settings.mode !== "listed") && settings.allowlist.length) {
     rules.push({ id: 2, priority: 3, action: { type: "allow" },
       condition: { requestDomains: settings.allowlist, regexFilter, resourceTypes } });
@@ -118,6 +113,15 @@ function rulesFor(settings, initiators, catalog) {
       { header: "content-security-policy", operation: "append", value: "base-uri 'self'" }
     ] }, condition });
   }
+  // Chrome 119 shares one budget between stores. A full legacy catalog must
+  // keep every filter even when private and regular tabs both need a navigation rule.
+  if (!dnr.MAX_NUMBER_OF_DYNAMIC_RULES && dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES && settings.blockResources) {
+    const durable = rules.filter(rule => !sessionCoreIds.includes(rule.id)).length;
+    const feedCount = catalog.entries.reduce((sum, entry) => sum + entry.ids.length, 0);
+    if (feedCount + durable + sessionCoreIds.length > dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) {
+      NetwardenProtectionRules.combineAdRoutes(rules);
+    }
+  }
   return rules;
 }
 
@@ -126,7 +130,10 @@ function feedCapacity(settings) {
   // Profiles without the optional document rule retain their full previous capacity.
   const reserved = 5 + Number(settings.restrictBaseUri === true) +
     NetwardenProtectionRules.build({ ...policy.defaults(), enabled: true }).length;
-  return (dnr.MAX_NUMBER_OF_SESSION_RULES || 5000) - reserved;
+  // Keep the existing import budget on browsers with larger dynamic allowances.
+  // Chrome 119 still shares a 5,000 rule budget across both stores.
+  const capacity = dnr.MAX_NUMBER_OF_DYNAMIC_RULES || dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES || 5000;
+  return Math.min(capacity, 5000) - reserved;
 }
 
 function scopedFeeds(rules, settings) {
@@ -152,8 +159,7 @@ function ruleSignature(value) {
   return JSON.stringify(value);
 }
 
-async function applyRules(current, desired, removeFeedIds = [], addFeedRules = []) {
-  if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
+function ruleDelta(current, desired) {
   const previous = new Map(current.map(rule => [rule.id, rule]));
   const addRules = [];
   for (const rule of desired) {
@@ -164,21 +170,40 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
       addRules.push(rule);
     }
   }
-  // Replace only changed IDs. A document registering a new initiator usually
-  // changes just the navigation rule, even with large domain lists installed.
-  if (!previous.size && !addRules.length && !removeFeedIds.length && !addFeedRules.length) return;
-  await dnr.updateSessionRules({
-    removeRuleIds: [...previous.keys(), ...removeFeedIds],
-    addRules: [...addRules, ...addFeedRules]
-  });
+  return {removeRuleIds: [...previous.keys()], addRules};
+}
+
+async function applyRules(current, desired, removeFeedIds = [], addFeedRules = []) {
+  if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
+  const isTransient = rule => sessionCoreIds.includes(rule.id);
+  const oldSession = current.filter(isTransient);
+  const newSession = desired.filter(isTransient);
+  const session = ruleDelta(oldSession, newSession);
+  const durable = ruleDelta(current.filter(rule => !isTransient(rule)), desired.filter(rule => !isTransient(rule)));
+  durable.removeRuleIds = durable.removeRuleIds.concat(removeFeedIds);
+  durable.addRules = durable.addRules.concat(addFeedRules);
+  const sessionChanged = session.removeRuleIds.length || session.addRules.length;
+  if (sessionChanged) await dnr.updateSessionRules(session);
+  if (!durable.removeRuleIds.length && !durable.addRules.length) return;
+  try {
+    // The catalog marker changes atomically with the corresponding feed rules.
+    await dnr.updateDynamicRules(durable);
+  } catch (error) {
+    if (sessionChanged) {
+      state = undefined;
+      await dnr.updateSessionRules(ruleDelta(newSession, oldSession));
+    }
+    throw error;
+  }
 }
 
 async function load() {
   if (state) return state;
-  const [local, session, current, catalog] = await Promise.all([
+  const [local, session, durable, transient, catalog] = await Promise.all([
     chrome.storage.local.get(["settings", "autoBlocks"]),
-    chrome.storage.session.get("initiators"),
-    dnr.getSessionRules({ ruleIds: coreIds }),
+    chrome.storage.session.get(["navigationInitiators", "initiators"]),
+    dnr.getDynamicRules({ruleIds: durableCoreIds}),
+    dnr.getSessionRules({ruleIds: [...sessionCoreIds, ...durableCoreIds]}),
     store.snapshot()
   ]);
   const stored = catalog.rollback ?? local.settings;
@@ -188,22 +213,32 @@ async function load() {
   if (migrated.length) await store.updateEntries(migrated);
   if (initializeSettings || catalog.rollback) await chrome.storage.local.set({ settings });
   freshInstallPending = false;
-  const initiators = settings.enabled ? session.initiators || [] : [];
+  const initiators = await navigation.restore(settings, session.navigationInitiators);
   const rules = rulesFor(settings, initiators, catalog);
   automaticBlocks.resetRuleCache();
   // The marker changes atomically with the feed version and both resource scopes.
   // An ordinary worker wake can skip even very large persisted domain lists.
-  const previous = current.find(rule => rule.id === 4);
+  const current = [...durable, ...transient.filter(rule => sessionCoreIds.includes(rule.id))];
+  const previous = durable.find(rule => rule.id === 4);
   const desired = rules.find(rule => rule.id === 4);
   if (ruleSignature(previous) !== ruleSignature(desired)) {
-    const old = previous === undefined ? [] : (await dnr.getSessionRules()).filter(rule => rule.id >= 100);
+    const old = previous === undefined ? [] : (await dnr.getDynamicRules()).filter(rule => rule.id >= 100);
     const feeds = desired === undefined || !catalog.entries.length ? [] : await store.read();
     await applyRules(current, rules, old.map(rule => rule.id), scopedFeeds(feeds, settings));
   } else {
     await applyRules(current, rules);
   }
-  if (!settings.enabled && session.initiators?.length) {
-    await chrome.storage.session.set({ initiators: [] });
+  // Chromium clears session rules on extension updates. Also retire legacy rules
+  // if a build reload kept them, after the durable replacement is installed.
+  if (transient.some(rule => durableCoreIds.includes(rule.id))) {
+    const legacy = (await dnr.getSessionRules()).filter(rule => durableCoreIds.includes(rule.id) || rule.id >= 100);
+    await dnr.updateSessionRules({removeRuleIds: legacy.map(rule => rule.id), addRules: []});
+  }
+  // Older releases mixed regular and private hosts without provenance. Open documents
+  // register again on update. Drop the old array without guessing which hosts were private.
+  if (session.initiators?.length) await chrome.storage.session.remove("initiators");
+  if (session.navigationInitiators && JSON.stringify(initiators) !== JSON.stringify(session.navigationInitiators)) {
+    await chrome.storage.session.set({navigationInitiators: initiators});
   }
   if (catalog.rollback) {
     await store.finishRollback();
@@ -259,16 +294,10 @@ function sourceOf(sender) {
   }
 }
 
-async function update(current, patch, initiator) {
+async function update(current, patch, source) {
   const settings = patch ? policy.normalizeSettings({ ...current.settings, ...patch }) : current.settings;
   const settingsChanged = patch && JSON.stringify(current.settings) !== JSON.stringify(settings);
-  let initiators = current.initiators;
-  if (!settings.enabled && initiators.length) {
-    initiators = [];
-  } else if (settings.enabled && initiator && !initiators.includes(initiator)) {
-    // Bound session memory even on networks with arbitrarily many private hostnames.
-    initiators = [...initiators.slice(-4095), initiator];
-  }
+  const initiators = await navigation.update(current.initiators, settings, source);
   if (!settingsChanged && initiators === current.initiators) return;
   if (settings.restrictBaseUri && !current.settings.restrictBaseUri && current.catalog.entries.length &&
       current.catalog.entries.reduce((count, entry) => count + entry.ids.length, 0) > feedCapacity(settings)) {
@@ -279,8 +308,8 @@ async function update(current, patch, initiator) {
     rules = rulesFor(settings, initiators, current.catalog);
   } else if (settings.mode !== "listed") {
     // Registering a new initiator can change only the navigation rule.
-    rules = current.rules.filter(rule => rule.id !== 1);
-    addNavigationRule(rules, settings.mode, initiators);
+    rules = current.rules.filter(rule => rule.id !== 1 && rule.id !== 7);
+    navigation.addRules(rules, settings.mode, initiators);
   }
   const scopeChanged = settings.blockResources !== current.settings.blockResources ||
     settings.blockWebSockets !== current.settings.blockWebSockets;
@@ -294,7 +323,7 @@ async function update(current, patch, initiator) {
   let sessionChanged = false;
   try {
     if (initiators !== current.initiators) {
-      await chrome.storage.session.set({ initiators });
+      await chrome.storage.session.set({navigationInitiators: initiators});
       sessionChanged = true;
     }
     if (settingsChanged) {
@@ -304,7 +333,7 @@ async function update(current, patch, initiator) {
   } catch (error) {
     state = undefined;
     try {
-      if (sessionChanged) await chrome.storage.session.set({ initiators: current.initiators });
+      if (sessionChanged) await chrome.storage.session.set({navigationInitiators: current.initiators});
     } finally {
       const restore = oldIds.length ? scopedFeeds(feeds || await store.read(), current.settings) : [];
       await applyRules(rules, current.rules, newFeeds.map(rule => rule.id), restore);
@@ -344,6 +373,11 @@ async function changeList(current, message, refreshedSource) {
       if (message.source?.type === "https" && /[?#]/.test(name)) throw new Error("invalidList");
       source = await NetwardenFeedRefresh.forImport(message.source, store.takeTransfer);
       if (source.type === "https") name = NetwardenFeedRefresh.subscriptionName(current.catalog.entries, name, source.url);
+      else if (source.type === "file" || message.fileImport || NetwardenSettingsBackup.validFileName(name)) {
+        const destination = await NetwardenFeedRefresh.fileDestination(current.catalog.entries, name, source, message);
+        if (destination.error) return {ok: false, error: destination.error, id: destination.id};
+        name = destination.name;
+      }
     } catch (error) {
       return {ok: false, error: error.message === "invalidUrl" ? "invalidUrl" : "invalidList"};
     }
@@ -359,7 +393,7 @@ async function changeList(current, message, refreshedSource) {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(message.text)));
     const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
     const dnsEndAnchors = source.dnsEndAnchors === true;
-    if (old?.fingerprint === fingerprint && (old.source?.dnsEndAnchors === true) === dnsEndAnchors) {
+    if (old?.ids.length && old.fingerprint === fingerprint && (old.source?.dnsEndAnchors === true) === dnsEndAnchors) {
       if (refreshedSource) source.lastUpdated = old.source.lastUpdated;
       await setSource(old, source);
       return refreshedSource ? {ok: true} : listResponse(current.catalog);
@@ -374,7 +408,7 @@ async function changeList(current, message, refreshedSource) {
     const occupied = new Set(others.flatMap(entry => entry.ids));
     const capacity = feedCapacity(current.settings) - occupied.size;
     feedRules = NetwardenImportRules.compile(parsed, occupied, capacity);
-    if (refreshedSource && !feedRules.length) return {ok: false, error: "emptyList"};
+    if (!feedRules.length) return {ok: false, error: "emptyList"};
     const summary = { name, blocked: parsed.domains.length, exceptions: parsed.exceptions.length,
       urls: parsed.urls.length, skipped: parsed.skipped };
     replacement = { summary, fingerprint, source, ids: feedRules.map(rule => rule.id) };
@@ -443,18 +477,41 @@ const feedRefresh = NetwardenFeedRefresh.create(
   })
 );
 
-async function restoreBackup(current, token) {
-  let backup;
+async function restoreBackup(current, message) {
+  const {token, approval, decision} = message;
+  let backup, file, preview;
   try {
-    const file = await store.takeTransfer(token);
+    const staged = await store.takeTransfer(token);
+    if (approval !== undefined || decision !== undefined) {
+      if (!staged?.approval || approval !== staged.approval || !["offline", "resume"].includes(decision)) {
+        return {ok: false, error: "invalidBackup"};
+      }
+      preview = staged;
+    }
+    file = preview ? preview.file : staged;
     backup = await NetwardenSettingsBackup.decode(file, feedCapacity);
   } catch (error) {
     return {ok: false, error: ["ruleLimit", "backupTooLarge"].includes(error.message) ? error.message : "invalidBackup"};
   }
   const {settings, sources} = backup;
-  for (const {entry} of sources) NetwardenFeedRefresh.migrate(entry);
+  const pending = NetwardenSettingsBackup.newSubscriptions(sources, current.catalog.entries);
+  const addresses = [...pending.keys()];
+  if (addresses.length) {
+    const reviewed = new Set(preview?.addresses);
+    // The token binds the decision to one staged backup. Recheck exact URLs in
+    // case another options tab removed or changed a subscription during review.
+    if (!preview || addresses.some(url => !reviewed.has(url))) {
+      const approval = crypto.randomUUID();
+      await store.stageTransfer(token, {file, approval, addresses});
+      const origins = [...new Set(addresses.map(url => new URL(url).origin))].sort();
+      return {ok: false, error: "reviewSubscriptions", approval, origins};
+    }
+    if (decision === "offline") {
+      for (const entries of pending.values()) for (const entry of entries) NetwardenSettingsBackup.offline(entry);
+    }
+  }
   const catalog = {version: current.catalog.version % 1000000000 + 1, entries: sources.map(source => source.entry)};
-  const initiators = settings.enabled ? current.initiators : [];
+  const initiators = await navigation.update(current.initiators, settings);
   const rules = rulesFor(settings, initiators, catalog);
   const oldIds = current.settings.enabled ? current.catalog.entries.flatMap(entry => entry.ids) : [];
   const newFeeds = settings.enabled ? scopedFeeds(sources.flatMap(source => source.rules), settings) : [];
@@ -477,8 +534,8 @@ async function restoreBackup(current, token) {
   NetwardenRequestMatcher.clear();
   state = {settings, initiators, rules, catalog};
   await automaticBlocks.invalidate(catalog.version).catch(() => {});
-  if (!settings.enabled && current.initiators.length) {
-    await chrome.storage.session.set({initiators}).catch(() => { state = undefined; });
+  if (initiators !== current.initiators) {
+    await chrome.storage.session.set({navigationInitiators: initiators}).catch(() => { state = undefined; });
   }
   await badges.configure(settings.enabled, settings.language).catch(() => {});
   return {...listResponse(catalog), settings};
@@ -495,7 +552,7 @@ async function handle(message, source) {
           !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(message.token)) {
         return {ok: false, error: "notAllowed"};
       }
-      if (message.type === "restoreBackup") return restoreBackup(current, message.token);
+      if (message.type === "restoreBackup") return restoreBackup(current, message);
       try {
         const file = await NetwardenSettingsBackup.create(current.settings, current.catalog.entries, store.read);
         await store.stageTransfer(message.token, file);
@@ -544,7 +601,7 @@ async function handle(message, source) {
       // keep loading resources. Rule registration can proceed concurrently.
       const restore = source.topLevelWebDocument && current.settings.enabled ?
         badges.restore(source.tabId).catch(() => {}) : undefined;
-      await Promise.all([update(current, null, source.initiator), restore]);
+      await Promise.all([update(current, null, source), restore]);
       // Most frames have already read settings locally. Avoid serializing both
       // domain lists a second time when they only need registration and cached hosts.
       const result = message.includeSettings === false ? { ok: true } : { ok: true, settings: current.settings };
@@ -555,7 +612,7 @@ async function handle(message, source) {
     }
     case "enableProtection":
       if (!source.mail || !current.settings.webmailPrompt) return { ok: false, error: "notAllowed" };
-      await update(current, { enabled: true }, source.initiator);
+      await update(current, { enabled: true }, source);
       break;
     case "setPopupProtection": {
       if (!source.popup || typeof message.enabled !== "boolean") return { ok: false, error: "notAllowed" };
@@ -598,8 +655,29 @@ chrome.webRequest.onErrorOccurred.addListener(request => {
   }).catch(() => {});
 }, { urls: ["http://*/*", "https://*/*"] });
 
+async function updatePrivateTab(change) {
+  if (!state) {
+    // When the worker woke for a tab event, reconcile only if private rules exist.
+    const {navigationInitiators} = await chrome.storage.session.get("navigationInitiators");
+    if (!Object.keys(navigationInitiators?.privateTabs || {}).length) return;
+    await load();
+  }
+  try {
+    await update(state, null, change);
+  } catch {
+    // Reconcile against Chromium's live private tabs after a transient rule or
+    // storage failure, including when the last private tab has just closed.
+    state = undefined;
+    await load();
+  }
+}
+
+chrome.tabs.onCreated.addListener(tab => {
+  if (tab.incognito) serialized(() => updatePrivateTab({tabId: tab.id, incognito: true, created: true})).catch(() => { state = undefined; });
+});
 chrome.tabs.onRemoved.addListener(id => {
-  serialized(() => Promise.all([badges.forget(id), warnings.closed(id)])).catch(() => {});
+  serialized(() => Promise.allSettled([updatePrivateTab({tabId: id, closed: true}).catch(() => { state = undefined; }),
+    badges.forget(id), warnings.closed(id)])).catch(() => {});
 });
 chrome.tabs.onUpdated.addListener((id, change) => {
   warnings.changed(id, change, serialized);

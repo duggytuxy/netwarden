@@ -10,6 +10,8 @@ const files = ["threats", "policy", "locale-data", "i18n", "cosmetic", "content"
   readFileSync(path.join(__dirname, "..", "extension", name + ".js"), "utf8"));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+class MouseEvent {}
+
 class EventSource {
   listeners = new Map();
   addEventListener(type, handler, options) {
@@ -23,11 +25,12 @@ class EventSource {
   }
   emit(type, extra = {}) {
     const event = {
-      type, cancelable: true, stopped: false, defaultPrevented: false, timeStamp: performance.now(),
+      type, isTrusted: true, cancelable: true, stopped: false, defaultPrevented: false, timeStamp: performance.now(),
       composedPath: () => [event.target], stopPropagation() {},
       stopImmediatePropagation() { this.stopped = true; },
       preventDefault() { this.defaultPrevented = true; }, ...extra
     };
+    if (type === "click" && !extra.plainEvent) Object.setPrototypeOf(event, MouseEvent.prototype);
     for (const listener of this.listeners.get(type) ?? []) {
       listener(event);
       if (event.stopped) break;
@@ -62,6 +65,13 @@ class HTMLFormElement extends Element {
   controls = [];
   get elements() { return this.controls; }
 }
+class HTMLAnchorElement extends Element {}
+class HTMLAreaElement extends HTMLAnchorElement {}
+for (const key of ["protocol", "username", "password", "hostname", "origin", "pathname", "search"]) {
+  Object.defineProperty(HTMLAnchorElement.prototype, key, {
+    get() { return URL.parse(this.getAttribute("href"), this.baseURI)?.[key] ?? ""; }
+  });
+}
 class HTMLInputElement extends Element {
   matches(selector) { return selector === ":disabled" && !!this.disabled; }
   closest(selector) { return selector === "datalist" && this.parent?.localName === selector ? this.parent : null; }
@@ -74,6 +84,10 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   document.adoptedStyleSheets = [];
   document.baseURI = url;
   document.querySelector = () => null;
+  document.getElementsByTagName = () => ({*[Symbol.iterator]() {
+    const base = document.querySelector("base[target]");
+    if (base) yield base;
+  }});
   document.documentElement = new Element("html");
   document.createElement = name => new Element(name);
   const window = new EventSource();
@@ -105,7 +119,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   };
   const context = vm.createContext({ window, document, location: new URL(url), chrome, origin, URL, AbortController,
     Date: class extends Date { static now() { return clock.now; } },
-    HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement,
+    MouseEvent, HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement, HTMLAnchorElement, HTMLAreaElement,
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout: () => 1, clearTimeout() {} });
   function inject() {
     for (const script of files) vm.runInContext(script, context);
@@ -113,7 +127,8 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   inject();
 
   function make(tag, attributes = {}) {
-    const Constructor = tag === "form" ? HTMLFormElement : tag === "input" ? HTMLInputElement : Element;
+    const constructors = {form: HTMLFormElement, input: HTMLInputElement, a: HTMLAnchorElement, area: HTMLAreaElement};
+    const Constructor = constructors[tag] || Element;
     const node = new Constructor(tag, attributes);
     node.baseURI = document.baseURI;
     return node;
@@ -186,7 +201,7 @@ test("counts only genuine, newly canceled primary and middle clicks, with no des
   p.activate("auxclick", [link], { isTrusted: true, button: 1 });
   assert.equal(blocked().length, 2);
   for (const [type, extra] of [
-    ["click", { isTrusted: false, button: 0 }], ["contextmenu", { isTrusted: true }],
+    ["contextmenu", { isTrusted: true }],
     ["dragstart", { isTrusted: true }], ["click", { isTrusted: true, button: 2 }],
     ["click", { isTrusted: true, button: 0, defaultPrevented: true }]
   ]) {
@@ -196,6 +211,47 @@ test("counts only genuine, newly canceled primary and middle clicks, with no des
   p.change({ enabled: false });
   p.activate("click", [link], { isTrusted: true, button: 0 });
   assert.deepEqual(blocked().map(message => Object.keys(message)), [["type"], ["type"]]);
+});
+
+test("scripted non-navigation events leave page handlers and notices alone", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", blocklist: ["deny.example"]}});
+  await settle();
+  for (const host of ["allow.example", "deny.example"]) {
+    const href = "https://" + host + "/article";
+    const link = p.make("a", {href});
+    for (const type of ["keydown", "contextmenu", "auxclick", "dragstart", "submit"]) {
+      const event = p.activate(type, [link], {isTrusted: false, key: "Enter", button: 1});
+      assert.equal(event.defaultPrevented, false);
+      assert.equal(event.stopped, false);
+    }
+    for (const node of [link, p.make("button", {"data-url": href}), p.make("span", {role: "link", "data-url": href})]) {
+      assert.equal(p.activate("click", [node], {isTrusted: false, button: 0}).defaultPrevented, false);
+    }
+  }
+  assert.equal(p.notice(), undefined);
+  assert.deepEqual(p.messages, ["getSettings"]);
+});
+
+test("scripted real links retain in-page protections outside native network coverage", async () => {
+  const p = page({settings: {enabled: true, mode: "external"}});
+  await settle();
+  const mail = p.make("a", {href: "mailto:person@example.test"});
+  const click = {isTrusted: false, button: 0};
+  assert.equal(p.activate("click", [mail], {...click, plainEvent: true}).defaultPrevented, false);
+  assert.equal(p.activate("click", [mail], click).defaultPrevented, true);
+  const sameSite = p.make("a", {href: p.document.baseURI.replace("https://", "https://sub.")});
+  assert.equal(p.activate("click", [sameSite], click).defaultPrevented, true);
+  const custom = p.make("button", {"data-url": "mailto:person@example.test"});
+  assert.equal(p.activate("click", [custom], click).defaultPrevented, true);
+  const privatePage = page({incognito: true, settings: {enabled: true, mode: "all"}});
+  const frame = page({iframe: true, settings: {enabled: true, mode: "listed", blockResources: false, blocklist: ["deny.example"]}});
+  await settle();
+  const child = privatePage.make("a", {href: "https://destination.example/", target: "_blank"});
+  assert.equal(privatePage.activate("click", [child], click).defaultPrevented, true);
+  const frameButton = frame.make("span", {role: "link", "data-href": "https://deny.example/"});
+  assert.equal(frame.activate("click", [frameButton], click).defaultPrevented, true);
+  assert.equal(p.notice(), undefined);
+  assert.deepEqual(p.messages, ["getSettings"]);
 });
 
 test("reports only a canonical host for genuine deceptive native destinations", async () => {
@@ -495,7 +551,8 @@ test("native password submissions honor transport, method and manual destination
   assert.equal(send().defaultPrevented, false);
   p.change({ blocklist: ["sub.destination.test"] });
   assert.equal(send().stopped, true);
-  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "blocked");
+  // A submission without a new gesture cannot replace the original password notice.
+  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "unsafePassword");
   p.change({ allowlist: [], blocklist: [] });
   button.setAttribute("formmethod", "Dialog");
   assert.equal(send().defaultPrevented, false);
