@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers versions 0.1.9 through 0.1.16 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers versions 0.1.9 through 0.1.17 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 
@@ -12,7 +12,7 @@ In version 0.1.13, you can also restrict a document's base URL to its own origin
 
 When you switch protection from the toolbar in 0.1.13, NETwarden uses the current tab, window, document identifier and address to reload the page you selected. These checks take place in memory.
 
-To hide ads, NETwarden checks page elements, including their attributes and labels. On supported YouTube pages, it examines player responses, ad controls and chapter titles and times to remove recognized placements or skip a labeled sponsor segment. These checks happen inside the tab. NETwarden does not send page contents, interactions or the addresses you visit to the developer or to a reputation service.
+To hide ads, NETwarden checks page elements, including their attributes and labels. On supported YouTube pages, it examines player responses, ad controls and chapter titles and times to remove recognized placements or skip a labeled sponsor segment. On supported Dailymotion, Vimeo and Twitch recordings, NETwarden can also use the title and timing of an active chapter supplied by the player. These checks happen inside the tab. The built-in rules allow the regular YouTube player to send playback and watch-time reports to YouTube and block those reports on its privacy-enhanced embed hosts. YouTube's history settings determine whether it records views. NETwarden applies the same rules regardless of sign-in state. NETwarden does not send page contents, interactions or the addresses you visit to the developer or to a reputation service.
 
 ## What stays in your browser
 

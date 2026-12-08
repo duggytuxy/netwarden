@@ -10,8 +10,7 @@ globalThis.NetwardenAutoBlocks = (() => {
   const trackerRuleIds = new Set([51, 60, 61]);
   const adRuleIds = new Set([50, 53, 54, 55, 62, 63]);
   const deceptiveRuleIds = new Set([52, 56, 57]);
-  const trackerHosts = ["analytics.google.com", "bat.bing.com", "clarity.ms", "connect.hotjar.com",
-    "google-analytics.com", "script.hotjar.com", "snap.licdn.com", "static.hotjar.com"];
+  const trackerHosts = NetwardenProtectionRules.trackerHosts;
   const methods = ["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"];
   const domainConditions = new Set(["resourceTypes", "requestMethods", "requestDomains", "excludedRequestDomains"]);
   const exactConditions = new Set(["resourceTypes", "urlFilter", "isUrlFilterCaseSensitive"]);
@@ -266,7 +265,8 @@ globalThis.NetwardenAutoBlocks = (() => {
       }
       let kind = "ad";
       if (deceptiveRuleIds.has(ruleId)) kind = "deceptive";
-      else if (trackerRuleIds.has(ruleId) || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain)))) kind = "tracker";
+      else if (trackerRuleIds.has(ruleId) || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain))) ||
+          (ruleId === 55 && (host === "arclight.vimeo.com" || host === "lensflare.vimeo.com"))) kind = "tracker";
       return remember(host, {kind});
     });
   }

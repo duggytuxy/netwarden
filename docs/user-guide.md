@@ -60,15 +60,19 @@ To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains**
 
 With **Block ad and tracker requests** enabled, NETwarden removes recognized ad placements from YouTube's initial player data and supported player responses on the desktop and mobile websites. This lets the player start the selected video directly when those placements are its source of ads. Adding the YouTube host to **Allowed domains** turns off this part of the filter there.
 
-Chromium also blocks dedicated ad delivery requests, ad impressions and streaming statistics beacons, including recognized beacons from privacy-enhanced embeds. The rules preserve normal media delivery, captions and watch history requests.
+NETwarden blocks dedicated ad delivery requests, ad impressions, streaming statistics beacons and web player event logging through Chromium. On `youtube.com`, `www.youtube.com` and `m.youtube.com`, the built-in rules allow the playback and watch-time reports that YouTube uses for watch history and resume position. The rule applies to everyone and does not read your sign-in state. Your YouTube history settings and any additional filter lists still apply. [YouTube Help on playback progress](https://support.google.com/youtube/answer/7174115?hl=en)
+
+On the privacy-enhanced player at `youtube-nocookie.com` and `www.youtube-nocookie.com`, NETwarden continues to block these playback and watch-time beacons. Video streams, player configuration and captions remain eligible to load.
 
 With **Hide ad spaces** enabled, promoted cards collapse in the home grid, search results and recommendations. NETwarden also collapses ad-only Shorts and mobile companion slots and hides shopping stickers over the player. Ordinary videos can fill the space. If an ad still plays, NETwarden activates the visible Skip control as soon as the player makes it available. If the player ignores the click, the extension can advance the separate ad media to its end after checking both the ad clock and the duration of the selected video. An ad without a Skip control can play to completion.
 
 For a sponsorship recorded inside the video, NETwarden uses chapters on the watch page. It looks for a timed chapter explicitly labeled as a sponsor or paid promotion, including titles beginning with “Sponsored by” and the corresponding French, Italian or Spanish wording. The current player chapter must match, and the next chapter must supply an end time. NETwarden skips that passage once, so you can rewind to see it. Some descriptions expose their timestamps only when expanded. Unmarked sponsorships play normally. Chapter detection runs on the device.
 
-## Dailymotion and other video players
+## Dailymotion, Vimeo and Twitch
 
-On Dailymotion and other sites, Chromium blocks requests that match enabled network rules. Optional lists can add ad and tracker destinations. Cosmetic rules can hide recognizable ad containers. NETwarden 0.1.16 has no Dailymotion-specific player or sponsor-chapter filter. In-video sponsorships and ads delivered as part of the same video stream can still play.
+With **Block ad and tracker requests** enabled, NETwarden filters known destinations for Dailymotion audience measurement, Vimeo player analytics and Twitch ad delivery and telemetry. The built-in rules leave player configuration, content delivery and Twitch's GraphQL API accessible. Other enabled lists still apply their own rules.
+
+With **Hide ad spaces** enabled, NETwarden collapses recognized Dailymotion display banners, Twitch display ad wrappers and image-only placements explicitly linked as sponsored. In the Dailymotion embed, NETwarden can activate the player's visible, enabled **Skip Ad** button and hide a separate companion banner. On supported recording pages it also checks the player's active HTML chapter track. A single explicitly labeled sponsor chapter can be skipped once when its end is seekable and matches the start of the next chapter. Rewind to play it. Ordinary subtitles, unmarked paid segments and ads stitched into a stream without a recognized chapter can still play. Twitch live channels do not use this chapter skip.
 
 ## Webmail reminder
 
