@@ -30,7 +30,18 @@ globalThis.NetwardenBackupPanel = (() => {
         if (selected.size > NetwardenSettingsBackup.maxBytes) throw new Error("backupTooLarge");
         await NetwardenImportStore.stageTransfer(token, selected);
       }
-      const result = await chrome.runtime.sendMessage({type: isRestore ? "restoreBackup" : "exportBackup", token});
+      const request = {type: isRestore ? "restoreBackup" : "exportBackup", token};
+      let result = await chrome.runtime.sendMessage(request);
+      while (isRestore && result?.error === "reviewSubscriptions") {
+        document.getElementById("backup-origins").replaceChildren(...result.origins.map(origin => {
+          const item = document.createElement("li");
+          item.textContent = origin;
+          return item;
+        }));
+        const decision = await NetwardenUI.chooseInDialog(document.getElementById("backup-review"));
+        if (decision !== "offline" && decision !== "resume") { message = ""; return; }
+        result = await chrome.runtime.sendMessage({...request, approval: result.approval, decision});
+      }
       if (!result?.ok) throw new Error(result?.error);
       if (isRestore) {
         restored(result);

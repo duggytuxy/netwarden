@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { until } from "./chromium.mjs";
 
-export async function testSettingsTransfer(browser, options, set, directory) {
+export async function testSettingsTransfer(browser, options, set, directory, subscription) {
   const message = payload => options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(payload) + ")");
   const original = (await message({type: "getSettings"})).settings;
   const name = "portable-test.txt";
+  await options.call("Page.bringToFront");
   await browser.send("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: directory});
   try {
     await set({language: "it", theme: "dark", allowlist: ["trusted.example"], blocklist: ["custom.example"],
@@ -33,6 +34,36 @@ export async function testSettingsTransfer(browser, options, set, directory) {
       "document.getElementById('imported-lists').textContent.includes('portable-test.txt') && document.documentElement.lang === 'it'"));
     assert.deepEqual((await message({type:"getSettings"})).settings, saved);
     assert.equal((await message({type:"getLists"})).lists[0].name, name);
+
+    const url = "https://destination.test/hourly.txt?edition=two";
+    const foreign = join(directory, "third-party.netwarden");
+    const remote = {...list, subscription: {type:"https", url}};
+    await writeFile(foreign, [header, remote].map(row => JSON.stringify(row)).join("\n"));
+    const hits = () => subscription.requests.filter(row => row.url === url).length;
+    const before = hits();
+    const choose = async () => {
+      await options.call("DOM.setFileInputFiles", {nodeId, files:[foreign]});
+      await options.click("#restore-backup");
+      await until("restore waits for source approval", () => options.evaluate("document.getElementById('backup-review').open"));
+      assert.equal(await options.evaluate("document.getElementById('backup-origins').innerText.trim()"), new URL(url).origin);
+      assert.equal(hits(), before);
+    };
+    await choose();
+    await options.click('#backup-review button[value="cancel"]');
+    await until("cancelled restore", () => options.evaluate("!document.getElementById('choose-backup').disabled"));
+    assert.equal((await message({type:"getLists"})).refresh[name].type, "snapshot");
+    // Cancel retains the selection. The following action imports its effective
+    // rules without granting the backup's HTTPS address a recurring request.
+    await options.click("#restore-backup");
+    await until("review before offline restore", () => options.evaluate("document.getElementById('backup-review').open"));
+    await options.click('#backup-review button[value="offline"]');
+    await until("restored offline", () => options.evaluate("document.getElementById('backup-file').files.length === 0"));
+    assert.equal((await message({type:"getLists"})).refresh[name].type, "snapshot");
+    assert.equal(hits(), before);
+    await choose();
+    await options.click('#backup-review button[value="resume"]');
+    await until("explicitly approved subscription starts its first check", () => hits() > before);
+    assert.equal((await message({type:"getLists"})).refresh[name].origin, new URL(url).origin);
   } finally {
     await message({type:"removeList", name});
     await set(original);
@@ -59,7 +90,10 @@ export async function testCatalogTransfer(options, count) {
       const blob = await NetwardenImportStore.takeTransfer(token);
       await send({type: "removeList", name: before[0].name});
       await NetwardenImportStore.stageTransfer(token, blob);
-      const restored = await send({type: "restoreBackup", token});
+      const request = {type: "restoreBackup", token};
+      const preview = await chrome.runtime.sendMessage(request);
+      if (preview.error !== "reviewSubscriptions" || !preview.approval) throw new Error("Missing subscription review");
+      const restored = await send({...request, decision: "resume", approval: preview.approval});
       globalThis.transferTest = {before, after: restored.lists, bytes: blob.size};
     })().catch(error => { globalThis.transferTest = {error: error.message}; }); true`);
   const result = await until("restored installed list catalog", () => options.evaluate("globalThis.transferTest"), 60000);

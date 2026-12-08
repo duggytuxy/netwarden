@@ -50,7 +50,7 @@ jobs:
           CHROMIUM: ${{ runner.temp }}/chrome-linux64/chrome
         run: |
           sudo locale-gen fr_FR.UTF-8
-          node --test tests/chromium.mjs
+          node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs
 
   plumber:
     name: Verify workflow security

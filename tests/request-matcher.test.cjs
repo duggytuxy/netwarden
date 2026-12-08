@@ -112,6 +112,15 @@ test("document header changes supply no block evidence and preserve feed attribu
   }
 });
 
+test("private navigation rules supply evidence only for their own tabs", async () => {
+  const {match, state} = setup();
+  state.rules.push({id: 7, priority: 1, action: {type: "block"},
+    condition: {resourceTypes: ["main_frame"], initiatorDomains: ["internal"], tabIds: [9]}});
+  const request = {type: "main_frame", initiator: "http://internal"};
+  assert.equal(await match("https://ordinary.example/", {...request, tabId: 9}), 7);
+  assert.equal(await match("https://ordinary.example/", {...request, tabId: 8}), null);
+});
+
 test("YouTube mid-roll requests match only the dedicated endpoint", async () => {
   const {match} = setup();
   const request = {type: "xmlhttprequest", initiator: "https://www.youtube.com"};

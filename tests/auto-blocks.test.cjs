@@ -30,7 +30,7 @@ function start(data = {}) {
       }
     }},
     declarativeNetRequest: {
-      async getSessionRules({ruleIds: [id]}) {
+      async getDynamicRules({ruleIds: [id]}) {
         calls.rules++;
         const condition = conditions.get(id);
         return condition ? [{id, action: {type: "block"}, condition}] : [];
@@ -75,6 +75,13 @@ test("YouTube ad metadata and CDN initialization store the hostname without bloc
   assert.deepEqual(entries, [["www.youtube.com", "ad"], ["video.googlevideo.com", "ad"]]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
   assert.doesNotMatch(JSON.stringify(data), /private|adunit|initplayback/);
+});
+
+test("the compact legacy ad rule only records the LinkedIn tracking route", async () => {
+  const {record, api} = start();
+  assert.equal(await record(53, "https://video.test/_xa/ads_batch", "image"), false);
+  assert.equal(await record(53, "https://linkedin.com/li/tscp/sct", "image"), true);
+  assert.deepEqual(Array.from(await api.list(1), row => row.host), ["linkedin.com"]);
 });
 
 test("unknown, manual, generic and private matches do not create or prune stored history", async () => {
@@ -190,7 +197,8 @@ test("site ad observations and threat matches remain local evidence without doma
   assert.equal(await api.recordSiteAd("linkedin.com", 1, true), false);
   assert.equal(await api.recordSiteAd("www.linkedin.com", 1), true);
   assert.equal(await api.recordSiteAd("www.linkedin.com", 1), false);
-  for (const id of [53, 54, 55, 56, 57]) await record(id, "https://rule" + id + ".test/path");
+  await record(53, "https://linkedin.com/li/tscp/sct");
+  for (const id of [54, 55, 56, 57]) await record(id, "https://rule" + id + ".test/path");
   // A first-party ad fetch is counted without caching the site's playback hostname.
   assert.equal(await record(58, "https://video.test/_xa/ads_batch", "xmlhttprequest"), false);
   assert.equal(await record(59, "https://proxy.test/_z/example", "main_frame"), false);

@@ -8,11 +8,14 @@
   const policy = globalThis.NetwardenPolicy;
   const i18n = globalThis.NetwardenI18n;
   const cosmetic = globalThis.NetwardenCosmetic;
-  const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
+  const attribute = Function.prototype.call.bind(Element.prototype.getAttribute);
   const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get;
   const observedRoots = new WeakSet();
   const activationByEvent = new WeakMap();
   const activationEvents = ["click", "auxclick", "keydown", "contextmenu", "dragstart", "submit"];
+  const bases = document.getElementsByTagName("base");
+  // Same-document navigation on HTTP(S) preserves the origin. Inherited frames can acquire one later.
+  const networkOrigin = ["http:", "https:"].includes(location.protocol) ? location.origin : undefined;
   const lifetime = new AbortController();
   const capture = { capture: true, signal: lifetime.signal };
   let settings = policy.defaults();
@@ -115,12 +118,48 @@
     if (expiresAt > Date.now() && isSameTabLink(nativeControl, event, target)) return { reason: "imported" };
   }
 
-  function blocksForm(form, submitter, submitting = false) {
+  function blocksForm(form, submitter, submitting = false, programmatic = false) {
     const method = ((submitter && attribute(submitter, "formmethod")) ?? attribute(form, "method"))?.toLowerCase();
     if (method === "dialog") return false;
     const action = (submitter && attribute(submitter, "formaction")) ?? attribute(form, "action");
     // HTML submits an absent or empty action to the document URL, even with a <base> element.
-    return blockedDestination(action || location.href, document.baseURI, form, null, submitting ? method || "get" : undefined);
+    const href = action || location.href;
+    if (programmatic && (!settings.blockUnsafePasswords || !sendsPassword(form)) &&
+        nativeSyntheticTarget(form, href, true, submitter && attribute(submitter, "formtarget"))) return false;
+    return blockedDestination(href, document.baseURI, form, null, submitting ? method || "get" : undefined);
+  }
+
+  function nativeSyntheticTarget(node, href, native, targetOverride) {
+    let target;
+    // Native links expose their live, resolved URL components, including changes to the document base.
+    if (native && (node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement)) {
+      target = node;
+    } else {
+      try { target = new URL(href, node instanceof HTMLFormElement ? document.baseURI : node.baseURI); } catch { return false; }
+    }
+    if ((target.protocol !== "http:" && target.protocol !== "https:") || target.username || target.password ||
+        target.hostname.endsWith(".")) return false;
+    const sameOrigin = target.origin === (networkOrigin ?? location.origin);
+    if (sameOrigin && target.pathname === location.pathname && target.search === location.search) return false;
+    // Link modes that require a transient initiator rule stay in the DOM guard.
+    // The target may be a new tab or an older registration may have expired.
+    if (settings.mode !== "listed" && !(settings.mode === "external" && sameOrigin)) return false;
+    // In this mode manual domain rules cover all HTTP request types, including
+    // frame navigations initiated by a custom button. Deceptive links have a
+    // narrower native scope, so their actual browsing context still matters.
+    if (settings.mode === "listed" && settings.blockResources &&
+        (!settings.blockDeceptive || !NetwardenThreats.isLookalike(target.hostname))) return true;
+    if (!native || attribute(node, "download") !== null) return false;
+    let frame = targetOverride ?? attribute(node, "target");
+    if (!frame) {
+      for (const base of bases) {
+        frame = attribute(base, "target");
+        if (frame !== null) break;
+      }
+    }
+    frame = (frame || "_self").toLowerCase();
+    const top = window === window.top;
+    return frame === "_top" || frame === "_blank" || (frame === "_self" && top) || (frame === "_parent" && window.parent === window.top);
   }
 
   function blocksElement(node, event) {
@@ -137,6 +176,7 @@
     if (link) {
       const htmlHref = attribute(node, "href");
       const href = htmlHref ?? node.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+      if (!event.isTrusted && href !== null && nativeSyntheticTarget(node, href, true)) return false;
       const native = node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
         htmlHref !== null && attribute(node, "download") === null;
       const block = href !== null && blockedDestination(href, node.baseURI, native ? node : null, event);
@@ -160,11 +200,13 @@
       for (const name of ["href", "data-href", "data-url"]) {
         const href = attribute(node, name);
         if (href === null) continue;
+        if (!event.isTrusted && nativeSyntheticTarget(node, href, false)) continue;
         const block = blockedDestination(href, node.baseURI);
         if (block) return block;
       }
     }
-    if (event.type !== "click" && event.type !== "keydown") return false;
+    // A programmatic submit-button click produces a genuine submit event.
+    if (!event.isTrusted || (event.type !== "click" && event.type !== "keydown")) return false;
     const submit = formControl && (node.type === "submit" || node.type === "image");
     return submit && node.form && !node.disabled && blocksForm(node.form, node);
   }
@@ -231,6 +273,10 @@
 
   function guard(event) {
     if (!settings.enabled || !event.cancelable) return;
+    // Only a primary mouse click can perform native link activation when
+    // dispatched by page code. Other synthetic events never need a DOM verdict.
+    if (!event.isTrusted && (event.type !== "click" || !(event instanceof MouseEvent) ||
+        event.button !== 0 || event.defaultPrevented)) return;
     if (event.type === "keydown" && (event.isComposing || !["Enter", " "].includes(event.key))) return;
     if (event.type === "auxclick" && event.button !== 1) return;
     if (!hasLiveContext()) return;
@@ -252,7 +298,7 @@
     }
     const activation = userActivation(event, path);
     const submission = event.type === "submit";
-    let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter, true);
+    let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter, true, !activation);
     for (const node of path) {
       if (node instanceof ShadowRoot) observeShadow(node);
       else if (!submission && !blocked) blocked = blocksElement(node, event);
@@ -269,7 +315,7 @@
         // The worker checks its own rules before replacing this top-level document.
         chrome.runtime.sendMessage({type: "openLinkWarning", target: blocked.warningTarget}).catch(() => {});
       }
-      if (!password || !alreadyCanceled) showNotice(password ? "unsafePassword" : "blocked");
+      if (event.isTrusted && (!submission || activation) && (!password || !alreadyCanceled)) showNotice(password ? "unsafePassword" : "blocked");
     }
   }
 
@@ -470,10 +516,13 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !hasLiveContext()) return;
     if (Object.hasOwn(changes, "settings")) {
-      const wasEnabled = settings.enabled;
+      const previous = settings;
       revision++;
       applySettings(changes.settings.newValue);
-      if (!wasEnabled && settings.enabled) registerDocument();
+      if (settings.enabled && (!previous.enabled || (previous.mode === "listed" && settings.mode !== "listed"))) {
+        registrationEpoch++;
+        registerDocument();
+      }
     }
     if (Object.hasOwn(changes, "autoNavigation") && settings.enabled && canReceiveProjection()) {
       const value = changes.autoNavigation.newValue;

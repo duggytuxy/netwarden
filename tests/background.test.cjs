@@ -6,7 +6,7 @@ const { webcrypto } = require("node:crypto");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const files = Object.fromEntries(["background.js", "threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "auto-blocks.js", "request-matcher.js", "warning-broker.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
+const files = Object.fromEntries(["background.js", "navigation-initiators.js", "threats.js", "protection-rules.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "auto-blocks.js", "request-matcher.js", "warning-broker.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
   name => [name, readFileSync(path.join(__dirname, "../extension", name), "utf8")]
 ));
 
@@ -14,7 +14,7 @@ const id = "abcdefghijklmnopabcdefghijklmnop";
 const extensionOrigin = "chrome-extension://" + id;
 const popup = { id, url: extensionOrigin + "/popup.html", origin: extensionOrigin };
 const options = { id, url: extensionOrigin + "/options.html", origin: extensionOrigin, frameId: 0 };
-const website = { id, url: "https://sender.test/inbox", origin: "https://sender.test", tab: { id: 2 }, frameId: 0 };
+const website = { id, url: "https://sender.test/inbox", origin: "https://sender.test", tab: { id: 2, incognito: false }, frameId: 0 };
 const webmail = { ...website, url: "https://mail.google.com/mail/u/0", origin: "https://mail.google.com" };
 const get = { type: "getSettings" };
 const enable = { type: "enableProtection" };
@@ -28,7 +28,7 @@ function event() {
   };
 }
 
-function worker(data = { local: {}, session: {}, rules: [] }) {
+function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = false) {
   const onChanged = event();
   const failures = { rules: false, local: false };
   const counts = { rules: 0, builds: 0, session: 0, payloadReads: 0 };
@@ -71,6 +71,7 @@ function worker(data = { local: {}, session: {}, rules: [] }) {
   };
   function area(name) {
     return {
+      async remove(key) { delete data[name][key]; },
       async get(keys) {
         if (keys === null) return structuredClone(data[name]);
         const fields = Array.isArray(keys) ? keys : [keys];
@@ -88,9 +89,25 @@ function worker(data = { local: {}, session: {}, rules: [] }) {
       }
     };
   }
+  data.sessionRules ||= [];
+  async function getRules(key, filter) {
+    return structuredClone(filter ? data[key].filter(rule => filter.ruleIds.includes(rule.id)) : data[key]);
+  }
+  async function writeRules(key, {removeRuleIds, addRules}) {
+    if (failures.rules) {
+      failures.rules = false;
+      throw new Error("Rule update failed");
+    }
+    counts.rules++;
+    const next = [...data[key].filter(rule => !removeRuleIds.includes(rule.id)), ...structuredClone(addRules)];
+    assert.equal(new Set(next.map(rule => rule.id)).size, next.length);
+    const cap = chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES;
+    if (cap && next.length + data[key === "rules" ? "sessionRules" : "rules"].length > cap) throw new Error("quota");
+    data[key] = next;
+  }
   const chrome = {
     runtime: { id, onMessage: event(), onInstalled: event(), onStartup: event() },
-    tabs: { onRemoved: event(), onUpdated: event(), query: async () => [] },
+    tabs: { onCreated: event(), onRemoved: event(), onUpdated: event(), query: async () => [] },
     scripting: {
       async getRegisteredContentScripts() { return structuredClone(data.playerScripts || []); },
       async registerContentScripts(scripts) { data.playerScripts = structuredClone(scripts); },
@@ -103,19 +120,10 @@ function worker(data = { local: {}, session: {}, rules: [] }) {
     storage: { local: area("local"), session: area("session"), onChanged },
     declarativeNetRequest: {
       async setExtensionActionOptions() {},
-      async getSessionRules(filter) {
-        return structuredClone(filter ? data.rules.filter(rule => filter.ruleIds.includes(rule.id)) : data.rules);
-      },
-      async updateSessionRules({ removeRuleIds, addRules }) {
-        if (failures.rules) {
-          failures.rules = false;
-          throw new Error("Rule update failed");
-        }
-        counts.rules++;
-        const next = [...data.rules.filter(rule => !removeRuleIds.includes(rule.id)), ...structuredClone(addRules)];
-        assert.equal(new Set(next.map(rule => rule.id)).size, next.length);
-        data.rules = next;
-      }
+      getSessionRules: filter => getRules("sessionRules", filter),
+      getDynamicRules: filter => getRules("rules", filter),
+      updateSessionRules: change => writeRules("sessionRules", change),
+      updateDynamicRules: change => writeRules("rules", change)
     }
   };
   const context = vm.createContext({ chrome, URL, crypto: webcrypto, TextEncoder, TextDecoder, Blob, setTimeout, clearTimeout,
@@ -124,7 +132,9 @@ function worker(data = { local: {}, session: {}, rules: [] }) {
     } });
   context.importScripts = (...names) => {
     for (const name of names) {
-      if (!["import-store.js", "protection-rules.js"].includes(name)) vm.runInContext(files[name], context, { filename: name });
+      if (name !== "import-store.js" && (name !== "protection-rules.js" || realBuiltins)) {
+        vm.runInContext(files[name], context, { filename: name });
+      }
     }
   };
   vm.runInContext(files["background.js"], context, { filename: "background.js" });
@@ -156,7 +166,7 @@ test("sources are authenticated and websites can only request recognized, top-le
   assert.equal((await send(webmail, enable)).error, "notAllowed");
   await send(popup, patch({ webmailPrompt: true }));
   assert.equal((await send(webmail, enable)).settings.enabled, true);
-  assert.deepEqual(data.rules[0].condition.initiatorDomains, ["com"]);
+  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["com"]);
 });
 
 test("privileged messages require a packaged interface with the extension origin", async () => {
@@ -184,10 +194,10 @@ test("web registration uses the browser origin for ordinary and inherited docume
   ]) {
     assert.deepEqual(await send(sender, get), {ok: false, error: "notAllowed"});
   }
-  assert.equal(data.session.initiators, undefined);
+  assert.equal(data.session.navigationInitiators?.regular, undefined);
   const inherited = {...website, url: "about:blank", frameId: 1};
   assert.equal((await send(inherited, get)).ok, true);
-  assert.deepEqual(data.session.initiators, ["test"]);
+  assert.deepEqual(data.session.navigationInitiators?.regular, ["test"]);
   assert.equal((await send({...inherited, origin: webmail.origin}, enable)).error, "notAllowed");
 });
 
@@ -216,7 +226,7 @@ test("standby retains no hosts and activating an existing document installs orde
   await send(popup, patch({ enabled: true, allowlist: ["trusted.test"], blocklist: ["deny.trusted.test"] }));
   // The already-open content script registers in response to the activation event.
   await send(website, get);
-  const [mode, allow, deny] = [1, 2, 3].map(id => data.rules.find(rule => rule.id === id));
+  const [mode, allow, deny] = [1, 2, 3].map(id => [...data.rules, ...data.sessionRules].find(rule => rule.id === id));
   assert.equal(mode.condition.domainType, "thirdParty");
   assert.equal(mode.action.type, "block");
   assert.deepEqual(mode.condition.initiatorDomains, ["test"]);
@@ -232,13 +242,13 @@ test("standby retains no hosts and activating an existing document installs orde
   await send(popup, patch({ language: "it" }));
   assert.equal(counts.rules, before);
   await send(popup, patch({ mode: "all" }));
-  assert.equal(data.rules.find(rule => rule.id === 1).condition.domainType, undefined);
+  assert.equal(data.sessionRules.find(rule => rule.id === 1).condition.domainType, undefined);
   await send(popup, patch({ mode: "listed" }));
   assert.deepEqual(data.rules.map(rule => rule.id).sort(), [3, 4, 5]);
   await send(popup, patch({ enabled: false }));
   assert.deepEqual(data.rules, []);
   await send(webmail, get);
-  assert.deepEqual(data.session.initiators, []);
+  assert.deepEqual(data.session.navigationInitiators?.regular, []);
 });
 
 test("new source suffixes register once and carry across worker suspension", async () => {
@@ -249,10 +259,10 @@ test("new source suffixes register once and carry across worker suspension", asy
   await send({ ...website, url: "https://another.test/", origin: "https://another.test" }, get);
   assert.equal(counts.session, 2);
   assert.equal(counts.rules, 2);
-  assert.deepEqual(data.session, { initiators: ["test", "com"] });
+  assert.deepEqual(data.session, { navigationInitiators: {regular: ["test", "com"], privateTabs: {}} });
   const next = worker(data);
   assert.equal((await next.send(popup, get)).settings.enabled, true);
-  assert.deepEqual(data.rules[0].condition.initiatorDomains, ["test", "com"]);
+  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["test", "com"]);
   await next.send(popup, patch({ mode: "listed", blocklist: ["deny.test"] }));
   assert.equal(data.rules.find(rule => rule.id === 3).action.type, "block");
   assert.equal(data.rules.find(rule => rule.id === 4).condition.regexFilter, "^https?://$");
@@ -286,20 +296,19 @@ test("registering a new initiator replaces only the native navigation rule", asy
   assert.equal(next.counts.rules, 0);
 });
 
-test("blocklist mode remembers initiators without rebuilding rules and retries a failed session write", async () => {
-  const {send, data, counts, failures} = worker();
+test("blocklist-only mode retains no initiators and link modes accept fresh registration", async () => {
+  const {send, data, counts} = worker();
   await send(popup, patch({enabled: true, mode: "listed", blocklist: ["blocked.test"]}));
-  const {rules} = counts;
-  failures.session = true;
-  assert.equal((await send(website, get)).error, "storageError");
-  assert.equal(data.session.initiators, undefined);
+  const {rules, builds} = counts;
   await send(website, get);
-  const builds = counts.builds;
   await send(webmail, get);
+  assert.equal(data.session.navigationInitiators, undefined);
   assert.equal(counts.builds, builds);
   assert.equal(counts.rules, rules);
   await send(popup, patch({mode: "external"}));
-  assert.deepEqual(data.rules.find(rule => rule.id === 1).condition.initiatorDomains, ["test", "com"]);
+  await send(website, get);
+  await send(webmail, get);
+  assert.deepEqual(data.sessionRules.find(rule => rule.id === 1).condition.initiatorDomains, ["test", "com"]);
 });
 
 test("local network initiators register without recording ports or paths and extension IDs stay excluded", async () => {
@@ -309,8 +318,61 @@ test("local network initiators register without recording ports or paths and ext
     const origin = "http://" + host + ":8080";
     await send({ ...website, url: origin + "/inbox/123", origin }, get);
   }
-  assert.deepEqual(data.rules[0].condition.initiatorDomains, ["1", "[::1]", "intranet"]);
-  assert.deepEqual(data.session, { initiators: ["1", "[::1]", "intranet"] });
+  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["1", "[::1]", "intranet"]);
+  assert.deepEqual(data.session, { navigationInitiators: {regular: ["1", "[::1]", "intranet"], privateTabs: {}} });
+});
+
+test("private initiators follow live private tabs through worker suspension and never enter the regular list", async () => {
+  const first = worker();
+  const live = new Map([[2, {id: 2, incognito: false}], [8, {id: 8, incognito: true}], [9, {id: 9, incognito: true}]]);
+  function attachTabs(w) {
+    w.chrome.tabs.query = async () => [...live.values()];
+    w.chrome.tabs.get = async tabId => live.get(tabId);
+  }
+  attachTabs(first);
+  const {data} = first;
+  const privateDoc = (tabId, name) => ({...website, tab: {id: tabId, incognito: true}, origin: "http://" + name, url: "http://" + name + "/"});
+  const rule = id => data.sessionRules.find(item => item.id === id);
+  await first.send(popup, patch({enabled: true, mode: "external"}));
+  await first.send(website, get);
+  await first.send(privateDoc(8, "internal"), get);
+  await first.send(privateDoc(8, "[::1]"), get);
+  await first.send(privateDoc(9, "internal"), get);
+  assert.deepEqual(rule(1).condition.initiatorDomains, ["test"]);
+  assert.deepEqual(rule(7).condition.tabIds, [8, 9]);
+  assert.deepEqual(rule(7).condition.initiatorDomains, ["internal", "[::1]"]);
+  assert.deepEqual(data.session.navigationInitiators.regular, ["test"]);
+  live.delete(8);
+  const next = worker(data);
+  attachTabs(next);
+  await next.send(popup, get);
+  assert.deepEqual(rule(7).condition.initiatorDomains, ["internal"]);
+  assert.deepEqual(rule(7).condition.tabIds, [9]);
+  assert.deepEqual(data.session.navigationInitiators.privateTabs, {9: ["internal"]});
+  const child = {id: 10, incognito: true};
+  live.set(10, child);
+  next.chrome.tabs.onCreated.emit(child);
+  await next.send(popup, get);
+  assert.deepEqual(rule(7).condition.tabIds, [9, 10]);
+  live.delete(9);
+  next.failures.session = true;
+  next.chrome.tabs.onRemoved.emit(9);
+  await next.send(popup, get);
+  assert.equal(rule(7), undefined);
+  assert.deepEqual(data.session.navigationInitiators, {regular: ["test"], privateTabs: {}});
+  await next.send(popup, patch({mode: "listed"}));
+  await next.send(privateDoc(10, "internal"), get);
+  assert.deepEqual(data.session.navigationInitiators, {regular: [], privateTabs: {}});
+});
+
+test("legacy initiators without private provenance are discarded on upgrade", async () => {
+  const w = worker({local: {settings: {enabled: true, mode: "external"}}, session: {initiators: ["internal"]},
+    rules: [], sessionRules: [{id: 1, priority: 1, action: {type: "block"}, condition: {initiatorDomains: ["internal"]}}]});
+  await w.send(popup, get);
+  assert.equal(w.data.session.initiators, undefined);
+  assert.equal(w.data.sessionRules.some(rule => rule.id === 1), false);
+  await w.send(website, get);
+  assert.deepEqual(w.data.session.navigationInitiators.regular, ["test"]);
 });
 
 test("invalid patches leave saved state intact and concurrent changes merge", async () => {
@@ -330,11 +392,11 @@ test("a failed document registration preserves existing rules and can be retried
   for (const failure of ["rules", "session"]) {
     failures[failure] = true;
     assert.equal((await send(webmail, get)).error, "storageError");
-    assert.deepEqual(data.rules[0].condition.initiatorDomains, ["test"]);
-    assert.deepEqual(data.session.initiators, ["test"]);
+    assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["test"]);
+    assert.deepEqual(data.session.navigationInitiators?.regular, ["test"]);
   }
   assert.equal((await send(webmail, get)).settings.enabled, true);
-  assert.deepEqual(data.session.initiators, ["test", "com"]);
+  assert.deepEqual(data.session.navigationInitiators?.regular, ["test", "com"]);
 });
 
 test("failed DNR or preference writes preserve the previous setting and its network rules", async () => {
@@ -427,15 +489,15 @@ test("worker startup repairs stale rules and external preference changes reconci
   const first = worker();
   await first.send(popup, patch({ enabled: true }));
   await first.send(website, get);
-  first.data.rules = [];
+  first.data.sessionRules = [];
   const { chrome, send, data } = worker(first.data);
   chrome.runtime.onStartup.emit();
   await send(popup, get);
-  assert.equal(data.rules.length, 1);
+  assert.equal(data.sessionRules.length, 1);
   await chrome.storage.local.set({ settings: { ...data.local.settings, enabled: false } });
   assert.equal((await send(popup, get)).settings.enabled, false);
   assert.deepEqual(data.rules, []);
-  assert.deepEqual(data.session.initiators, []);
+  assert.deepEqual(data.session.navigationInitiators?.regular, []);
 });
 
 test("YouTube early filtering reconciles settings, registration and restored top-level documents", async () => {
@@ -573,7 +635,7 @@ test("feed rules honor exceptions locally, retain manual precedence and never ov
   await send(options, importList("Two", "except.deny.test"));
   await send(popup, patch({ enabled: true, mode: "listed", allowlist: ["deny.test"], blocklist: ["manual.test"] }));
   await send(website, get);
-  const byId = id => data.rules.find(rule => rule.id === id);
+  const byId = id => [...data.rules, ...data.sessionRules].find(rule => rule.id === id);
   const one = data.feeds.get("One").rules;
   assert.equal(one.length, 2);
   assert.deepEqual([...one[0].condition.requestDomains], ["deny.test"]);
@@ -585,6 +647,7 @@ test("feed rules honor exceptions locally, retain manual precedence and never ov
   assert.equal(byId(4).action.type, "allow");
   assert.equal(byId(4).condition.regexFilter, "^https?://$");
   await send(popup, patch({mode: "all"}));
+  await send(website, get);
   assert.ok(one[0].priority > byId(1).priority);
   assert.equal(data.rules.filter(rule => rule.action.type === "allow").length, 3);
 });
@@ -631,11 +694,11 @@ test("import replacement, removal, quota and storage failures preserve the previ
       assert.equal((await send(options, catalog)).lists.length, 2);
     }
   }
-  chrome.declarativeNetRequest.MAX_NUMBER_OF_SESSION_RULES = 7;
+  chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES = 7;
   assert.equal((await send(options, importList("Feed", "one.test\nhttps://two.test/path"))).error, "ruleLimit");
   assert.deepEqual(structuredClone(data.rules).sort((a, b) => a.id - b.id), old);
   assert.equal((await send(popup, patch({allowlist:["allow.test"], blocklist:["block.test"]}))).ok, true);
-  assert.equal(data.rules.length, 7);
+  assert.equal(data.rules.length + data.sessionRules.length, 7);
   assert.equal((await send(options, importList("Feed", "changed.test"))).ok, true);
   assert.deepEqual([...data.feeds.get("Feed").rules[0].condition.requestDomains], ["changed.test"]);
 });
@@ -650,6 +713,80 @@ test("startup repairs an interrupted native feed edit using the persisted catalo
   const next = worker(data);
   await next.send(options, catalog);
   assert.deepEqual(data.rules.find(rule => rule.id >= 100).condition.requestDomains, ["restored.test"]);
+});
+
+test("legacy session rules survive failed migration until durable policy takes over", async () => {
+  const initial = worker();
+  await initial.send(options, importList("Feed", "imported.test"));
+  await initial.send(popup, patch({enabled: true, mode: "listed", blocklist: ["manual.test"]}));
+  const data = initial.data;
+  const expected = structuredClone(data.rules);
+  data.sessionRules = data.rules;
+  data.rules = [];
+  const migrated = worker(data);
+  migrated.failures.rules = true;
+  assert.equal((await migrated.send(popup, get)).error, "storageError");
+  assert.deepEqual(data.sessionRules, expected);
+  assert.deepEqual(data.rules, []);
+  assert.equal((await migrated.send(popup, get)).ok, true);
+  assert.deepEqual(data.rules, expected);
+  assert.deepEqual(data.sessionRules, []);
+  data.session = {};
+  const restarted = worker(data);
+  assert.equal((await restarted.send(popup, get)).ok, true);
+  assert.equal(restarted.counts.payloadReads, 0);
+  assert.equal(restarted.counts.rules, 0);
+  await restarted.send(popup, patch({enabled: false}));
+  assert.deepEqual(data.rules, []);
+});
+
+test("a failed durable update rolls back a simultaneous session policy change", async () => {
+  const {chrome, send, data} = worker();
+  await send(popup, patch({enabled: true, mode: "external", blocklist: ["original.test"]}));
+  await send({...website, tab: {id: 2, incognito: false}}, get);
+  const sessionRules = structuredClone(data.sessionRules);
+  assert.ok(sessionRules.some(rule => rule.id === 1));
+  const dynamicRules = structuredClone(data.rules);
+  const dnr = chrome.declarativeNetRequest;
+  const update = dnr.updateDynamicRules;
+  dnr.updateDynamicRules = async () => { throw new Error("Write failed"); };
+  assert.equal((await send(popup, patch({enabled: false}))).error, "storageError");
+  assert.deepEqual(data.rules, dynamicRules);
+  assert.deepEqual(data.sessionRules, sessionRules);
+  assert.equal(data.local.settings.enabled, true);
+  dnr.updateDynamicRules = update;
+  assert.equal((await send(popup, get)).settings.enabled, true);
+});
+
+test("a full catalog under the Chrome 119 shared quota preserves private scoping and both ad routes", async () => {
+  const {chrome, send, data} = worker(undefined, true);
+  const tab = {id: 44, incognito: true};
+  chrome.tabs.query = async () => [tab];
+  await send(popup, patch({enabled: true, mode: "external", blocklist: ["deny.test"], allowlist: ["safe.test"],
+    blockResources: true, blockWebSockets: true, blockDeceptive: true, restrictBaseUri: true}));
+  await send(website, get);
+  const dnr = chrome.declarativeNetRequest;
+  const original = data.rules.filter(rule => rule.id === 53 || rule.id === 58);
+  assert.equal(original.length, 2);
+  dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = data.rules.length + 2;
+  assert.equal((await send(options, importList("Last slot", "feed.test"))).ok, true);
+  assert.equal((await send({...website, origin: "http://intranet", url: "http://intranet/", tab}, get)).ok, true);
+  assert.deepEqual(data.sessionRules.find(rule => rule.id === 7).condition.tabIds, [tab.id]);
+  assert.equal(data.rules.length + data.sessionRules.length, dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES);
+  assert.ok(data.rules.some(rule => rule.id >= 100));
+  const [combined] = data.rules.filter(rule => rule.id === 53);
+  function matches(rule, address) {
+    const url = new URL(address);
+    return rule.condition.requestDomains.some(host => url.hostname === host || url.hostname.endsWith("." + host)) &&
+      new RegExp(rule.condition.regexFilter).test(url.href);
+  }
+  for (const host of ["linkedin.com", "www.linkedin.com:8080", "sub.linkedin.com", "you-porn.com", "www.youporn.com",
+    "sub.you-porn.com:8080", "another.test"]) {
+    for (const path of ["/li/tscp/sct/", "/li/tscp/scting", "/_xa/ads", "/_xa/ads_batch/?x=1", "/_xa/ADS", "/"]) {
+      const url = "https://" + host + path;
+      assert.equal(matches(combined, url), original.some(rule => matches(rule, url)), url);
+    }
+  }
 });
 
 test("catalog edits pause cached navigation until the durable catalog determines which observations survive", async () => {
@@ -668,10 +805,10 @@ test("catalog edits pause cached navigation until the durable catalog determines
   await send(options, {type: "exportBackup", token});
 
   const dnr = chrome.declarativeNetRequest;
-  const update = dnr.updateSessionRules;
+  const update = dnr.updateDynamicRules;
   const snapshots = [];
   let interrupted;
-  dnr.updateSessionRules = async change => {
+  dnr.updateDynamicRules = async change => {
     snapshots.push(structuredClone(data.local));
     await update(change);
     interrupted ??= structuredClone(data);
@@ -776,7 +913,7 @@ test("a full legacy catalog stays transferable and the document rule reserves on
   const dnr = chrome.declarativeNetRequest;
   const token = "6f6cbafa-09ff-46cd-957d-12b117520265";
   const exportBackup = {type: "exportBackup", token}, restore = {type: "restoreBackup", token};
-  dnr.MAX_NUMBER_OF_SESSION_RULES = 8;
+  dnr.MAX_NUMBER_OF_DYNAMIC_RULES = 8;
   await send(options, importList("Feed", fixture));
   assert.equal((await send(options, patch({enabled: true, restrictBaseUri: true}))).ok, true);
   await send(options, exportBackup);
@@ -784,7 +921,7 @@ test("a full legacy catalog stays transferable and the document rule reserves on
   await send(options, patch({restrictBaseUri: false}));
   await send(options, exportBackup);
   const legacy = data.transfer.blob;
-  dnr.MAX_NUMBER_OF_SESSION_RULES = 7;
+  dnr.MAX_NUMBER_OF_DYNAMIC_RULES = 7;
   data.transfer = {token, blob: extended};
   assert.equal((await send(options, restore)).error, "ruleLimit");
   assert.equal((await send(options, patch({restrictBaseUri: true}))).error, "ruleLimit");
@@ -808,7 +945,7 @@ test("WebSocket scopes reuse domain rule IDs across toggles, worker wakes and fa
   const stored = structuredClone(data.feeds.get("Feed").rules);
   const enabled = {enabled: true, mode: "listed", blockResources: false, blockWebSockets: true,
     blocklist: ["deny.manual.test"], allowlist: ["manual.test"]};
-  chrome.declarativeNetRequest.MAX_NUMBER_OF_SESSION_RULES = 7;
+  chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES = 7;
   assert.equal((await send(popup, patch(enabled))).ok, true);
   for (const id of [2, 3, domain]) assert.deepEqual(rule(id).condition.resourceTypes, ["main_frame", "websocket"]);
   for (const id of [2, 3]) {
@@ -927,6 +1064,109 @@ test("backups restore saved settings and effective rules per source without tran
   assert.equal(data.feeds.get("First").rules[1].condition.urlFilter, "|https://exact.test/Rule?key=1|");
   assert.equal(data.feeds.get("First").entry.summary.skipped, 1);
   assert.deepEqual([...data.feeds.get("Second").rules[0].condition.requestDomains], ["safe.filter.test"]);
+});
+
+test("restore approval covers the staged file and exact new addresses, including changed query tokens", async () => {
+  const {send, data} = worker();
+  const shared = "https://mirror.test/subscription.txt?edition=";
+  const remote = (name, edition) => send(options, {...importList(name, "working.test"),
+    source: {type: "https", url: shared + edition}});
+  const token = webcrypto.randomUUID();
+  const restore = {type: "restoreBackup", token};
+  await remote("First source", "one");
+  await remote("Second source", "two");
+  await send(options, {type: "exportBackup", token});
+  const file = data.transfer.blob;
+  await send(options, removeList("Second source"));
+  data.transfer = {token, blob: file};
+  const preview = await send(options, restore);
+  assert.equal(preview.error, "reviewSubscriptions");
+  assert.deepEqual([...preview.origins], ["https://mirror.test"]);
+  assert.doesNotMatch(JSON.stringify(preview), /edition|subscription\.txt/);
+  assert.equal(data.feeds.size, 1);
+  // Another options tab removes the previously known first address. Both
+  // addresses share the displayed origin, but the prior choice cannot cover it.
+  await send(options, removeList("First source"));
+  const late = await send(options, {...restore, decision: "resume", approval: preview.approval});
+  assert.equal(late.error, "reviewSubscriptions");
+  assert.notEqual(late.approval, preview.approval);
+  assert.equal(data.feeds.size, 0);
+  assert.ok((await send(options, {...restore, decision: "offline", approval: late.approval})).ok);
+  for (const {entry, rules} of data.feeds.values()) {
+    assert.equal(entry.source.type, "snapshot");
+    assert.equal(entry.source.url, undefined);
+    assert.equal(rules.length, 1);
+  }
+  data.transfer = {token, blob: file};
+  const retry = await send(options, restore);
+  assert.equal(retry.error, "reviewSubscriptions");
+  data.transfer = {token, blob: file};
+  assert.equal((await send(options, {...restore, decision: "resume", approval: retry.approval})).error, "invalidBackup");
+  assert.equal(data.feeds.get("First source").entry.source.type, "snapshot");
+});
+
+test("legacy preset backups enter review and empty HTTPS snapshots remain offline", async () => {
+  const {send, data} = worker();
+  const token = webcrypto.randomUUID();
+  const name = "adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt";
+  await send(options, importList(name, "working.test"));
+  await send(options, {type:"exportBackup", token});
+  const [header, list] = (await data.transfer.blob.text()).trim().split("\n").map(line => JSON.parse(line));
+  const stage = (head, row) => {
+    data.transfer = {token, blob: new Blob([JSON.stringify(head), "\n", JSON.stringify(row)])};
+  };
+  await send(options, removeList(name));
+  const {subscription, ...legacy} = list;
+  assert.equal(subscription, null);
+  stage({...header, version: 1}, legacy);
+  const restore = {type: "restoreBackup", token};
+  const preview = await send(options, restore);
+  assert.deepEqual([...preview.origins], ["https://adguardteam.github.io"]);
+  assert.equal(data.feeds.size, 0);
+  assert.ok((await send(options, {...restore, decision: "offline", approval: preview.approval})).ok);
+  assert.equal(data.feeds.get(name).entry.source.type, "snapshot");
+  stage(header, {...list, domains: [], subscription: {type:"https", url:"https://other.test/source"}});
+  assert.ok((await send(options, restore)).ok);
+  assert.equal(data.feeds.get(name).entry.source.type, "snapshot");
+  assert.equal(data.feeds.get(name).entry.source.url, undefined);
+});
+
+test("a manual import with no effective rule leaves the last working contents intact", async () => {
+  for (const enabled of [false, true]) {
+    const {send, data} = worker();
+    await send(popup, patch({enabled}));
+    for (const source of [undefined, {type: "https", url: "https://remote.test/list.txt"}]) {
+      const name = source ? "HTTPS" : "kept.txt";
+      const message = {...importList(name, "kept.example"), source, fileImport: !source};
+      assert.ok((await send(options, message)).ok);
+      const saved = structuredClone(data.feeds.get(name));
+      const previous = structuredClone(data.rules);
+      const version = data.version;
+      assert.equal((await send(options, {...message, replaceSourceId: saved.entry.source.id,
+        text: "invalidated.test\n@@||invalidated.test^"})).error, "emptyList");
+      assert.deepEqual(structuredClone(data.feeds.get(name)), saved);
+      assert.deepEqual(data.rules, previous);
+      assert.equal(data.version, version);
+    }
+  }
+});
+
+test("replacing a local copy is explicit and bound to the list the user selected", async () => {
+  const {send, data} = worker();
+  const name = "rules.txt";
+  const first = await send(options, importList(name, "first.example"));
+  const generation = first.refresh[name].id;
+  const second = importList(name, "second.example");
+  assert.equal((await send(options, second)).error, "fileCollision");
+  assert.deepEqual([...data.feeds.get(name).rules[0].condition.requestDomains], ["first.example"]);
+  const both = await send(options, {...second, keepBoth: true});
+  assert.deepEqual(both.lists.map(row => row.name), [name, name + " (2)"]);
+  assert.ok((await send(options, {...second, replaceSourceId: generation})).ok);
+  assert.deepEqual([...data.feeds.get(name).rules[0].condition.requestDomains], ["second.example"]);
+  const stale = await send(options, {...importList(name, "third.example"), replaceSourceId: generation});
+  assert.equal(stale.error, "fileCollision");
+  assert.notEqual(stale.id, generation);
+  assert.deepEqual([...data.feeds.get(name).rules[0].condition.requestDomains], ["second.example"]);
 });
 
 test("an interrupted restore keeps the previous catalog, settings and network rules", async () => {

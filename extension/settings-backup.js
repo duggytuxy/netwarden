@@ -142,5 +142,25 @@ globalThis.NetwardenSettingsBackup = (() => {
     return {settings: NetwardenPolicy.normalizeSettings(header.settings), sources};
   }
 
-  return Object.freeze({create, decode, validName, validFileName, maxBytes, maxSources});
+  function offline(entry) {
+    entry.source = {type: "snapshot", id: entry.source.id, status: "needsReconnect", lastChecked: null, lastUpdated: null};
+  }
+
+  function newSubscriptions(sources, installed) {
+    const known = new Set(installed.filter(entry => entry.source?.type === "https").map(entry => entry.source.url));
+    const pending = new Map();
+    for (const {entry, rules} of sources) {
+      NetwardenFeedRefresh.migrate(entry);
+      if (entry.source.type !== "https") continue;
+      if (!rules.length) offline(entry);
+      else if (!known.has(entry.source.url)) {
+        const address = entry.source.url;
+        if (!pending.has(address)) pending.set(address, []);
+        pending.get(address).push(entry);
+      }
+    }
+    return pending;
+  }
+
+  return Object.freeze({create, decode, validName, validFileName, maxBytes, maxSources, newSubscriptions, offline});
 })();

@@ -73,6 +73,7 @@ globalThis.NetwardenListsPanel = (() => {
       if (info.type === "https") sourceKey = "subscribedUrl";
       if (info.type === "file") sourceKey = info.status === "needsReconnect" ? "reconnectNeeded" : "linkedFile";
       const notes = [translate(sourceKey)];
+      if (info.origin) notes.push(info.origin);
       if (info.status === "error") notes.push(translate("refreshFailed"));
       for (const key of ["lastChecked", "lastUpdated"]) {
         if (Number.isSafeInteger(info[key]) && info[key] > 0) notes.push(translate(key, {time: dates.format(info[key])}));
@@ -100,7 +101,7 @@ globalThis.NetwardenListsPanel = (() => {
         connect.disabled = busy;
         connect.addEventListener("click", () => run(async () => {
           const handle = await pickFile();
-          return handle && importFile(handle, item.name);
+          return handle && importFile(handle, item.name, info.id);
         }, "listImported"));
         actions.append(connect);
       }
@@ -112,6 +113,7 @@ globalThis.NetwardenListsPanel = (() => {
 
   async function request(payload) {
     const result = await chrome.runtime.sendMessage(payload);
+    if (result?.error === "fileCollision" && payload.fileImport) return result;
     if (!result?.ok || !Array.isArray(result.lists)) throw new Error(result?.error || "storageError");
     if (payload.type === "getLists") {
       subscriptionsAllowed = result.subscriptionsAllowed === true;
@@ -127,7 +129,7 @@ globalThis.NetwardenListsPanel = (() => {
     for (const button of list.querySelectorAll("button")) button.disabled = true;
     try {
       const result = await action();
-      if (!result) return;
+      if (!result) { showMessage(); return; }
       summaries = result.lists;
       refresh = result.refresh || {};
       if (success) showMessage(success);
@@ -161,7 +163,7 @@ globalThis.NetwardenListsPanel = (() => {
     }
   }
 
-  async function importFile(handle, existingName) {
+  async function importFile(handle, existingName, replaceSourceId) {
     let text, selected;
     try {
       selected = handle ? await handle.getFile() : file.files[0];
@@ -173,13 +175,26 @@ globalThis.NetwardenListsPanel = (() => {
     } catch (error) {
       throw new Error(error.message === "tooLarge" ? "tooLarge" : "invalidList");
     }
-    if (!handle) return request({type: "importList", name, text});
-    const token = crypto.randomUUID();
-    try {
-      await NetwardenImportStore.stageTransfer(token, handle);
-      return await request({type: "importList", name, text, source: {type: "file", filename: selected.name, token}});
-    } finally {
-      await NetwardenImportStore.takeTransfer(token).catch(() => {});
+    const payload = {type: "importList", name, text, fileImport: true, replaceSourceId};
+    for (;;) {
+      let result;
+      if (handle) {
+        const token = crypto.randomUUID();
+        try {
+          await NetwardenImportStore.stageTransfer(token, handle);
+          result = await request({...payload, source: {type: "file", filename: selected.name, token}});
+        } finally {
+          await NetwardenImportStore.takeTransfer(token).catch(() => {});
+        }
+      } else result = await request(payload);
+      if (result.ok) return result;
+      document.getElementById("collision-name").textContent = name;
+      const choice = await NetwardenUI.chooseInDialog(document.getElementById("file-collision"));
+      if (choice === "replace") payload.replaceSourceId = result.id;
+      else if (choice === "keep") {
+        delete payload.replaceSourceId;
+        payload.keepBoth = true;
+      } else return;
     }
   }
 

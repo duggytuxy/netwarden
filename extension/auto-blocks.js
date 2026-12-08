@@ -190,7 +190,7 @@ globalThis.NetwardenAutoBlocks = (() => {
 
   async function activeRule(id) {
     if (ruleCache.has(id)) return ruleCache.get(id);
-    const [rule] = await chrome.declarativeNetRequest.getSessionRules({ruleIds: [id]});
+    const [rule] = await chrome.declarativeNetRequest.getDynamicRules({ruleIds: [id]});
     if (rule?.id !== id || rule.action.type !== "block") return null;
     const condition = rule.condition;
     if (!Array.isArray(condition.resourceTypes)) return null;
@@ -251,6 +251,9 @@ globalThis.NetwardenAutoBlocks = (() => {
     let url;
     try { url = new URL(input); } catch { return Promise.resolve(false); }
     if (!["https:", "http:"].includes(url.protocol)) return Promise.resolve(false);
+    // At the legacy shared quota, rule 53 also covers a delivery path that must
+    // never add its publisher's hostname to the automatic history.
+    if (ruleId === 53 && !NetwardenPolicy.isLinkedInAdUrl(url)) return Promise.resolve(false);
     const host = hostname(url.hostname.replace(/\.+$/, ""));
     if (!host) return Promise.resolve(false);
     return serial(async () => {

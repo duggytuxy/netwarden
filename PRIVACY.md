@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers versions 0.1.9 through 0.1.13 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers versions 0.1.9 through 0.1.16 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 
@@ -23,7 +23,7 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 | Blocked hostnames | The automatic blocklist keeps up to 5,000 hostnames with a reason and expiry. Entries expire 24 hours after the first recorded block. Some entries also keep a local rule identifier. This cache excludes private browsing, request paths, queries and credentials. Select Clear list in Firewall settings to empty it. |
 | Block counts | NETwarden keeps a session total for each tab so the toolbar can display it. Closing the tab, restarting the browser or disabling protection clears the relevant counts. |
 | Navigation warnings (0.1.13) | In a regular tab, NETwarden can keep the destination hostname, matching rule details and a random token in browser session storage. To offer a one-time visit, it also keeps the exact eligible URL, including its path, query parameters and fragment. These can contain private information. Addresses containing a username or password and addresses over 2,000 characters are excluded from the stored target. Each warning expires after five minutes. Continuing, leaving the warning or closing the tab clears its record. A browser restart clears session storage. |
-| Network rule information | To distinguish website navigation from typed addresses, NETwarden temporarily stores the final hostname label or IPv4 octet, a full IPv6 literal or a single-label network name. Disabling protection clears these entries. |
+| Network rule information | To distinguish website navigation from typed addresses, NETwarden temporarily stores the final hostname label or IPv4 octet, a full IPv6 literal or a single-label network name. Disabling protection clears these entries. In 0.1.16, only External links and All links modes use them. Private-tab identifiers stay in session memory and are discarded when the corresponding tabs close. |
 
 ## When your browser contacts another service
 
@@ -33,7 +33,7 @@ The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset dow
 
 ## Backups and removal
 
-When you select Export backup, NETwarden creates a file containing your preferences, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. Restoring a backup resumes checks of its HTTPS subscriptions. Linked files require fresh permission. You control any exported copies and can delete them like other files.
+When you select Export backup, NETwarden creates a file containing your preferences, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
 
 You can remove NETwarden from Chrome to clear the extension's local browser storage. Delete any exported backups separately if you no longer need them.
 

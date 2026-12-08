@@ -118,9 +118,11 @@ async function localServer(temp) {
       res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
       res.end(`<!doctype html><title>Local composer fixture</title>
         <form id="compose"><label>Post <input id="draft"></label><button type="submit">Post</button></form>
-        <button id="probe" type="button" data-url="https://destination.test/probe">External action</button>
+        <form id="probe" action="https://destination.test/probe"></form>
         <span id="closed-host"></span><script>
         const form = document.getElementById("compose");
+        const probe = document.getElementById("probe");
+        probe.onsubmit = event => { event.preventDefault(); probe.dataset.received = "yes"; };
         form.onsubmit = event => {
           event.preventDefault();
           form.dataset.submissions = Number(form.dataset.submissions || 0) + 1;
@@ -297,6 +299,39 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("toolbar changes reload only the selected HTTP or HTTPS tab", () =>
       testToolbarReload(browser, popup, open, targets, extensionUrl, set, site));
+
+    await t.test("programmatic web links keep their native click behavior and network filtering", async () => {
+      await set({enabled: true, mode: "listed", blocklist: ["destination.test"]});
+      try {
+        await goInbox();
+        const path = "/programmatic-article";
+        const address = other + path;
+        const clickLink = cancel => page.evaluate(`(() => {
+          const a = document.createElement('a');
+          a.href = ${JSON.stringify(address)};
+          let result;
+          a.onclick = event => {
+            result = [event.defaultPrevented, !!document.querySelector('[data-netwarden-notice="blocked"]')];
+            if (${cancel}) event.preventDefault();
+          };
+          document.body.append(a);
+          a.click();
+          return result;
+        })()`);
+        assert.deepEqual(await clickLink(true), [false, false]);
+        await clickLink(false);
+        await until("native network block for the scripted link", () => page.evaluate("document.documentURI.startsWith('chrome-error:')"));
+        assert.equal(count(path), 0);
+        await set({blocklist: []});
+        await goInbox();
+        assert.deepEqual(await clickLink(true), [false, false]);
+        await clickLink(false);
+        await until("permitted scripted link reaches the server", () => count(path) === 1);
+      } finally {
+        await set({blocklist: []});
+        await goInbox();
+      }
+    });
 
     await t.test("external nested links and form submissions stop before leaving the inbox", async () => {
       await set({ mode: "external" });
@@ -876,7 +911,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     await t.test("YouTube skips only verified sponsor chapters and allows intentional replay", () => testYouTubeSponsorChapters(open, set));
     await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
     await t.test("the options page exports and restores a complete local settings file", () =>
-      testSettingsTransfer(browser, options, set, temp));
+      testSettingsTransfer(browser, options, set, temp, site.subscription));
 
     await t.test("allowed request bursts complete with protection on and off", async () => {
       const tab = await open("https://first-load.example/performance-fixture");
@@ -916,6 +951,10 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     const presetIds = ["hagezi", "adguard", "threats", "oisd", "stevenblack"];
     await t.test("all five HTTPS presets import through the options page and survive reopening", async () => {
+      // Returning from the probe tabs refreshes the list panel and temporarily disables its controls.
+      await options.call("Page.bringToFront");
+      await until("visible list controls ready for import", () => options.evaluate(
+        "document.visibilityState === 'visible' && document.querySelector('#import-list:enabled') !== null"));
       for (const [index, preset] of presetIds.entries()) {
         await selectValue("#list-source", preset);
         await options.click("#import-list");
@@ -981,8 +1020,14 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const unsubscribe = tab.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
         errors.push(exceptionDetails.exception?.description || exceptionDetails.text);
       });
-      const guardReady = page => until("active guard in the existing document", () => page.evaluate(
-        "!document.querySelector('#probe').dispatchEvent(new MouseEvent('click', { bubbles:true, cancelable:true }))"));
+      // Check a real form submission without moving focus from the user's draft.
+      const guardReady = page => until("active guard in the existing document", () => page.evaluate(`(() => {
+        const probe = document.querySelector('#probe');
+        if (!probe) return false;
+        delete probe.dataset.received;
+        probe.requestSubmit();
+        return !probe.dataset.received;
+      })()`));
       try {
         await tab.call("Runtime.enable");
         await guardReady(backgroundTab);

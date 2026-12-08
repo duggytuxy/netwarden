@@ -9,7 +9,7 @@
 [![Plumber pipeline on main](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml?query=branch%3Amain)
 [![CI on main](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml?query=branch%3Amain)
 
-NETwarden is a mini firewall for Chrome, Chromium and compatible desktop browsers on Windows, Linux and macOS. It uses Manifest V3 to stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. [Interface languages](#interface-languages)
+NETwarden is an open-source mini firewall for Chrome, Chromium and compatible desktop browsers on Windows, Linux and macOS. It uses Manifest V3 to stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. [Interface languages](#interface-languages)
 
 [![Install NETwarden from the Chrome Web Store](branding/chrome-web-store.png)](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
@@ -23,9 +23,9 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | --- | --- |
 | **Browser and platform support** | Use Chrome or Chromium 119 or later on Windows, Linux and macOS. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
 | **WatchCat toolbar** | Enable or disable protection, see the active filter mode and this tab's block count, or open settings. Switching protection reloads the current accessible HTTP or HTTPS page once the setting is saved. Protection starts off. The popup and settings show the installed version. |
-| **Three navigation modes** | Choose **Blocklist only** (the default on a fresh 0.1.15 installation) to read an article and follow its sources with your rules active, **External links** to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. Updates keep your existing mode. |
-| **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, Chromium also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
-| **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over automatic rules and the navigation mode. Blocked domains and matching imported rules also apply to direct address-bar visits. |
+| **Three navigation modes** | Choose **Blocklist only** (the default on a fresh installation) to read an article and follow its sources with your rules active, **External links** to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. Updates keep your existing mode. |
+| **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. Page-generated events that do not navigate receive no filtering verdict. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, Chromium also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
+| **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over automatic rules and the navigation mode. Blocked domains and matching imported rules also apply to direct address-bar visits. Enabled manual, imported and built-in network rules protect the first requests from restored tabs after a browser restart. |
 | **Additional protections** | Six switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering and relative link protection start off. |
 | **Unsafe password forms** | Optionally stop a standard form from sending a password over HTTP or putting it in the URL through GET, even on HTTPS. NETwarden honors the submit button's destination and method and checks no field values. |
 | **WebSocket connections** | Optionally apply manual and imported domain rules to new WS and WSS connections. Unlisted destinations remain available for chat, live updates and other real-time features. The switch works independently of ad and tracker request blocking. |
@@ -41,13 +41,13 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **YouTube sponsor chapters** | Skip a creator-labeled sponsor or paid-promotion chapter once when its title matches the current chapter and the next timestamp supplies an end. NETwarden recognizes English, French, Italian and Spanish sponsor labels locally. You can rewind to watch the segment. |
 | **Filter sources and presets** | Choose from five optional subscriptions, import a one-time text file, link a local file or subscribe to your own HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within Chromium's rule budget. Unsupported rules are counted as skipped. |
-| **List updates and status** | NETwarden checks subscriptions and linked files about hourly, even with filtering off. Failed updates keep the last working rules. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and source removal. |
+| **List updates and status** | NETwarden checks subscriptions and linked files about hourly, even with filtering off. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and source removal. |
 | **Per-tab block counter** | The badge and popup count blocked interactions and observable matching requests. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is disabled. |
 | **Automatic blocklist** | Inspect up to 5,000 automatically blocked hostnames with the reason and expiry. Entries expire 24 hours after their first block. Browse or clear the cache in settings. Private browsing is excluded from this history. |
-| **Backup and restore** | Export preferences, manual domains, imported rules and subscription addresses to a `.netwarden` file. Restoring replaces the destination's settings and lists and resumes HTTPS checks. Linked files need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Backup and restore** | Export preferences, manual domains, imported rules and subscription addresses to a `.netwarden` file. In 0.1.16, restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | On installation or update, NETwarden restores its link guard without reloading accessible pages, so an unsent draft and its selection stay in place. Unpacked updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
-| **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
+| **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
 | **Resource use** | Chromium applies network rules while the Manifest V3 background worker sleeps. In three paired runs with NETwarden 0.1.9 on Linux with Chromium 158, one tab and 224,076 domain entries, median extra browser memory (PSS) was **24.6 MiB at idle**. Loading ten local pages with ten images each added **17 ms of CPU time per page** and **60.7 MiB of PSS** just after the last load. |
 | **Installation and release verification** | Install from the Chrome Web Store, load the unpacked ZIP on all three platforms, or use the signed CRX on supported Linux Chromium installations. Verify GitHub release downloads with SHA-256 checksums and OpenPGP signatures. The source is available under the MIT License. |
 
@@ -73,16 +73,16 @@ Version 0.1.10 added **oisd big** and **StevenBlack Unified Hosts**. To subscrib
 
 Version 0.1.10 added Polish, German, Dutch and Portuguese, bringing the interface to eight languages. The toolbar popup, settings, block notices and webmail reminder use the same language.
 
-| Language | Name in settings | Example browser locales | Available in |
+| Language | Name in settings | Example browser locales | Available since |
 | --- | --- | --- | --- |
-| English | English | `en-US`, `en-GB` | 0.1.9 through 0.1.15 |
-| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 through 0.1.15 |
-| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 through 0.1.15 |
-| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 through 0.1.15 |
-| Polish | Polski | `pl-PL` | 0.1.10 through 0.1.15 |
-| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 through 0.1.15 |
-| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 through 0.1.15 |
-| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 through 0.1.15 |
+| English | English | `en-US`, `en-GB` | 0.1.9 |
+| French | Français | `fr-FR`, `fr-BE`, `fr-CA` | 0.1.9 |
+| Italian | Italiano | `it-IT`, `it-CH` | 0.1.9 |
+| Spanish | Español | `es-ES`, `es-MX` | 0.1.9 |
+| Polish | Polski | `pl-PL` | 0.1.10 |
+| German | Deutsch | `de-DE`, `de-AT`, `de-CH` | 0.1.10 |
+| Dutch | Nederlands | `nl-NL`, `nl-BE` | 0.1.10 |
+| Portuguese | Português | `pt-PT`, `pt-BR` | 0.1.10 |
 
 Choose **Browser language** to follow Chromium automatically, or select a language under **Settings → Preferences → Interface language** and save. Regional variants share the same interface translation. Portuguese uses European Portuguese wording in the extension.
 
@@ -92,7 +92,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.15 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.15/netwarden-0.1.15.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.16 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.16/netwarden-0.1.16.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -101,22 +101,22 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.15 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.15/netwarden-0.1.15.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.16 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.16/netwarden-0.1.16.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.15.crx",
-     "external_version": "0.1.15"
+     "external_crx": "/absolute/path/to/netwarden-0.1.16.crx",
+     "external_version": "0.1.16"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.15** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.16** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 
-On a fresh installation of 0.1.15, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat in the toolbar and select **Enable**. Ordinary links open while your blocklists and enabled protections apply. If you update from 0.1.14, you keep your previous mode, including **External links** if you used the old default.
+On a fresh installation, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat in the toolbar and select **Enable**. Ordinary links open while your blocklists and enabled protections apply. Updates retain your current mode and protection state, including **External links** if you kept the previous default.
 
 To block links from your inbox to other websites, open the gear, choose **External links** and select **Save changes**. To pause filtering, open WatchCat and select **Disable**. Your preferences and imported lists are kept. [Filter modes and examples](docs/user-guide.md#choose-what-to-block)
 

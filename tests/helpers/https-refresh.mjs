@@ -37,7 +37,7 @@ export async function testHttpsRefresh(options, site, set, open) {
     const {entries, version} = await NetwardenImportStore.snapshot();
     const entry = entries.find(e => e.source?.url === ${JSON.stringify(url)});
     if (!entry) return null;
-    const rules = await chrome.declarativeNetRequest.getSessionRules({ruleIds:entry.ids});
+    const rules = await chrome.declarativeNetRequest.getDynamicRules({ruleIds:entry.ids});
     return {entry, rules, version};
   })()`);
   const importUrl = async url => {
@@ -112,6 +112,14 @@ export async function testHttpsRefresh(options, site, set, open) {
     assert.ok(changed.version > unchanged.version);
     assert.deepEqual(changed.rules.flatMap(r => r.condition.requestDomains), ["first-load.example"]);
     assert.equal(changed.entry.source.lastUpdated, changed.entry.source.lastChecked);
+    assert.equal(await probeRequest(), false);
+    assert.equal(hitCount(), received);
+    subscription.change("first-load.example\n@@||first-load.example^\n", '"empty"');
+    await options.evaluate("document.getElementById('list-url').value = " + JSON.stringify(first));
+    await options.click("#import-list");
+    await until("manual reimport reports no effective rules", () => options.evaluate(
+      "document.getElementById('import-status').textContent === NetwardenI18n.t(document.documentElement.lang, 'emptyList')"));
+    assert.deepEqual(await state(first), changed);
     assert.equal(await probeRequest(), false);
     assert.equal(hitCount(), received);
     subscription.change("! no supported rules in this response\n", '"invalid"');

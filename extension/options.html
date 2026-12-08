@@ -226,10 +226,19 @@
       </form>
       <p id="import-status" class="save-status" role="status" aria-live="polite"></p>
       <ul id="imported-lists" class="imported-lists" aria-labelledby="lists-title"></ul>
+      <dialog id="file-collision" class="panel source-review" aria-labelledby="collision-title" aria-describedby="collision-name">
+        <h2 id="collision-title" data-i18n="fileCollisionTitle">A list already uses this name</h2>
+        <p id="collision-name" dir="auto"></p>
+        <form method="dialog" class="backup-actions">
+          <button type="submit" class="button" value="keep" data-i18n="fileKeepBoth" autofocus>Keep both lists</button>
+          <button type="submit" class="secondary-button" value="replace" data-i18n="fileReplace">Replace existing list</button>
+          <button type="submit" class="secondary-button" value="cancel" data-i18n="cancelAction">Cancel</button>
+        </form>
+      </dialog>
     </section>
     <section class="panel lists-panel" aria-labelledby="backup-title">
       <h2 id="backup-title" data-i18n="backupTitle">Transfer settings</h2>
-      <p class="section-help" data-i18n="backupHelp">Restoring replaces your settings and lists and resumes hourly HTTPS checks. Backups include full subscription URLs, which may contain private tokens. Reconnect local files after restoring.</p>
+      <p class="section-help" data-i18n="backupHelp">Restoring replaces your settings and lists. Review new HTTPS subscriptions before enabling their hourly checks. Backups include full subscription URLs, which may contain private tokens. Reconnect local files after restoring.</p>
       <div class="backup-actions">
         <button type="button" class="secondary-button" id="export-backup" data-i18n="backupExport">Export backup</button>
         <button type="button" class="secondary-button" id="choose-backup" data-i18n="backupChoose">Choose backup</button>
@@ -238,6 +247,16 @@
         <button type="button" class="button" id="restore-backup" data-i18n="backupRestore" disabled>Restore backup</button>
       </div>
       <p id="backup-status" class="save-status" role="status" aria-live="polite"></p>
+      <dialog id="backup-review" class="panel source-review" aria-labelledby="review-title" aria-describedby="review-help">
+        <h2 id="review-title" data-i18n="backupReview">Review new subscriptions</h2>
+        <p id="review-help" class="section-help" data-i18n="backupReviewHelp">This backup adds or changes subscriptions on the servers below. Choose whether NETwarden may contact them for hourly updates.</p>
+        <ul id="backup-origins" dir="ltr"></ul>
+        <form method="dialog" class="backup-actions">
+          <button type="submit" class="button" value="offline" data-i18n="backupOffline" autofocus>Restore with new sources offline</button>
+          <button type="submit" class="secondary-button" value="resume" data-i18n="backupApprove">Restore and enable updates</button>
+          <button type="submit" class="secondary-button" value="cancel" data-i18n="cancelAction">Cancel</button>
+        </form>
+      </dialog>
     </section>
   </main>
 </body>

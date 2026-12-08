@@ -54,7 +54,9 @@ test("the earliest source retains its one-hour deadline independent of the impor
   assert.equal(f.calls[0][1].etag, '"v1"');
   assert.equal(f.alarms.get(f.feeds.alarmName).when, 4.5 * hour);
   assert.equal(f.writes.length, 1);
-  assert.doesNotMatch(JSON.stringify(f.feeds.info(f.entries)), /token|a\.test|https:\/\//);
+  const info = f.feeds.info(f.entries);
+  assert.equal(info.source0.origin, "https://a.test");
+  assert.doesNotMatch(JSON.stringify(info), /token|secret|\/feed/);
 });
 
 test("only exact preset labels are reconnected during migration and each source retains its generation", () => {

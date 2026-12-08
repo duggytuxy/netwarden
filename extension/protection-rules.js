@@ -16,6 +16,8 @@ globalThis.NetwardenProtectionRules = (() => {
     "script.hotjar.com", "snap.licdn.com", "static.hotjar.com"
   ];
   const videoSites = ["youporn.com", "you-porn.com"];
+  const linkedInRoute = "(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)";
+  const deliveryPath = "/_xa/ads(_batch)?/?([?]|$)";
 
   function build(settings) {
     const rules = [];
@@ -30,7 +32,7 @@ globalThis.NetwardenProtectionRules = (() => {
       }, {
         id: 53, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["linkedin.com"], resourceTypes: ["main_frame", ...resourceTypes],
-          regexFilter: "^https?://(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)", isUrlFilterCaseSensitive: true }
+          regexFilter: "^https?://" + linkedInRoute, isUrlFilterCaseSensitive: true }
       }, {
         id: 54, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["youtube.com", "youtube-nocookie.com", "youtubei.googleapis.com"],
@@ -44,7 +46,7 @@ globalThis.NetwardenProtectionRules = (() => {
       }, {
         id: 58, priority: 2, action: { type: "block" },
         condition: { requestDomains: videoSites, resourceTypes: ["main_frame", ...resourceTypes],
-          regexFilter: "^https?://[^/?#]+/_xa/ads(_batch)?/?([?]|$)", isUrlFilterCaseSensitive: true }
+          regexFilter: "^https?://[^/?#]+" + deliveryPath, isUrlFilterCaseSensitive: true }
       }, {
         // Embedded creatives and popunders can navigate without fetching an ad manifest.
         id: 59, priority: 2, action: { type: "block" },
@@ -89,5 +91,17 @@ globalThis.NetwardenProtectionRules = (() => {
     return rules;
   }
 
-  return Object.freeze({ build, resourceTypes: Object.freeze(resourceTypes) });
+  // These two rules share the same action, priority, case sensitivity and resource
+  // types. Keep their hostname/path pairs intact when sharing one legacy quota slot.
+  function combineAdRoutes(rules) {
+    const linkedIn = rules.find(rule => rule.id === 53);
+    const delivery = rules.findIndex(rule => rule.id === 58);
+    if (!linkedIn || delivery < 0) return;
+    const authority = "([^/?#]*[.@])?you-?porn[.]com[.]*(:[0-9]+)?";
+    linkedIn.condition.requestDomains = ["linkedin.com", ...videoSites];
+    linkedIn.condition.regexFilter = "^https?://(" + linkedInRoute + "|" + authority + deliveryPath + ")";
+    rules.splice(delivery, 1);
+  }
+
+  return Object.freeze({ build, combineAdRoutes, resourceTypes: Object.freeze(resourceTypes) });
 })();
