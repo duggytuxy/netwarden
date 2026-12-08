@@ -33,6 +33,12 @@ The LinkedIn regression test uses a local profile page with upper and lower spon
 
 The browser suite imports each preset on its own and checks a navigation and a resource request before import, after import and after removal. To test full publisher snapshots, set `NETWARDEN_PRESET_FIXTURES` to a directory containing `hagezi.txt`, `adguard.txt`, `threats.txt`, `oisd.txt` and `stevenblack.txt`. Use the direct downloads in the [filter list table](../README.md#filter-lists-and-sources). The browser routes all probe domains to the local HTTPS server.
 
+## Workflow security checks
+
+On pull requests and merge queue revisions, **Verify workflow security** runs Plumber against the checked-out integration commit. It uses a read-only GitHub token and enforces a score of 100. To update Plumber, authorize the new upstream commit in the repository's Actions policy and check the pull request result. The pinned action supplies its matching CLI version.
+
+On pushes to `main`, **Plumber Score** publishes the public score and archives the reports. The separate delivery receipt in the archive records whether the hosted Agent accepted the full commit ID. A known HTTP 400 response for a Git SHA-256 revision produces a warning and a rejected receipt. Other unexpected delivery errors fail the publishing job. [Upstream Agent issue](https://github.com/getplumber/plumber/issues/672)
+
 ## Publish a release
 
 Before tagging a release, update the supported version in `SECURITY.md`, the installation examples and the signed download links so the tag includes the matching documentation. Include the user-facing changes in the GitHub release notes and the Chrome Web Store listing. Verify the version on the public listing after Google publishes it.

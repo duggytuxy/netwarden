@@ -32,7 +32,6 @@ jobs:
         env:
           PLUMBER_SCORE_PAYLOAD_OUT: plumber-evidence/score-payload.json
         with:
-          version: v0.7.24
           verify-attestation: true
           score: true
           score-push: true

@@ -11,9 +11,8 @@ import sys
 
 folder = Path("plumber-evidence")
 if sys.argv[1:] == ["--prepare-agent"]:
-    # Plumber v0.7.24 drops SHA-256 object names from headCommitSha because
-    # its artifact validator accepts at most 40 hex digits. Use its export-safe
-    # score payload and preserve the original bytes signed for the public badge.
+    # Affected Plumber releases omit 64-character commit IDs from headCommitSha.
+    # Preserve the signed public payload and add the verified ID to the Agent copy.
     payload = json.loads((folder / "score-payload.json").read_bytes())
     sha = os.environ["GITHUB_SHA"]
     head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^{commit}"], text=True).strip()
