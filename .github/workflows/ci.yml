@@ -51,3 +51,26 @@ jobs:
         run: |
           sudo locale-gen fr_FR.UTF-8
           node --test tests/chromium.mjs
+
+  plumber:
+    name: Verify workflow security
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the integration revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check workflow security with Plumber
+        uses: getplumber/plumber@f4a17c9125bcd3e401eb2400e025e53844c1e80f # v0.7.28
+        with:
+          verify-attestation: true
+          min-points: 100
+          score-push: false
+          upload-sarif: false
+          upload-artifacts: false

@@ -24,7 +24,7 @@ if not receipt["accepted"]:
     except (ValueError, UnicodeError):
         reply = {}
     if isinstance(reply, dict):
-        for field in ("error", "detail", "message"):
+        for field in ("error", "detail", "message", "reason"):
             value = reply.get(field)
             if isinstance(value, str):
                 # The public bundle contains only bounded, human-readable
@@ -39,10 +39,17 @@ if receipt["accepted"]:
     print(f"Plumber Agent accepted the release revision (HTTP {status}).")
 else:
     detail = receipt.get("detail", "") or receipt.get("message", "")
-    print("Agent response:", json.dumps({k: receipt.get(k) for k in ("httpStatus", "error", "detail", "message")}))
+    print("Agent response:", json.dumps({k: receipt.get(k) for k in ("httpStatus", "error", "detail", "message", "reason")}))
     known_sha_limitation = (status == 400 and len(sha) == 64 and
                             (detail.casefold() == "the report names no commit sha" or
                              re.search(r"(?i)(?:sha.{0,80}(?:40 hex|40.char)|(?:40 hex|40.char).{0,80}sha)", detail)))
-    if not known_sha_limitation:
+    # The hosted Agent also returns a bare ref_refused for verified SHA-256
+    # pushes in getplumber/plumber#672. Keep the rejection in the receipt.
+    known_ref_refusal = (status == 400 and re.fullmatch(r"[a-f0-9]{64}", sha)
+                         and os.environ["GITHUB_REF"] == "refs/heads/main"
+                         and os.environ["GITHUB_EVENT_NAME"] == "push"
+                         and reply == {"error": "ref_refused"})
+    if not (known_sha_limitation or known_ref_refusal):
         raise SystemExit("Plumber Agent rejected the export. See agent-delivery.json.")
-    print("::warning::Plumber Agent rejected the full SHA-256 revision. The public score and downloadable analysis are available. See agent-delivery.json.")
+    print("::warning::Plumber Agent rejected this SHA-256 revision. See agent-delivery.json "
+          "and https://github.com/getplumber/plumber/issues/672.")
