@@ -28,7 +28,7 @@ jobs:
       - name: Prepare evidence directory
         run: mkdir plumber-evidence
       - name: Analyze the checked-out revision and publish its public score
-        uses: getplumber/plumber@f4a17c9125bcd3e401eb2400e025e53844c1e80f # v0.7.28
+        uses: getplumber/plumber@8de55393bdaad1ba62625c0c46d751859196152c # v0.7.31
         env:
           PLUMBER_SCORE_PAYLOAD_OUT: plumber-evidence/score-payload.json
         with:

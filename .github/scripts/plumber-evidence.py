@@ -11,9 +11,8 @@ import sys
 
 folder = Path("plumber-evidence")
 if sys.argv[1:] == ["--prepare-agent"]:
-    # Affected Plumber releases omit 64-character commit IDs from headCommitSha.
-    # Preserve the signed public payload and add the verified ID to the Agent copy.
-    payload = json.loads((folder / "score-payload.json").read_bytes())
+    raw_payload = (folder / "score-payload.json").read_bytes()
+    payload = json.loads(raw_payload)
     sha = os.environ["GITHUB_SHA"]
     head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^{commit}"], text=True).strip()
     if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", sha) or sha != head:
@@ -23,10 +22,9 @@ if sys.argv[1:] == ["--prepare-agent"]:
             or os.environ["GITHUB_REF"] != "refs/heads/main" or payload.get("analyzeBranch") != "main"
             or payload.get("ci", {}).get("runId") != os.environ["GITHUB_RUN_ID"]
             or payload.get("ci", {}).get("runAttempt") != os.environ["GITHUB_RUN_ATTEMPT"]
-            or payload.get("headCommitSha", sha) != sha):
+            or payload.get("headCommitSha") != sha):
         raise SystemExit("The Plumber payload does not identify this trusted main-branch run.")
-    payload["headCommitSha"] = sha
-    (folder / "agent-payload.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    (folder / "agent-payload.json").write_bytes(raw_payload)
     sys.exit(0)
 
 report = json.loads((folder / "report.json").read_bytes())
