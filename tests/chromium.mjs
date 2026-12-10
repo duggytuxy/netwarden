@@ -114,6 +114,11 @@ async function localServer(temp) {
         <a id="userinfo" href="https://inbox.example@destination.test/path">Account</a>`);
       return;
     }
+    if (req.url === "/first-click") {
+      res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+      res.end('<!doctype html><title>First navigation</title><a id="first-link" href="/bounce">Open article</a>');
+      return;
+    }
     if (req.url === "/bounce") {
       res.writeHead(302, { location: other + "/after-redirect", "cache-control": "no-store" });
       res.end();
@@ -159,7 +164,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     server = site.server;
     sockets = await startWebSocketFixture(server);
     t.after(() => checkReceipts(site.hits, site.subscription.requests, sockets.requests, sockets.handshakes));
-    const maps = ["mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    const maps = ["first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
       doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
@@ -219,24 +224,27 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`));
     }
 
-    async function expectBlockedNavigation(url, action) {
+    async function expectBlockedNavigation(url, action, tab = page) {
+      const deliveries = () => site.hits.filter(hit => "https://" + hit.host + hit.path === url).length;
+      const before = deliveries();
       let requestId, networkError;
-      const stopRequests = page.on("Network.requestWillBeSent", event => {
+      const stopRequests = tab.on("Network.requestWillBeSent", event => {
         if (event.type === "Document" && event.request.url === url) requestId = event.requestId;
       });
-      const stopErrors = page.on("Network.loadingFailed", event => {
+      const stopErrors = tab.on("Network.loadingFailed", event => {
         if (requestId && event.requestId === requestId) networkError = event.errorText;
       });
       try {
-        await page.call("Network.enable");
+        await tab.call("Network.enable");
         await action();
         // The extension can replace the native error page with its own warning.
-        await until("Chromium's network verdict for " + url, () => networkError);
+        await until("Chromium's network verdict for " + url, () => networkError || deliveries() > before);
+        assert.equal(deliveries(), before, "The blocked destination was reached: " + url);
         assert.equal(networkError, "net::ERR_BLOCKED_BY_CLIENT");
       } finally {
         stopRequests();
         stopErrors();
-        await page.call("Network.disable");
+        await tab.call("Network.disable");
       }
     }
     const settings = () => popup.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
@@ -408,12 +416,44 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("a same-origin redirect cannot fetch an external landing page", async () => {
-      await goProtectedInbox();
+      await goInbox();
       const receipts = () => site.hits.filter(hit => hit.host === new URL(inbox).host && hit.path === "/bounce").length;
       const before = receipts();
       await expectBlockedNavigation(other + "/after-redirect", () => page.click("#bounce"));
       assert.equal(receipts(), before + 1);
       assert.equal(count("/after-redirect"), 0);
+    });
+
+    await t.test("the first inbox click can follow a local link but cannot deliver its external redirect", async () => {
+      await set({enabled: true, mode: "external", blocklist: [], allowlist: []});
+      const host = "first-click.org";
+      const prepared = await popup.evaluate(`chrome.declarativeNetRequest.getSessionRules().then(rules =>
+        rules.some(rule => rule.action.type === "block" && rule.condition.resourceTypes.includes("main_frame") &&
+          rule.condition.domainType === "thirdParty" && !rule.condition.tabIds &&
+          rule.condition.initiatorDomains?.some(domain => ${JSON.stringify(host)} === domain ||
+            ${JSON.stringify(host)}.endsWith("." + domain))))`);
+      assert.ok(prepared, "The active policy must already cover an ordinary public origin before its first visit");
+      const fresh = await open("about:blank");
+      try {
+        await fresh.call("Page.enable");
+        const source = "https://" + host + "/first-click";
+        const redirects = () => site.hits.filter(hit => hit.host === host && hit.path === "/bounce").length;
+        const before = redirects();
+        await expectBlockedNavigation(other + "/after-redirect", async () => {
+          let click;
+          // Dispatch the first real pointer click as soon as the new document is interactive.
+          const stop = fresh.on("Page.domContentEventFired", () => {
+            if (!click) click = fresh.click("#first-link").then(() => ({}), error => ({error}));
+          });
+          try {
+            const navigation = await fresh.call("Page.navigate", {url: source});
+            assert.equal(navigation.errorText, undefined);
+            const result = await until("the first document click", () => click);
+            if (result.error) throw result.error;
+          } finally { stop(); }
+        }, fresh);
+        assert.equal(redirects(), before + 1, "The ordinary same-origin link must reach the redirect");
+      } finally { await fresh.close(); }
     });
 
     await t.test("allowlist, explicit deny precedence and all-links mode", async () => {

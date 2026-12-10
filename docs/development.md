@@ -13,7 +13,7 @@ npm test
 The browser suite requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. On Fedora it finds `chromium-browser` on your path.
 
 ```sh
-node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs
+node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs tests/chromium-contracts.mjs
 ```
 
 To use another browser executable or local filter list fixtures, copy [the example environment file](../.env.example) to `.env`, edit the relevant paths and run `node --env-file=.env --test tests/chromium.mjs`. These settings are optional and used only by the development tools.
@@ -36,6 +36,8 @@ The LinkedIn regression test uses a local profile page with upper and lower spon
 The video tests use Chromium and a local HTTPS server to check network arrivals, playback, sponsor chapters, manual replay and domain exceptions. They check which YouTube playback and watch-time requests reach the server from the regular site and privacy-enhanced embed hosts. Dailymotion, Vimeo and Twitch fixtures exercise player controls, labeled chapters and ordinary media requests. The Dailymotion embed fixture includes a skippable ad and its companion banner. [Streaming player fixtures](../tests/helpers/streaming-players.mjs) · [Dailymotion embed fixture](../tests/helpers/dailymotion-player.mjs)
 
 The browser suite imports each preset on its own and checks a navigation and a resource request before import, after import and after removal. To test full publisher snapshots, set `NETWARDEN_PRESET_FIXTURES` to a directory containing `hagezi.txt`, `adguard.txt`, `threats.txt`, `oisd.txt` and `stevenblack.txt`. Use the direct downloads in the [filter list table](../README.md#filter-lists-and-sources). The browser routes all probe domains to the local HTTPS server.
+
+The bundled public DNS suffixes come from IANA root zone snapshot `2026120900` (December 9, 2026). The upstream file has SHA-256 `3d18e06965f235b5fc7e9a1a1ada361ef04f7827670d4e912b5bdcc408e93243`. When refreshing the snapshot, check its version and digest, keep the ASCII labels, and run the first-click redirect, direct navigation and private-tab tests. The extension makes no network request for this list. [IANA root zone list](https://data.iana.org/TLD/tlds-alpha-by-domain.txt)
 
 ## Workflow security checks
 

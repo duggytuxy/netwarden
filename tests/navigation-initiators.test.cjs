@@ -20,9 +20,9 @@ for (const incognito of [false, true]) {
     const change = (tabId, frameId, initiator) => api.update(state, settings,
       {tabId, frameId, incognito, initiator, documentId: "fixture-document"});
     const has = host => (incognito ? Object.values(state.privateTabs).flat() : state.regular).includes(host);
-    state = await change(2, 0, "new");
+    state = await change(2, 0, "fresh-intranet");
     assert.ok(has(hosts[0]));
-    assert.equal(has("new"), false);
+    assert.equal(has("fresh-intranet"), false);
     state = await change(1, 0, hosts[1]);
     assert.ok(has(hosts[0]), "The other frame still owns this suffix");
     state = await change(1, 1, "replacement");
@@ -30,10 +30,42 @@ for (const incognito of [false, true]) {
     assert.ok(has("replacement"), "Replacing the last owner must release its slot");
     state = await api.update(state, settings, {tabId: 1, closed: true});
     assert.equal(has("replacement"), false);
-    state = await change(2, 0, "new");
-    assert.ok(has("new"));
+    state = await change(2, 0, "fresh-intranet");
+    assert.ok(has("fresh-intranet"));
     tabs.pop();
     state = await api.restore(settings, state);
-    assert.equal(has("new"), false, "A worker wake must reclaim a tab that closed");
+    assert.equal(has("fresh-intranet"), false, "A worker wake must reclaim a tab that closed");
   });
 }
+
+test("older session registrations migrate to the fixed baseline while private-only hosts stay private", async () => {
+  const tabs = [{id: 5, incognito: false}, {id: 7, incognito: true}];
+  const context = vm.createContext({chrome: {tabs: {query: async () => tabs}}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../extension/navigation-initiators.js"), "utf8"), context);
+  const api = context.NetwardenNavigationInitiators;
+  const previous = {regular: ["com", "255", "work-intranet"], privateTabs: {7: ["org", "private-intranet"]},
+    frames: {5: {0: "com", 1: "work-intranet"}, 7: {0: "org", 1: "private-intranet"}}};
+  const state = await api.restore(settings, previous);
+  assert.deepEqual(structuredClone(state), {regular: ["work-intranet"], privateTabs: {7: ["private-intranet"]},
+    frames: {5: {1: "work-intranet"}, 7: {1: "private-intranet"}}});
+  for (const mode of ["all", "external"]) {
+    const rules = [];
+    api.addRules(rules, mode, state);
+    const [regular, scoped] = rules;
+    const hosts = regular.condition.initiatorDomains;
+    assert.equal(new Set(hosts).size, hosts.length);
+    assert.ok(["com", "org", "arpa", "xn--p1ai", "test", "0", "255", "work-intranet"].every(h => hosts.includes(h)));
+    assert.ok(!hosts.includes("private-intranet"));
+    assert.deepEqual(structuredClone(scoped.condition.tabIds), [7]);
+    assert.deepEqual(structuredClone(scoped.condition.initiatorDomains), ["private-intranet"]);
+    assert.equal(regular.condition.domainType, mode === "external" ? "thirdParty" : undefined);
+    const same = [];
+    api.addRules(same, mode, state);
+    assert.equal(same[0], regular);
+  }
+  const changed = await api.update(state, settings, {tabId: 5, frameId: 1, documentId: "current", initiator: "com"});
+  assert.deepEqual(structuredClone(changed.regular), []);
+  const listed = [];
+  api.addRules(listed, "listed", changed);
+  assert.equal(listed.length, 0);
+});

@@ -16,6 +16,10 @@ const popup = { id, url: extensionOrigin + "/popup.html", origin: extensionOrigi
 const options = { id, url: extensionOrigin + "/options.html", origin: extensionOrigin, frameId: 0 };
 const website = { id, url: "https://sender.test/inbox", origin: "https://sender.test", tab: { id: 2, incognito: false }, frameId: 0 };
 const webmail = { ...website, url: "https://mail.google.com/mail/u/0", origin: "https://mail.google.com" };
+function localPage(host) {
+  const origin = "http://" + host;
+  return {...website, url: origin + "/", origin};
+}
 const get = { type: "getSettings" };
 const enable = { type: "openProtectionControls" };
 const patch = settings => ({ type: "updateSettings", patch: settings });
@@ -208,9 +212,9 @@ test("web registration uses the browser origin for ordinary and inherited docume
     assert.deepEqual(await send(sender, get), {ok: false, error: "notAllowed"});
   }
   assert.equal(data.session.navigationInitiators?.regular, undefined);
-  const inherited = {...website, url: "about:blank", frameId: 1};
+  const inherited = {...localPage("office-intranet"), url: "about:blank", frameId: 1};
   assert.equal((await send(inherited, get)).ok, true);
-  assert.deepEqual(data.session.navigationInitiators?.regular, ["test"]);
+  assert.deepEqual(data.session.navigationInitiators?.regular, ["office-intranet"]);
   assert.equal((await send({...inherited, origin: webmail.origin}, enable)).error, "notAllowed");
 });
 
@@ -241,7 +245,7 @@ test("standby retains no hosts and activating an existing document installs orde
   const [mode, allow, deny] = [1, 2, 3].map(id => [...data.rules, ...data.sessionRules].find(rule => rule.id === id));
   assert.equal(mode.condition.domainType, "thirdParty");
   assert.equal(mode.action.type, "block");
-  assert.deepEqual(mode.condition.initiatorDomains, ["test"]);
+  assert.ok(["com", "test", "arpa", "xn--p1ai", "1"].every(name => mode.condition.initiatorDomains.includes(name)));
   assert.deepEqual(mode.condition.resourceTypes, ["main_frame"]);
   assert.equal(data.rules.find(rule => rule.id === 4).condition.regexFilter, "^https?://$");
   assert.ok(allow.condition.resourceTypes.includes("script"));
@@ -260,24 +264,34 @@ test("standby retains no hosts and activating an existing document installs orde
   await send(popup, patch({ enabled: false }));
   assert.deepEqual(data.rules, []);
   await send(webmail, get);
-  assert.deepEqual(data.session.navigationInitiators?.regular, []);
+  assert.deepEqual(data.session.navigationInitiators?.regular ?? [], []);
 });
 
-test("new source suffixes register once and carry across worker suspension", async () => {
+test("standard roots cover new documents without a native rule or session storage write", async () => {
   const { send, data, counts } = worker();
-  await send(popup, patch({ enabled: true }));
+  await send(popup, patch({enabled: true}));
+  const writes = {...counts};
+  const fixed = data.sessionRules[0].condition.initiatorDomains;
+  assert.ok(fixed.includes("com") && fixed.includes("test"));
   await send(website, get);
   await send(webmail, get);
-  await send({ ...website, url: "https://another.test/", origin: "https://another.test" }, get);
-  assert.equal(counts.session, 2);
-  assert.equal(counts.rules, 2);
-  assert.deepEqual(data.session, { navigationInitiators: {regular: ["test", "com"], privateTabs: {}} });
+  await send(localPage("127.0.0.1"), get);
+  assert.deepEqual(counts, writes);
+  assert.equal(data.session.navigationInitiators, undefined);
+  const local = localPage("office-intranet");
+  await send(local, get);
+  await send(local, get);
+  assert.equal(counts.session, writes.session + 1);
+  assert.equal(counts.rules, writes.rules + 1);
+  assert.deepEqual(data.session.navigationInitiators, {regular: ["office-intranet"], privateTabs: {}});
   const next = worker(data);
   assert.equal((await next.send(popup, get)).settings.enabled, true);
-  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["test", "com"]);
-  await next.send(popup, patch({ mode: "listed", blocklist: ["deny.test"] }));
+  assert.equal(next.counts.rules, 0);
+  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, [...fixed, "office-intranet"]);
+  await next.send(popup, patch({mode: "listed", blocklist: ["deny.test"]}));
   assert.equal(data.rules.find(rule => rule.id === 3).action.type, "block");
   assert.equal(data.rules.find(rule => rule.id === 4).condition.regexFilter, "^https?://$");
+  assert.equal(data.sessionRules.some(rule => rule.id === 1), false);
 });
 
 test("registering a new initiator replaces only the native navigation rule", async () => {
@@ -285,6 +299,7 @@ test("registering a new initiator replaces only the native navigation rule", asy
   await send(popup, patch({ enabled: true, allowlist: ["trusted.test"], blocklist: ["blocked.test"] }));
   const builds = counts.builds;
   await send(website, get);
+  const fixed = data.sessionRules[0].condition.initiatorDomains;
   const updates = [];
   const dnr = chrome.declarativeNetRequest;
   const update = dnr.updateSessionRules;
@@ -292,13 +307,13 @@ test("registering a new initiator replaces only the native navigation rule", asy
     updates.push(structuredClone(change));
     return update(change);
   };
-  await send(webmail, get);
-  await send(webmail, get);
+  await send(localPage("office-intranet"), get);
+  await send(localPage("office-intranet"), get);
   assert.equal(updates.length, 1);
   assert.equal(counts.builds, builds);
   assert.deepEqual(updates[0].removeRuleIds, [1]);
   assert.deepEqual(updates[0].addRules.map(rule => rule.id), [1]);
-  assert.deepEqual(updates[0].addRules[0].condition.initiatorDomains, ["test", "com"]);
+  assert.deepEqual(updates[0].addRules[0].condition.initiatorDomains, [...fixed, "office-intranet"]);
 
   // Chromium can return lists and rules in a different order on worker wake.
   data.rules.reverse();
@@ -320,18 +335,20 @@ test("blocklist-only mode retains no initiators and link modes accept fresh regi
   await send(popup, patch({mode: "external"}));
   await send(website, get);
   await send(webmail, get);
-  assert.deepEqual(data.sessionRules.find(rule => rule.id === 1).condition.initiatorDomains, ["test", "com"]);
+  assert.ok(data.sessionRules.find(rule => rule.id === 1).condition.initiatorDomains.includes("com"));
+  assert.equal(data.session.navigationInitiators, undefined);
 });
 
 test("local network initiators register without recording ports or paths and extension IDs stay excluded", async () => {
   const { send, data } = worker();
   await send(popup, patch({ enabled: true }));
+  const fixed = data.sessionRules[0].condition.initiatorDomains;
   for (const host of ["127.0.0.1", "[::1]", "intranet", id]) {
     const origin = "http://" + host + ":8080";
     await send({ ...website, url: origin + "/inbox/123", origin }, get);
   }
-  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["1", "[::1]", "intranet"]);
-  assert.deepEqual(data.session, { navigationInitiators: {regular: ["1", "[::1]", "intranet"], privateTabs: {}} });
+  assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, [...fixed, "[::1]", "intranet"]);
+  assert.deepEqual(data.session, { navigationInitiators: {regular: ["[::1]", "intranet"], privateTabs: {}} });
 });
 
 test("private initiators follow live private tabs through worker suspension and never enter the regular list", async () => {
@@ -346,14 +363,15 @@ test("private initiators follow live private tabs through worker suspension and 
   const privateDoc = (tabId, name) => ({...website, tab: {id: tabId, incognito: true}, origin: "http://" + name, url: "http://" + name + "/"});
   const rule = id => data.sessionRules.find(item => item.id === id);
   await first.send(popup, patch({enabled: true, mode: "external"}));
-  await first.send(website, get);
+  await first.send(localPage("workplace-intranet"), get);
   await first.send(privateDoc(8, "internal"), get);
   await first.send(privateDoc(8, "[::1]"), get);
   await first.send(privateDoc(9, "internal"), get);
-  assert.deepEqual(rule(1).condition.initiatorDomains, ["test"]);
+  assert.ok(rule(1).condition.initiatorDomains.includes("workplace-intranet"));
+  assert.ok(!rule(1).condition.initiatorDomains.includes("internal"));
   assert.deepEqual(rule(7).condition.tabIds, [8, 9]);
   assert.deepEqual(rule(7).condition.initiatorDomains, ["internal", "[::1]"]);
-  assert.deepEqual(data.session.navigationInitiators.regular, ["test"]);
+  assert.deepEqual(data.session.navigationInitiators.regular, ["workplace-intranet"]);
   live.delete(8);
   const next = worker(data);
   attachTabs(next);
@@ -371,7 +389,7 @@ test("private initiators follow live private tabs through worker suspension and 
   next.chrome.tabs.onRemoved.emit(9);
   await next.send(popup, get);
   assert.equal(rule(7), undefined);
-  assert.deepEqual(data.session.navigationInitiators, {regular: ["test"], privateTabs: {}});
+  assert.deepEqual(data.session.navigationInitiators, {regular: ["workplace-intranet"], privateTabs: {}});
   await next.send(popup, patch({mode: "listed"}));
   await next.send(privateDoc(10, "internal"), get);
   assert.deepEqual(data.session.navigationInitiators, {regular: [], privateTabs: {}});
@@ -382,9 +400,9 @@ test("legacy initiators without private provenance are discarded on upgrade", as
     rules: [], sessionRules: [{id: 1, priority: 1, action: {type: "block"}, condition: {initiatorDomains: ["internal"]}}]});
   await w.send(popup, get);
   assert.equal(w.data.session.initiators, undefined);
-  assert.equal(w.data.sessionRules.some(rule => rule.id === 1), false);
+  assert.ok(!w.data.sessionRules[0].condition.initiatorDomains.includes("internal"));
   await w.send(website, get);
-  assert.deepEqual(w.data.session.navigationInitiators.regular, ["test"]);
+  assert.equal(w.data.session.navigationInitiators, undefined);
 });
 
 test("invalid patches leave saved state intact and concurrent changes merge", async () => {
@@ -400,15 +418,16 @@ test("invalid patches leave saved state intact and concurrent changes merge", as
 test("a failed document registration preserves existing rules and can be retried", async () => {
   const { send, data, failures } = worker();
   await send(popup, patch({ enabled: true }));
-  await send(website, get);
+  const fixed = data.sessionRules[0].condition.initiatorDomains;
+  await send(localPage("localone"), get);
   for (const failure of ["rules", "session"]) {
     failures[failure] = true;
-    assert.equal((await send(webmail, get)).error, "storageError");
-    assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, ["test"]);
-    assert.deepEqual(data.session.navigationInitiators?.regular, ["test"]);
+    assert.equal((await send(localPage("localtwo"), get)).error, "storageError");
+    assert.deepEqual(data.sessionRules[0].condition.initiatorDomains, [...fixed, "localone"]);
+    assert.deepEqual(data.session.navigationInitiators?.regular, ["localone"]);
   }
-  assert.equal((await send(webmail, get)).settings.enabled, true);
-  assert.deepEqual(data.session.navigationInitiators?.regular, ["test", "com"]);
+  assert.equal((await send(localPage("localtwo"), get)).settings.enabled, true);
+  assert.deepEqual(data.session.navigationInitiators?.regular, ["localone", "localtwo"]);
 });
 
 test("failed DNR or preference writes preserve the previous setting and its network rules", async () => {
@@ -509,7 +528,7 @@ test("worker startup repairs stale rules and external preference changes reconci
   await chrome.storage.local.set({ settings: { ...data.local.settings, enabled: false } });
   assert.equal((await send(popup, get)).settings.enabled, false);
   assert.deepEqual(data.rules, []);
-  assert.deepEqual(data.session.navigationInitiators?.regular, []);
+  assert.deepEqual(data.session.navigationInitiators?.regular ?? [], []);
 });
 
 test("YouTube early filtering reconciles settings, registration and restored top-level documents", async () => {
@@ -782,7 +801,7 @@ test("the largest newly admitted shared catalog leaves the base guard, download 
   await send(popup, patch({enabled: true, mode: "external", restrictBaseUri: false, blockResources: true,
     blockDeceptive: true, allowlist: ["trusted.test"], blocklist: ["child.trusted.test"]}));
   await send(website, get);
-  await send({...website, tab: privateTab}, get);
+  await send({...localPage("private-intranet"), tab: privateTab}, get);
   assert.equal((await send(options, importList("Last slot", "feed.test"))).ok, true);
   assert.equal((await send(options, importList("Too many", "second.test"))).error, "ruleLimit");
   assert.equal((await send(popup, patch({restrictBaseUri: true}))).ok, true);

@@ -17,7 +17,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-**NETwarden 0.1.18** validates backups before applying them and keeps the last working filters when a replacement list is invalid. The update also restricts access to extension storage and verifies package contents against the release inputs. [Release notes and downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18)
+**NETwarden 0.1.18** validates backups before applying them and keeps the last working filters when a replacement list is invalid. In External links and All links modes, Chromium can also block redirects from public DNS sites on the first click. The update restricts access to extension storage and verifies package contents against the release inputs. [Release notes and downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18)
 
 ## Features at a glance
 
