@@ -10,19 +10,23 @@ globalThis.NetwardenListSources = (() => {
     stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
   });
 
-  async function readText(stream, length) {
+  async function readText(stream, length, signal) {
     if (Number(length) > maxBytes) {
       await stream?.cancel();
       throw new Error("tooLarge");
     }
     if (!stream) throw new Error("downloadFailed");
     const reader = stream.getReader();
+    const stop = () => { void reader.cancel().catch(() => {}); };
+    signal?.addEventListener("abort", stop, {once: true});
+    if (signal?.aborted) stop();
     const decoder = new TextDecoder("utf-8", { fatal: true });
     const parts = [];
     let size = 0;
     try {
       for (;;) {
         const { done, value } = await reader.read();
+        if (signal?.aborted) throw new Error("downloadFailed");
         if (done) break;
         size += value.byteLength;
         if (size > maxBytes) throw new Error("tooLarge");
@@ -38,20 +42,21 @@ globalThis.NetwardenListSources = (() => {
       await reader.cancel().catch(() => {});
       throw new Error(error.message === "tooLarge" ? "tooLarge" : "downloadFailed");
     } finally {
+      signal?.removeEventListener("abort", stop);
       reader.releaseLock();
     }
   }
 
-  function normalizeUrl(input) {
+  function normalizeUrl(input, limit = 16384) {
     // URL can silently repair missing slashes, controls and backslashes.
     // A recurring download must keep the address the user actually selected.
-    if (typeof input !== "string" || input.length > 16384 || !/^https:\/\/[^/?#]/i.test(input) ||
+    if (typeof input !== "string" || input.length > limit || !/^https:\/\/[^/?#]/i.test(input) ||
         /[\s\u0000-\u001f\u007f\\#]/u.test(input) || /^https:\/\/[^/?#]*@/i.test(input)) {
       throw new Error("invalidUrl");
     }
     let url;
     try { url = new URL(input); } catch { throw new Error("invalidUrl"); }
-    if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+    if (url.href.length > limit || url.protocol !== "https:" || url.username || url.password || url.hash) {
       throw new Error("invalidUrl");
     }
     return url.href;
@@ -99,8 +104,8 @@ globalThis.NetwardenListSources = (() => {
     return (await fetchUpdate(input)).text;
   }
 
-  function readFile(file) {
-    return readText(file.stream(), file.size);
+  function readFile(file, signal) {
+    return readText(file.stream(), file.size, signal);
   }
 
   return Object.freeze({ presets, normalizeUrl, fetchUpdate, readUrl, readFile });

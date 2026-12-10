@@ -1,3 +1,4 @@
+import { checkReceipts, recordReceipt } from "./helpers/fixture-receipts.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:https";
@@ -69,7 +70,7 @@ async function localServer(temp) {
   const subscription = httpsSubscriptions();
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
-    hits.push({ host: req.headers.host, path: req.url });
+    recordReceipt(hits, { host: req.headers.host, path: req.url });
     if (respondBaseUri(req, res)) return;
     if (respondStreamingEmbed(req, res)) return;
     if (subscription.respond(req, res)) return;
@@ -111,6 +112,11 @@ async function localServer(temp) {
         <div class="ad-wrapper" style="min-height:180px"><ins class="adsbygoogle"></ins></div>
         <img id="pixel" src="https://ads.doubleclick.net/pixel" onerror="this.dataset.finished=1" onload="this.dataset.finished=1">
         <a id="userinfo" href="https://inbox.example@destination.test/path">Account</a>`);
+      return;
+    }
+    if (req.url === "/first-click") {
+      res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+      res.end('<!doctype html><title>First navigation</title><a id="first-link" href="/bounce">Open article</a>');
       return;
     }
     if (req.url === "/bounce") {
@@ -157,7 +163,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const site = await localServer(temp);
     server = site.server;
     sockets = await startWebSocketFixture(server);
-    const maps = ["mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    t.after(() => checkReceipts(site.hits, site.subscription.requests, sockets.requests, sockets.handshakes));
+    const maps = ["first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
       doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
@@ -197,9 +204,49 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       page.evaluate("location.href === " + JSON.stringify(inbox) + " && !!document.getElementById('nested')"));
     const notice = kind => "document.querySelector('[data-netwarden-notice=\"" + kind + "\"]')";
     const goInbox = async () => {
-      await page.call("Page.navigate", { url: inbox });
+      const navigation = await page.call("Page.navigate", { url: inbox });
+      assert.equal(navigation.errorText, undefined);
+      assert.ok(navigation.loaderId, "A new inbox document must load");
+      await until("the committed inbox document", async () =>
+        (await page.call("Page.getFrameTree")).frameTree.frame.loaderId === navigation.loaderId);
       await atInbox();
     };
+    async function goProtectedInbox() {
+      await goInbox();
+      // Content settings arrive asynchronously after each fresh document starts.
+      await until("saved protection applied in the new inbox", () => page.evaluate(`(() => {
+        const slot = document.createElement('ins');
+        slot.className = 'adsbygoogle';
+        document.body.append(slot);
+        const active = getComputedStyle(slot).display === 'none';
+        slot.remove();
+        return active;
+      })()`));
+    }
+
+    async function expectBlockedNavigation(url, action, tab = page) {
+      const deliveries = () => site.hits.filter(hit => "https://" + hit.host + hit.path === url).length;
+      const before = deliveries();
+      let requestId, networkError;
+      const stopRequests = tab.on("Network.requestWillBeSent", event => {
+        if (event.type === "Document" && event.request.url === url) requestId = event.requestId;
+      });
+      const stopErrors = tab.on("Network.loadingFailed", event => {
+        if (requestId && event.requestId === requestId) networkError = event.errorText;
+      });
+      try {
+        await tab.call("Network.enable");
+        await action();
+        // The extension can replace the native error page with its own warning.
+        await until("Chromium's network verdict for " + url, () => networkError || deliveries() > before);
+        assert.equal(deliveries(), before, "The blocked destination was reached: " + url);
+        assert.equal(networkError, "net::ERR_BLOCKED_BY_CLIENT");
+      } finally {
+        stopRequests();
+        stopErrors();
+        await tab.call("Network.disable");
+      }
+    }
     const settings = () => popup.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
     const set = async patch => {
       const r = await popup.evaluate("chrome.runtime.sendMessage(" +
@@ -264,7 +311,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
-    await t.test("disabled links work and the webmail invitation activates protection", async () => {
+    await t.test("disabled links work and webmail activation requires confirmation on the extension page", async () => {
       await enabled(false);
       await set({ language: "en" });
       await until("webmail prompt", () => page.evaluate("!!" + notice("webmail")));
@@ -272,6 +319,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await until("unfiltered link request", () => count("/nested") === 1);
       await goInbox();
       const inboxDocument = await page.evaluate("performance.timeOrigin");
+      const existing = new Set((await targets()).map(target => target.targetId));
       await until("the trusted enable control", async () => {
         const { nodes } = await page.call("Accessibility.getFullAXTree");
         const button = nodes.find(n => n.role?.value === "button" && n.name?.value === "Enable");
@@ -281,7 +329,17 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await page.clickAt((x1 + x2) / 2, (y1 + y2) / 2);
         return true;
       });
-      await enabled(true);
+      const panelTarget = await until("extension-owned confirmation tab", async () =>
+        (await targets()).find(target => !existing.has(target.targetId) && target.url === extensionUrl + "/popup.html"));
+      const panel = await browser.page(panelTarget.targetId);
+      try {
+        assert.equal((await settings()).settings.enabled, false);
+        await until("confirmation controls ready", () => panel.evaluate("!!document.querySelector('#enable:enabled')"));
+        await panel.click("#enable");
+        await enabled(true);
+      } finally {
+        await panel.close();
+      }
       assert.equal((await settings()).settings.enabled, true);
       assert.equal(await page.evaluate("performance.timeOrigin"), inboxDocument);
     });
@@ -324,8 +382,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           return result;
         })()`);
         assert.deepEqual(await clickLink(true), [false, false]);
-        await clickLink(false);
-        await until("native network block for the scripted link", () => page.evaluate("document.documentURI.startsWith('chrome-error:')"));
+        await expectBlockedNavigation(address, () => clickLink(false));
         assert.equal(count(path), 0);
         await set({blocklist: []});
         await goInbox();
@@ -339,21 +396,20 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("external nested links and form submissions stop before leaving the inbox", async () => {
-      await set({ mode: "external" });
-      for (const selector of ["#nested button", "#submit"]) {
-        await goInbox();
+      await set({ enabled: true, mode: "external", cosmeticFiltering: true });
+      for (const [selector, path] of [["#nested button", "/nested"], ["#submit", "/form"]]) {
+        const before = count(path);
+        await goProtectedInbox();
         await page.click(selector);
-        await until("blocked interaction", () => page.evaluate("!!" + notice("blocked")));
+        await until("blocked interaction on " + selector, () => page.evaluate("!!" + notice("blocked")));
         assert.equal(await page.evaluate("location.href"), inbox);
+        assert.equal(count(path), before);
       }
-      assert.equal(count("/nested"), 1);
-      assert.equal(count("/form"), 0);
     });
 
     await t.test("a script-only button is blocked by Chromium and direct navigation stays usable", async () => {
-      await page.click("#script");
-      await until("a browser-blocked top-level request", () =>
-        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      await goProtectedInbox();
+      await expectBlockedNavigation(other + "/script", () => page.click("#script"));
       assert.equal(count("/script"), 0);
       await page.call("Page.navigate", { url: other + "/typed" });
       await until("direct navigation to destination", () => count("/typed") === 1);
@@ -361,11 +417,43 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("a same-origin redirect cannot fetch an external landing page", async () => {
       await goInbox();
-      await page.click("#bounce");
-      await until("the local redirect", () => site.hits.some(hit => hit.path === "/bounce"));
-      await until("a browser-blocked redirect", () =>
-        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      const receipts = () => site.hits.filter(hit => hit.host === new URL(inbox).host && hit.path === "/bounce").length;
+      const before = receipts();
+      await expectBlockedNavigation(other + "/after-redirect", () => page.click("#bounce"));
+      assert.equal(receipts(), before + 1);
       assert.equal(count("/after-redirect"), 0);
+    });
+
+    await t.test("the first inbox click can follow a local link but cannot deliver its external redirect", async () => {
+      await set({enabled: true, mode: "external", blocklist: [], allowlist: []});
+      const host = "first-click.org";
+      const prepared = await popup.evaluate(`chrome.declarativeNetRequest.getSessionRules().then(rules =>
+        rules.some(rule => rule.action.type === "block" && rule.condition.resourceTypes.includes("main_frame") &&
+          rule.condition.domainType === "thirdParty" && !rule.condition.tabIds &&
+          rule.condition.initiatorDomains?.some(domain => ${JSON.stringify(host)} === domain ||
+            ${JSON.stringify(host)}.endsWith("." + domain))))`);
+      assert.ok(prepared, "The active policy must already cover an ordinary public origin before its first visit");
+      const fresh = await open("about:blank");
+      try {
+        await fresh.call("Page.enable");
+        const source = "https://" + host + "/first-click";
+        const redirects = () => site.hits.filter(hit => hit.host === host && hit.path === "/bounce").length;
+        const before = redirects();
+        await expectBlockedNavigation(other + "/after-redirect", async () => {
+          let click;
+          // Dispatch the first real pointer click as soon as the new document is interactive.
+          const stop = fresh.on("Page.domContentEventFired", () => {
+            if (!click) click = fresh.click("#first-link").then(() => ({}), error => ({error}));
+          });
+          try {
+            const navigation = await fresh.call("Page.navigate", {url: source});
+            assert.equal(navigation.errorText, undefined);
+            const result = await until("the first document click", () => click);
+            if (result.error) throw result.error;
+          } finally { stop(); }
+        }, fresh);
+        assert.equal(redirects(), before + 1, "The ordinary same-origin link must reach the redirect");
+      } finally { await fresh.close(); }
     });
 
     await t.test("allowlist, explicit deny precedence and all-links mode", async () => {
@@ -411,6 +499,29 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     const options = await open(extensionUrl + "/options.html");
     await until("settings controls", () => options.evaluate("document.getElementById('settings-form')?.hidden === false"));
+
+    await t.test("extension pages retain settings access while page content scripts have restricted storage", async () => {
+      const probeUrl = "https://first-load.example/isolated-storage";
+      const probe = await open(probeUrl);
+      try {
+        await until("ordinary probe document", () => probe.evaluate("document.title === 'Local inbox fixture'"));
+        const stored = await options.evaluate("chrome.storage.local.get('settings').then(v=>v.settings)");
+        assert.ok(stored && stored.language === "fr");
+        assert.equal((await settings()).settings.language, stored.language);
+        const receipt = await options.evaluate(`(async () => {
+          const [tab] = await chrome.tabs.query({url:${JSON.stringify(probeUrl)}});
+          const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",
+            func:async () => {
+              try {
+                await chrome.storage.local.get("settings");
+                return [chrome.runtime.id, true];
+              } catch { return [chrome.runtime.id, false]; }
+            }});
+          return frame.result;
+        })()`);
+        assert.deepEqual(receipt, [id, false]);
+      } finally { await probe.close(); }
+    });
 
     await t.test("filter modes run from least to most restrictive and each describes a use case", async () => {
       const modes = await options.evaluate(`Array.from(document.querySelectorAll('input[name="mode"]'), radio => {
@@ -544,37 +655,54 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("a text file blocks the exact URL until removed", async () => {
       await set({ mode: "listed", blocklist: [], allowlist: [] });
-      const file = join(temp, "my-rules.txt");
-      await writeFile(file, other + "/nested\n");
-      const { root } = await options.call("DOM.getDocument");
-      const { nodeId } = await options.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#list-file" });
-      await options.call("DOM.setFileInputFiles", { files: [file], nodeId });
-      await options.click("#import-list");
-      await until("a saved URL rule", async () => (await listRecords())?.some(r => r.urls === 1));
-      await goInbox();
-      const before = count("/nested");
-      await page.click("#nested button");
-      await until("an imported URL blocked by Chromium", () =>
-        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
-      assert.equal(count("/nested"), before);
-      await goInbox();
-      await page.click("#script");
-      await until("a different path on the same host", () => count("/script") === 1);
-      await options.click("#imported-lists button");
-      await until("list removal", async () => (await listRecords()).length === 0);
-      await goInbox();
-      await page.click("#nested button");
-      await until("unblocked link after removal", () => count("/nested") === before + 1);
+      const name = "my-rules.txt";
+      const file = join(temp, name);
+      const exact = other + "/nested";
+      await writeFile(file, exact + "\n");
+      try {
+        const { root } = await options.call("DOM.getDocument");
+        const { nodeId } = await options.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#list-file" });
+        await options.call("DOM.setFileInputFiles", { files: [file], nodeId });
+        await options.click("#import-list");
+        await until("the imported file contains the exact URL", async () =>
+          (await listRecords()).some(entry => entry.name === name && entry.urls === 1));
+        await goInbox();
+        const before = count("/nested");
+        await expectBlockedNavigation(exact, () => page.click("#nested button"));
+        assert.equal(count("/nested"), before);
+        await goInbox();
+        const scriptBefore = count("/script");
+        await page.click("#script");
+        await until("a different path on the same host", () => count("/script") === scriptBefore + 1);
+        await options.click('#imported-lists button[aria-label*="my-rules.txt"]');
+        await until("file list removed", async () => !(await listRecords()).some(entry => entry.name === name));
+        await goInbox();
+        await page.click("#nested button");
+        await until("unblocked link after removal", () => count("/nested") === before + 1);
+      } finally {
+        if ((await listRecords()).some(entry => entry.name === name)) {
+          const removed = await options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify({type:"removeList", name}) + ")");
+          assert.equal(removed.ok, true, removed.error);
+        }
+      }
     });
 
     await t.test("a custom HTTPS text source imports standalone URLs", async () => {
-      await selectValue("#list-source", "url");
-      await options.evaluate("document.getElementById('list-url').value = 'https://destination.test/custom.txt'");
-      await options.click("#import-list");
-      await until("custom direct HTTPS import", async () =>
-        (await listRecords())?.some(entry => entry.urls === 1 && entry.name.endsWith("/custom.txt")));
-      await options.click("#imported-lists button");
-      await until("custom import removed", async () => (await listRecords()).length === 0);
+      const name = "destination.test/custom.txt";
+      try {
+        await selectValue("#list-source", "url");
+        await options.evaluate("document.getElementById('list-url').value = 'https://destination.test/custom.txt'");
+        await options.click("#import-list");
+        await until("custom direct HTTPS import", async () =>
+          (await listRecords()).some(entry => entry.urls === 1 && entry.name === name));
+        await options.click('#imported-lists button[aria-label*="destination.test/custom.txt"]');
+        await until("custom import removed", async () => !(await listRecords()).some(entry => entry.name === name));
+      } finally {
+        if ((await listRecords()).some(entry => entry.name === name)) {
+          const removed = await options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify({type:"removeList", name}) + ")");
+          assert.equal(removed.ok, true, removed.error);
+        }
+      }
     });
 
     await t.test("linked files update hourly and reconnect after transfer", () => testLinkedFiles(options));
@@ -584,6 +712,27 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       () => testBaseUri(open, set, settings, site));
     await t.test("native WebSocket filtering applies domain rules and preserves ordinary connections",
       () => testWebSocketFiltering(options, set, open, sockets));
+    await t.test("a background list download holds one scoped exception until its response completes", async () => {
+      const {subscription} = site;
+      await options.evaluate(`globalThis.downloadResult = chrome.runtime.sendMessage(
+        {type:"downloadSubscription",url:${JSON.stringify(subscription.probeUrl)}}); true`);
+      try {
+        await until("background download reached the fixture", () => subscription.probePending());
+        const permits = () => options.evaluate(`chrome.declarativeNetRequest.getSessionRules()
+          .then(rules => rules.filter(rule => rule.action.type === "allow" && rule.condition.tabIds?.includes(-1) &&
+            rule.condition.requestDomains?.includes("destination.test")))`);
+        const live = await permits();
+        assert.equal(live.length, 1);
+        assert.deepEqual(live[0].condition.tabIds, [-1]);
+        assert.deepEqual(live[0].condition.initiatorDomains, [id]);
+        assert.deepEqual(live[0].condition.resourceTypes, ["xmlhttprequest"]);
+        assert.deepEqual(live[0].condition.requestMethods, ["get"]);
+        subscription.finishProbe();
+        assert.equal((await options.evaluate("downloadResult")).ok, true);
+        assert.deepEqual(await permits(), []);
+      } finally { subscription.finishProbe(); }
+    });
+
     await t.test("hourly HTTPS subscriptions refresh native blocks and retain valid rules on failure",
       () => testHttpsRefresh(options, site, set, open));
 
@@ -951,7 +1100,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       () => testStreamingChapters(open, set));
     await t.test("Dailymotion only activates an available player skip control and preserves the program",
       () => testDailymotionSkip(open, set));
-    await t.test("allowing the publisher restores sponsored creative inside a playing cross-origin embed",
+    await t.test("publisher and embedded player exceptions apply independently while playback continues",
       () => testEmbeddedException(open, set));
     await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
     await t.test("the options page exports and restores a complete local settings file", () =>

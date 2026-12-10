@@ -774,10 +774,7 @@
     const policy = globalThis.NetwardenPolicy;
     const streaming = streamingSite.test(location.hostname);
     const active = settings.enabled && settings.cosmeticFiltering &&
-      policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist" &&
-      !(linkedInParent && policy.evaluate(settings, parentOrigin, parentOrigin, hostRules).reason === "allowlist") &&
-      !(streaming && settings.allowlist?.length && Array.from(location.ancestorOrigins).some(origin =>
-        policy.evaluate(settings, origin, origin, hostRules).reason === "allowlist"));
+      policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
     if (!active && !sheet) return;
     const installed = document.adoptedStyleSheets;
     if (active) {

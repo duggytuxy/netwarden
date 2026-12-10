@@ -18,7 +18,7 @@ function fixture() {
     async fetchUpdate(url, headers) { calls.push([url, headers]); return {notModified: true}; },
     async readFile(file) { return file.text(); }
   };
-  const context = vm.createContext({URL, crypto: webcrypto, NetwardenListSources: sources,
+  const context = vm.createContext({URL, AbortController, setTimeout, clearTimeout, crypto: webcrypto, NetwardenListSources: sources,
     NetwardenSettingsBackup: {validFileName: name => name.endsWith(".txt")},
     Date: class extends Date { static now() { return now; } },
     chrome: {storage: {local: {set: async value => writes.push(value)}}, alarms: {
@@ -119,4 +119,24 @@ test("a revoked file requires reconnection without prompting and asynchronous fa
   assert.equal(byName.get("2.txt").text, "updated.test");
   assert.equal(byName.get("remote").status, "error");
   assert.equal(f.writes.length, 1);
+});
+
+test("a later HTTPS check can finish while an earlier local file is still opening", async () => {
+  const f = fixture();
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const file = {kind: "file", name: "local.txt", queryPermission: async () => "granted",
+    async getFile() { started.resolve(); await resume.promise; return new Blob(["one.test"]); }};
+  const source = await f.feeds.forImport({type: "file", token: webcrypto.randomUUID(), filename: file.name}, () => file);
+  f.entries.push({summary: {name: "local"}, source});
+  f.tick(hour + 10);
+  const pending = f.timer.run();
+  await started.promise;
+  const remote = await f.feeds.forImport({type: "https", url: "https://lists.example/second"});
+  remote.lastChecked = null;
+  f.entries.push({summary: {name: "remote"}, source: remote});
+  try {
+    await f.timer.run();
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.results[0][0].source.id, remote.id);
+  } finally { resume.resolve(); await pending; }
 });

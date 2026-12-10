@@ -60,8 +60,8 @@ test("automatic history keeps only confirmed hosts and drops credentials, paths,
   await record(60, "https://ct.pinterest.com/v3/?id=secret", "ping");
   await record(61, "https://www.youtube.com/ytcs/adview?video=secret", "image");
   await record(52, "https://login:password@deceptive.test/private?q=secret#frag");
-  await api.recordDeceptive("another.test", 1);
-  assert.equal(await api.recordDeceptive("https://bad.test/path", 1), false);
+  await record(52, "https://sample@another.test/");
+  assert.equal(await record(52, "missing-scheme"), false);
   assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "tracker", "tracker", "tracker", "tracker", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
   assert.doesNotMatch(JSON.stringify(data), /secret|password|login|banner|private|frag|https:/);
@@ -100,7 +100,7 @@ test("unknown, manual, generic and private matches do not create or prune stored
   const {api, record, chrome, calls} = start();
   for (const id of [-1, 1, 2, 3, 4, 5, 49, 58, 99]) await record(id, "https://unknown.test/");
   await record(100, "https://feed.test/", "main_frame", {incognito:true});
-  await api.recordDeceptive("incognito.test", 1, true);
+  await record(52, "https://sample@incognito.test/", "main_frame", {incognito: true});
   await record(50, "chrome://settings/");
   chrome.extension.inIncognitoContext = true;
   await record(50, "https://private.test/", "image");
@@ -157,7 +157,7 @@ test("expiry and eviction remove early decisions, and the 5000-host limit does n
   await record(100, "https://a.feed.test", "main_frame");
   const expire = (await api.list(1))[0].expiresAt;
   setTime(expire - ttl + 1);
-  for (let i = 0; i < 5000; i++) await api.recordDeceptive("entry" + i + ".test", 1);
+  for (let i = 0; i < 5000; i++) await record(102, "https://entry" + i + ".images.test/image", "image");
   assert.equal((await api.list(1)).length, 5000);
   assert.deepEqual(data.autoNavigation.hosts, []);
   setTime(expire + 1);
@@ -166,7 +166,7 @@ test("expiry and eviction remove early decisions, and the 5000-host limit does n
 
 test("catalog changes invalidate imported decision IDs, preserve independent entries and publish an ordered projection", async () => {
   const {api, record, data, conditions} = start();
-  await api.recordDeceptive("local.test", 1);
+  await record(52, "https://sample@local.test/");
   await record(100, "https://a.feed.test");
   const first = data.autoNavigation.version;
   await api.invalidate(2);
@@ -203,12 +203,14 @@ test("expired or inconsistent persisted projections are scrubbed on restart and 
 
 test("site ad observations and threat matches remain local evidence without domain-wide navigation blocks", async () => {
   const {record, api} = start();
-  for (const host of ["evil.linkedin.com", "linkedin.com.example", "www.linkedin.com/path", "example.test"]) {
-    assert.equal(await api.recordSiteAd(host, 1), false);
+  for (const url of ["https://evil.linkedin.com/li/tscp/sct", "https://linkedin.com.example/li/tscp/sct",
+    "https://www.linkedin.com/path", "https://example.test/"]) {
+    assert.equal(await record(53, url), false);
   }
-  assert.equal(await api.recordSiteAd("linkedin.com", 1, true), false);
-  assert.equal(await api.recordSiteAd("www.linkedin.com", 1), true);
-  assert.equal(await api.recordSiteAd("www.linkedin.com", 1), false);
+  const route = "https://www.linkedin.com/li/tscp/sct";
+  assert.equal(await record(53, route, "main_frame", {incognito: true}), false);
+  assert.equal(await record(53, route), true);
+  assert.equal(await record(53, route), false);
   await record(53, "https://linkedin.com/li/tscp/sct");
   for (const id of [54, 55, 56, 57]) await record(id, "https://rule" + id + ".test/path");
   // A first-party ad fetch is counted without caching the site's playback hostname.
@@ -260,7 +262,7 @@ test("5000 distinct hosts use individual slots, a 256-host early projection and 
   const oldest = await api.page(1, Number.MAX_SAFE_INTEGER);
   assert.equal(oldest.offset, 4950);
   assert.equal(oldest.entries.at(-1).host, "n0.feed.test");
-  await api.recordDeceptive("later.test", 1);
+  await record(52, "https://sample@later.test/");
   assert.equal((await api.page(1)).total, 5000);
   assert.equal((await api.page(1)).entries[0].host, "later.test");
   assert.ok(!data.autoNavigation.hosts.some(row => row.host === "n0.feed.test"));
@@ -269,9 +271,8 @@ test("5000 distinct hosts use individual slots, a 256-host early projection and 
 
 test("a failed eviction or source invalidation restores the last persisted data before retrying", async () => {
   const {api, record, failWrite, data} = start();
-  const version = 1;
   await record(100, "https://a.feed.test");
-  await api.recordDeceptive("report.test", version);
+  await record(52, "https://sample@report.test/");
   const original = JSON.stringify(data);
   failWrite();
   await assert.rejects(api.invalidate(2), /Write failed/);
@@ -282,4 +283,12 @@ test("a failed eviction or source invalidation restores the last persisted data 
   failWrite();
   await assert.rejects(api.clear(2), /Write failed/);
   assert.equal((await api.page(2)).total, 1);
+});
+
+test("reimporting one feed keeps unexpired observations from a different installed rule", async () => {
+  const {record, api} = start();
+  await record(100, "https://a.feed.test");
+  await record(102, "https://images.test/example.png", "image");
+  await api.invalidate(2, [100]);
+  assert.deepEqual(Array.from(await api.list(2), row => row.host), ["images.test"]);
 });

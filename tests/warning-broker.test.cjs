@@ -82,6 +82,16 @@ test("warnings explain only matching rules and hide the address and private sour
   assert.equal(w.rules.size, 0);
 });
 
+test("renderer reports have no feed-membership verdict", async () => {
+  const w = setup();
+  w.list(108, "fixture", {requestDomains: ["listed.test"]});
+  for (const host of ["listed.test", "ordinary.test"]) {
+    assert.deepEqual(structuredClone(await w.open("https://" + host + "/")), {ok: false, error: "notAllowed"});
+    assert.equal(w.tab.url, w.start);
+    assert.equal(w.saved.navigationWarnings, undefined);
+  }
+});
+
 test("a permit is exact, user-initiated from the warning, tab-bound and single-use", async () => {
   const w = setup();
   const target = new URL(w.dest.replace("account?", "a*^|b?")).href;
@@ -128,7 +138,8 @@ test("manual changes, private browsing, stale documents, credentials and expiry 
   const w = setup();
   for (const source of [{...w.source, incognito: true}, {...w.source, documentId: "previous"},
     {...w.source, webUrl: "https://different.test/"}, {...w.source, topLevelWebDocument: false}]) {
-    assert.equal((await w.broker.link(source, w.dest, w.current)).ok, false);
+    const result = await w.broker.verifyDocument(source) && (await w.broker.link(source, w.dest, w.current)).ok;
+    assert.equal(result, false);
   }
   assert.equal(w.saved.navigationWarnings, undefined);
   assert.equal((await w.open("https://user:secret@web.test/path")).ok, true);

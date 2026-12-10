@@ -6,7 +6,7 @@ globalThis.NetwardenBackupPanel = (() => {
   const save = document.getElementById("export-backup");
   const restore = document.getElementById("restore-backup");
   const status = document.getElementById("backup-status");
-  const errors = new Set(["invalidBackup", "backupTooLarge", "ruleLimit", "storageError"]);
+  const errors = new Set(["invalidBackup", "backupTooLarge", "backupChanged", "ruleLimit", "storageError"]);
   let language = "auto", message = "", busy = false, allowed = false;
 
   function render() {

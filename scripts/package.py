@@ -1,45 +1,134 @@
 """Build the unpacked extension archive and the WatchCat artwork kit."""
 
+import argparse
 import json
+import os
 from pathlib import Path
+import re
+import stat
+import subprocess
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
-def package(destination, files):
-    for path, name in files:
-        if path.is_symlink():
-            raise SystemExit(f"Cannot package a symbolic link: {name}")
-    destination.parent.mkdir(exist_ok=True)
-    with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
+ROOT = Path(__file__).resolve().parents[1]
+INPUTS = ("LICENSE", "extension", "branding/watchcat", "SECURITY.md")
+WINDOWS_DEVICES = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.I)
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args])
+
+
+def inventory(revision=None):
+    if revision:
+        listing = git("ls-tree", "-r", "-z", "--full-tree", revision, "--", *INPUTS)
+    else:
+        listing = git("ls-files", "--stage", "-z", "--", *INPUTS)
+    entries = {}
+    for record in filter(None, listing.split(b"\0")):
+        fields, raw = record.split(b"\t", 1)
+        mode, second, third = fields.split()
+        path = os.fsdecode(raw)
+        regular_entry = second == b"blob" if revision else third == b"0"
+        if mode not in {b"100644", b"100755"} or not regular_entry:
+            raise SystemExit(f"Release input must be a tracked regular file: {path}")
+        entries[path] = third.decode("ascii") if revision else None
+    if "LICENSE" not in entries or "extension/manifest.json" not in entries:
+        raise SystemExit("The release inventory must include LICENSE and extension/manifest.json.")
+    return entries
+
+
+def source_bytes(path, blob):
+    if blob:
+        return git("cat-file", "blob", blob)
+    source = ROOT / path
+    if any((ROOT / relative).is_symlink() for relative in (Path(path), *Path(path).parents)):
+        raise SystemExit(f"Cannot package a symbolic link: {path}")
+    if not source.is_file():
+        raise SystemExit(f"Missing regular release file: {path}")
+    return source.read_bytes()
+
+
+def portable_names(names):
+    paths = {}
+    for name in names:
+        parts = name.split("/")
+        for i, part in enumerate(parts):
+            if (not re.fullmatch(r"[a-zA-Z0-9._-]{1,255}", part) or part.startswith(".") or part.endswith(".")
+                    or WINDOWS_DEVICES.fullmatch(part)):
+                raise SystemExit(f"Unsupported release filename: {name}")
+            prefix = "/".join(parts[:i + 1])
+            entry = (prefix, i + 1 == len(parts))
+            if paths.setdefault(prefix.lower(), entry) != entry:
+                raise SystemExit(f"Conflicting release filenames: {prefix}")
+
+
+def archives(entries):
+    extension = {"LICENSE": "LICENSE"}
+    artwork = {"LICENSE": "LICENSE"}
+    for path in entries:
+        if path.startswith("extension/"):
+            name = path.removeprefix("extension/")
+            extension[name] = path
+            if name.startswith("icons/"):
+                artwork[name] = path
+        elif Path(path).parent.as_posix() == "branding/watchcat" and Path(path).suffix in {".svg", ".png"}:
+            artwork[Path(path).name] = path
+    portable_names(extension)
+    portable_names(artwork)
+    return extension, artwork
+
+
+def write_archive(stream, files, entries):
+    with ZipFile(stream, "w") as archive:
+        for name, path in sorted(files.items()):
+            entry = ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            archive.writestr(entry, source_bytes(path, entries[path]), compress_type=ZIP_DEFLATED, compresslevel=9)
+
+
+def package(destination, files, entries):
+    directory = destination.parent
+    directory.mkdir(exist_ok=True)
+    for path in (ROOT, directory):
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise SystemExit(f"Expected a regular release directory: {path.name}")
+        if os.name == "posix" and (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022):
+            raise SystemExit(f"The release directory must be controlled by the builder: {path.name}")
+    # Keep the original file open through compression and permission changes.
+    with NamedTemporaryFile(dir=directory, delete=False) as handle:
         temporary = Path(handle.name)
+        try:
+            write_archive(handle, files, entries)
+            if os.name == "posix":
+                os.fchmod(handle.fileno(), 0o644)
+        except BaseException:
+            handle.close()
+            temporary.unlink(missing_ok=True)
+            raise
     try:
-        with ZipFile(temporary, "w") as archive:
-            for path, name in sorted(files, key=lambda item: item[1]):
-                entry = ZipInfo(name)
-                entry.create_system = 3
-                entry.external_attr = 0o100644 << 16
-                archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
-        temporary.chmod(0o644)
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
     print(f"Packaged {destination.name} ({destination.stat().st_size:,} bytes)")
 
 
-root = Path(__file__).resolve().parents[1]
-extension = root / "extension"
-brand = root / "branding" / "watchcat"
-version = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))["version"]
-license_file = (root / "LICENSE", "LICENSE")
-extension_files = [license_file]
-for path in extension.rglob("*"):
-    relative = path.relative_to(extension)
-    if path.is_file() and not any(part.startswith(".") for part in relative.parts):
-        extension_files.append((path, relative.as_posix()))
-package(root / "dist" / f"netwarden-{version}.zip", extension_files)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", help="Build from a specific Git tree instead of local tracked inputs.")
+    args = parser.parse_args()
+    entries = inventory(args.revision or os.environ.get("GITHUB_SHA"))
+    extension, artwork = archives(entries)
+    manifest = extension["manifest.json"]
+    version = json.loads(source_bytes(manifest, entries[manifest]))["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version):
+        raise SystemExit("Invalid extension release version.")
+    package(ROOT / "dist" / f"netwarden-{version}.zip", extension, entries)
+    package(ROOT / "dist" / "netwarden-watchcat-kit.zip", artwork, entries)
 
-artwork = [license_file]
-artwork.extend((path, name) for path, name in extension_files if name.startswith("icons/"))
-artwork.extend((path, path.name) for path in brand.iterdir() if path.suffix in {".svg", ".png"})
-package(root / "dist" / "netwarden-watchcat-kit.zip", artwork)
+
+if __name__ == "__main__":
+    main()

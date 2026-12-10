@@ -6,10 +6,15 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from zipfile import ZipFile
+import sys
+from tempfile import TemporaryFile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from package import ROOT, archives, git, inventory, source_bytes, write_archive
 
 
-def verify_version(version, expected_tag=None):
+def verify_version(version, supported, expected_tag=None):
     part = r"(?:0|[1-9][0-9]{0,4})"
     if not isinstance(version, str) or not re.fullmatch(rf"{part}\.{part}\.{part}", version):
         raise SystemExit("Use a three-part MAJOR.MINOR.PATCH version without leading zeros.")
@@ -26,6 +31,12 @@ def verify_version(version, expected_tag=None):
     for tag in (actual_tag, expected_tag):
         if tag is not None and tag != f"v{version}":
             raise SystemExit(f"The release tag must match the manifest version exactly: v{version}")
+    release_link = f"[{version}](https://github.com/duggytuxy/netwarden/releases/tag/v{version})"
+    if release_link in supported:
+        return
+    candidate = f"Local release candidate: **{version}**."
+    if actual_tag is not None or expected_tag is not None or candidate not in supported.splitlines():
+        raise SystemExit(f"Update the supported release in SECURITY.md to {version}.")
 
 
 def verify_manifest(manifest):
@@ -39,6 +50,13 @@ def verify_manifest(manifest):
     for key in ("host_permissions", "optional_host_permissions"):
         if not set(manifest.get(key, [])) <= hosts:
             raise SystemExit(f"Review the new URL schemes in {key}.")
+    if "chrome_settings_overrides" in manifest:
+        raise SystemExit("Review the browser settings override.")
+    for script in manifest.get("content_scripts", []):
+        matches = script.get("matches", [])
+        if not matches or any(not isinstance(pattern, str) or not pattern.startswith(("https://", "http://"))
+                              for pattern in matches):
+            raise SystemExit("Review the URL patterns for the content script.")
     allowed_csp = {
         "default-src": "'self'", "script-src": "'self'", "object-src": "'none'",
         "connect-src": "https:", "base-uri": "'none'", "frame-ancestors": "'none'",
@@ -49,42 +67,59 @@ def verify_manifest(manifest):
         raise SystemExit("Review the extension page content security policy.")
 
 
-def release_inputs():
+def check_repository():
     private_key = re.compile(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
     names = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
-    files = {"LICENSE": Path("LICENSE")}
     for name in filter(None, names):
         path = Path(os.fsdecode(name))
         if path.name == "AGENTS.md" or path.parts[0] in {".signing", "dist"}:
             raise SystemExit(f"Local-only file tracked: {path}")
         if path.is_symlink() or private_key.search(path.read_bytes()):
             raise SystemExit(f"Unexpected symlink or private signing material: {path}")
-        if path.parts[0] == "extension":
-            files[path.relative_to("extension").as_posix()] = path
-    return files
+
+
+def verify_archive(path, files, entries):
+    # Compare canonical ZIP bytes. Never parse or inflate an externally supplied archive.
+    with TemporaryFile() as expected, path.open("rb") as supplied:
+        write_archive(expected, files, entries)
+        if expected.tell() != os.fstat(supplied.fileno()).st_size:
+            raise SystemExit(f"The archive size differs from the trusted build: {path.name}")
+        expected.seek(0)
+        while chunk := expected.read(65536):
+            if chunk != supplied.read(len(chunk)):
+                raise SystemExit(f"The archive differs from the trusted build: {path.name}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Check a proposed release tag against the manifest version.")
     args = parser.parse_args()
-    files = release_inputs()
-    manifest = json.loads(files["manifest.json"].read_text(encoding="utf-8"))
-    verify_version(manifest.get("version"), args.tag)
-    version = manifest["version"]
-    release_link = f"[{version}](https://github.com/duggytuxy/netwarden/releases/tag/v{version})"
-    policy = Path("SECURITY.md").read_text(encoding="utf-8")
+    check_repository()
+    revision = os.environ.get("GITHUB_SHA")
+    ref = os.environ.get("GITHUB_REF", "")
+    tag = ref.removeprefix("refs/tags/") if ref.startswith("refs/tags/") else args.tag
+    if tag or os.environ.get("GITHUB_REF_TYPE") == "tag":
+        revision = revision or "HEAD"
+    if revision and git("rev-parse", "--verify", revision + "^{commit}") != git("rev-parse", "HEAD^{commit}"):
+        raise SystemExit("The checked-out commit differs from the release revision.")
+    if tag and subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/tags/" + tag]).returncode == 0:
+        if git("rev-parse", "refs/tags/" + tag + "^{commit}") != git("rev-parse", "HEAD^{commit}"):
+            raise SystemExit("The specified tag does not identify this checkout.")
+    entries = inventory(revision)
+    extension, artwork = archives(entries)
+    source = extension["manifest.json"]
+    manifest = json.loads(source_bytes(source, entries[source]))
+    version = manifest.get("version")
+    policy = source_bytes("SECURITY.md", entries["SECURITY.md"]).decode("utf-8")
     supported = policy.partition("## Supported versions\n")[2].split("\n## ", 1)[0]
-    if release_link not in supported:
-        raise SystemExit(f"Update the supported release in SECURITY.md to {version}.")
+    verify_version(version, supported, args.tag)
     verify_manifest(manifest)
-    with ZipFile(f"dist/netwarden-{version}.zip") as archive:
-        if sorted(archive.namelist()) != sorted(files):
-            raise SystemExit("The ZIP file list differs from the tracked release inputs.")
-        for name, path in files.items():
-            if archive.read(name) != path.read_bytes():
-                raise SystemExit(f"The packaged file differs from its source: {name}")
-    print(f"Verified the security policy and {len(files)} packaged files.")
+    for ruleset in manifest.get("declarative_net_request", {}).get("rule_resources", []):
+        if ruleset.get("path") not in extension:
+            raise SystemExit("A declared ruleset is missing from the tracked extension files.")
+    verify_archive(ROOT / "dist" / f"netwarden-{version}.zip", extension, entries)
+    verify_archive(ROOT / "dist" / "netwarden-watchcat-kit.zip", artwork, entries)
+    print(f"Verified the security policy, {len(extension)} extension files and {len(artwork)} artwork files.")
 
 
 if __name__ == "__main__":

@@ -113,5 +113,12 @@ export async function testYouTubePlayerData(open, set, site) {
     assert.deepEqual(await readPlayer(), player);
     await set({blockResources: true, enabled: false});
     assert.deepEqual(await readPlayer(), player);
+    await page.call("Page.navigate", {url: "https://destination.test/player-settings"});
+    await until("ordinary publisher document", () => page.evaluate("document.title === 'Local inbox fixture'"));
+    await set({enabled: true});
+    assert.deepEqual(await readPlayer(), player, "The new publisher document keeps its original response");
+    await page.call("Page.navigate", {url: "https://www.youtube.com" + fixturePath});
+    await until("new YouTube document reads the current preference", () => page.evaluate("window.initialAdCount === 0"));
+    assert.deepEqual(await readPlayer(), cleaned);
   } finally { await page.close(); }
 }

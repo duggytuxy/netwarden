@@ -81,3 +81,58 @@ test("legacy backups restore snapshots and untrusted descriptors cannot specify 
       subscription: {type:"https", url:"https://lists.example/list?key=private"}}), capacity));
   }
 });
+
+test("restored summaries count the rules carried by a legacy backup", async () => {
+  const blob = await backup.create(settings, [{summary}], async () => rules);
+  const [header, list] = (await blob.text()).trim().split("\n").map(JSON.parse);
+  const legacy = {...list, counts: {...list.counts, blocked: 12, exceptions: 2, skipped: 3}};
+  const restored = await backup.decode(new Blob([JSON.stringify(header), "\n", JSON.stringify(legacy)]), capacity);
+  assert.deepEqual({...restored.sources[0].entry.summary}, {...summary, skipped: 3});
+});
+
+test("older expanded exact URLs remain restorable and oversized subscription addresses remain offline", async () => {
+  const address = new URL("https://lists.example/" + "é".repeat(3000)).href;
+  const entry = {summary, source: {type: "https", url: address}};
+  assert.ok(address.length > 16384);
+  const blob = await backup.create(settings, [entry], async () => [{condition: {urlFilter: "|" + address + "|"}}]);
+  const [restored] = (await backup.decode(blob, capacity)).sources;
+  assert.equal(restored.rules[0].condition.urlFilter, "|" + address + "|");
+  assert.equal(restored.entry.source.type, "snapshot");
+  assert.equal(context.NetwardenListParser.parse(address).urls.length, 0);
+  assert.throws(() => context.NetwardenListSources.normalizeUrl("https://lists.example/" + "é".repeat(3000)), /invalidUrl/);
+});
+
+test("version four round-trips both full manual lists and split UTF-8 stream chunks", async () => {
+  const full = {...settings, enabled: true, restrictBaseUri: true,
+    allowlist: Array.from({length: 256}, (_, i) => "allow" + i + ".example"),
+    blocklist: Array.from({length: 256}, (_, i) => "block" + i + ".example")};
+  const source = {summary: {...summary, name: "Sélection.txt"}, source: {type: "file", filename: "Sélection.txt"}};
+  const blob = await backup.create(full, [source], async () => rules);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  class ChunkedBackup extends Blob {
+    stream() {
+      let offset = 0;
+      return new ReadableStream({pull(controller) {
+        if (offset >= bytes.length) return controller.close();
+        controller.enqueue(bytes.subarray(offset, offset + 3));
+        offset += 3;
+      }});
+    }
+  }
+  const restored = await backup.decode(new ChunkedBackup([bytes]), capacity);
+  assert.deepEqual(structuredClone(restored.settings), full);
+  assert.equal(restored.sources[0].entry.summary.name, source.summary.name);
+  assert.equal(restored.sources[0].entry.source.filename, source.source.filename);
+  assert.equal(restored.sources[0].entry.source.status, "needsReconnect");
+});
+
+test("incomplete or structurally invalid backup records fail cleanly", async () => {
+  const original = await backup.create(settings, [{summary}], async () => rules);
+  const [header, row] = (await original.text()).trim().split("\n").map(JSON.parse);
+  for (const invalid of [{...row, domains: [["example.test"]]}, {...row, urls: [42]},
+    {...row, domains: ["example.test", "example.test"]}]) {
+    const file = new Blob([JSON.stringify(header), "\n", JSON.stringify(invalid)]);
+    await assert.rejects(backup.decode(file, capacity), /invalidBackup/);
+  }
+  await assert.rejects(backup.decode(new Blob([JSON.stringify(header), "\n{"]), capacity));
+});

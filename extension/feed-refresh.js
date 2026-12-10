@@ -47,6 +47,12 @@ globalThis.NetwardenFeedRefresh = (() => {
         {...common, type: "snapshot", status: "needsReconnect"};
       changed = true;
     }
+    if (entry.source.type === "https" && (typeof entry.source.url !== "string" || entry.source.url.length > 16384)) {
+      // Preserve the installed rules when a legacy normalized address exceeds the input limit.
+      entry.source = {type: "snapshot", id: crypto.randomUUID(), status: "needsReconnect",
+        lastChecked: null, lastUpdated: null};
+      changed = true;
+    }
     if (entry.source.type === "https" && entry.source.url === NetwardenListSources.presets.adguard &&
         !entry.source.dnsEndAnchors) {
       // Re-read the same bytes once under DNS syntax. Installed rules remain
@@ -54,6 +60,22 @@ globalThis.NetwardenFeedRefresh = (() => {
       delete entry.fingerprint;
       entry.source = {...entry.source, dnsEndAnchors: true, validators: {}, lastChecked: null};
       changed = true;
+    }
+    return changed;
+  }
+
+  function migrateCatalog(entries) {
+    const urls = new Set(), changed = [];
+    for (const entry of entries) {
+      let modified = migrate(entry);
+      if (entry.source.type === "https") {
+        if (urls.has(entry.source.url)) {
+          entry.source = {type: "snapshot", id: crypto.randomUUID(), status: "needsReconnect",
+            lastChecked: null, lastUpdated: null};
+          modified = true;
+        } else urls.add(entry.source.url);
+      }
+      if (modified) changed.push(entry);
     }
     return changed;
   }
@@ -69,9 +91,6 @@ globalThis.NetwardenFeedRefresh = (() => {
   function subscriptionName(entries, base, url) {
     const same = entries.find(entry => entry.source?.type === "https" && entry.source.url === url);
     if (same) return same.summary.name;
-    const existing = entries.find(entry => entry.summary.name === base);
-    // Older versions saved only the display name for custom URL imports.
-    if (!existing?.source || existing.source.type === "snapshot") return base;
     return unusedName(entries, base);
   }
 
@@ -111,8 +130,9 @@ globalThis.NetwardenFeedRefresh = (() => {
     return Number.isFinite(source.lastChecked) && source.lastChecked <= now ? source.lastChecked + hour : now;
   }
 
-  function create(readEntries, finish) {
-    let batch;
+  function create(readEntries, finish, fetchUpdate = (...args) => NetwardenListSources.fetchUpdate(...args)) {
+    const pending = [];
+    let running = 0, filesRunning = 0;
     let revision = 0;
     const active = new Set();
     const retryAfter = new Map();
@@ -147,14 +167,25 @@ globalThis.NetwardenFeedRefresh = (() => {
       let result;
       try {
         if (source.type === "https") {
-          result = await NetwardenListSources.fetchUpdate(source.url, source.validators);
-        } else if (await source.handle.queryPermission({mode: "read"}) === "granted") {
-          if (!active.has(source.id)) return false;
-          const file = await source.handle.getFile();
-          if (!active.has(source.id)) return false;
-          result = {text: await NetwardenListSources.readFile(file)};
+          result = await fetchUpdate(source.url, source.validators);
         } else {
-          result = {status: "needsReconnect"};
+          const controller = new AbortController();
+          let timer;
+          const linked = async () => {
+            if (await source.handle.queryPermission({mode: "read"}) !== "granted") return {status: "needsReconnect"};
+            if (controller.signal.aborted || !active.has(source.id)) return;
+            const file = await source.handle.getFile();
+            if (controller.signal.aborted || !active.has(source.id)) return;
+            return {text: await NetwardenListSources.readFile(file, controller.signal)};
+          };
+          try {
+            result = await Promise.race([linked(), new Promise(resolve => {
+              timer = setTimeout(() => { controller.abort(); resolve({status: "error"}); }, 25000);
+            })]);
+            if (!result) return false;
+          } finally {
+            clearTimeout(timer);
+          }
         }
       } catch (error) {
         const lost = source.type === "file" && ["NotAllowedError", "NotFoundError", "SecurityError"].includes(error.name);
@@ -163,40 +194,52 @@ globalThis.NetwardenFeedRefresh = (() => {
       return finish(entry, result, lastChecked);
     }
 
-    async function runBatch() {
-      const now = Date.now();
-      for (const [id, after] of retryAfter) if (after <= now) retryAfter.delete(id);
-      const entries = (await readEntries()).filter(({source}) => due(source, now) <= now);
-      for (const {source} of entries) active.add(source.id);
-      let cursor = 0, changed = false;
-      async function consume() {
-        while (cursor < entries.length) {
-          const entry = entries[cursor++];
-          if (!active.has(entry.source.id)) continue;
-          try { if (await check(entry)) changed = true; }
-          catch { retryAfter.set(entry.source.id, Date.now() + hour); }
-          finally { active.delete(entry.source.id); }
-        }
-      }
-      try {
-        if (entries.length) {
-          await schedule();
-          await Promise.all(Array.from({length: Math.min(3, entries.length)}, consume));
-        }
-      } finally {
-        active.clear();
-        await schedule();
-        if (changed) await chrome.storage.local.set({listRefreshRevision: crypto.randomUUID()});
+    function dispatch() {
+      while (running < 3) {
+        // Leave at least one slot for HTTPS checks if a local file provider is stalled.
+        const index = pending.findIndex(job => job.entry.source.type !== "file" || filesRunning < 2);
+        if (index < 0) return;
+        const {entry, resolve} = pending.splice(index, 1)[0];
+        if (!active.has(entry.source.id)) { resolve(false); continue; }
+        running++;
+        if (entry.source.type === "file") filesRunning++;
+        check(entry).then(resolve, () => {
+          retryAfter.set(entry.source.id, Date.now() + hour);
+          resolve(false);
+        }).finally(() => {
+          running--;
+          if (entry.source.type === "file") filesRunning--;
+          active.delete(entry.source.id);
+          dispatch();
+        });
       }
     }
 
-    function run() {
-      if (!batch) batch = runBatch().finally(() => { batch = undefined; });
-      return batch;
+    async function run() {
+      const now = Date.now();
+      for (const [id, after] of retryAfter) if (after <= now) retryAfter.delete(id);
+      const entries = await readEntries();
+      const jobs = [];
+      for (const entry of entries) {
+        if (active.has(entry.source.id) || due(entry.source, now) > now) continue;
+        active.add(entry.source.id);
+        jobs.push(new Promise(resolve => pending.push({entry, resolve})));
+      }
+      if (!jobs.length) return schedule(entries);
+      // A new alarm can queue other due sources while a previous check is running.
+      dispatch();
+      try {
+        await schedule(entries);
+        if ((await Promise.all(jobs)).some(Boolean)) {
+          await chrome.storage.local.set({listRefreshRevision: crypto.randomUUID()});
+        }
+      } finally {
+        await schedule();
+      }
     }
 
     return {schedule, run};
   }
 
-  return Object.freeze({alarmName, create, forImport, migrate, info, validators, subscriptionName, fileDestination});
+  return Object.freeze({alarmName, create, forImport, migrate, migrateCatalog, info, validators, subscriptionName, fileDestination});
 })();

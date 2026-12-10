@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import "../../extension/policy.js";
 import "../../extension/list-parser.js";
@@ -17,27 +18,67 @@ function probes(text, dnsEndAnchors) {
   const parsed = NetwardenListParser.parse(text, {dnsEndAnchors});
   const listed = new Set(parsed.domains);
   const exceptions = new Set(parsed.exceptions);
+  const domainCount = exceptions.size ? parsed.domains.reduce((count, item) =>
+    count + Number(!suffixes(item).some(suffix => exceptions.has(suffix))), 0) : listed.size;
   // Only DNS hostnames can be routed to the loopback HTTPS fixture by name.
   const usable = host => /^[a-z][a-z0-9.-]*\.[a-z]+$/.test(host) &&
     !host.endsWith(".onion") && !suffixes(host).some(name => exceptions.has(name));
   assert.ok(!suffixes(neutral).some(name => listed.has(name)), "Neutral witness must be outside the list");
   // Prefer a DNS-specific exception so a generic import of this preset fails the probe.
-  const anchored = dnsEndAnchors ? [...text.matchAll(/^@@\|\|([a-z0-9.-]+)\^\|\r?$/gm)].map(match => match[1]) : [];
-  for (const excepted of [...anchored, ...exceptions]) {
-    if (!exceptions.has(excepted)) continue;
+  function witness(excepted) {
+    if (!exceptions.has(excepted)) return;
     const ancestor = suffixes(excepted).slice(1).find(name => listed.has(name) && usable(name));
-    if (ancestor) return {blocked: ancestor, excepted, domainCount: listed.size};
+    if (ancestor) return {blocked: ancestor, excepted, domainCount};
+  }
+  if (dnsEndAnchors) {
+    for (const match of text.matchAll(/^@@\|\|([a-z0-9.-]+)\^\|\r?$/gm)) {
+      const pair = witness(match[1]);
+      if (pair) return pair;
+    }
+  }
+  for (const excepted of exceptions) {
+    const pair = witness(excepted);
+    if (pair) return pair;
   }
   const blocked = parsed.domains.find(usable);
   assert.ok(blocked, "Preset must supply a blockable DNS name");
-  return {blocked, domainCount: listed.size};
+  return {blocked, domainCount};
+}
+
+async function readSnapshot(directory, id) {
+  const path = join(directory, id + ".txt");
+  const expected = await lstat(path);
+  const {maxBytes} = NetwardenListParser;
+  assert.ok(expected.isFile() && expected.size <= maxBytes, "Expected a bounded regular publisher snapshot");
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    assert.ok(stat.isFile() && stat.dev === expected.dev && stat.ino === expected.ino && stat.size <= maxBytes,
+      "Publisher snapshot changed before opening");
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < stat.size) {
+      const {bytesRead} = await file.read(buffer, offset, stat.size - offset, offset);
+      assert.ok(bytesRead, "Publisher snapshot changed during reading");
+      offset += bytesRead;
+    }
+    assert.equal((await file.stat()).size, stat.size, "Publisher snapshot changed during reading");
+    return buffer.toString("utf8");
+  } finally {
+    await file.close();
+  }
 }
 
 export async function presetFixtures(directory) {
   const fixtures = [];
+  const root = directory && await realpath(directory);
+  if (root) {
+    const metadata = await lstat(root);
+    assert.ok(metadata.isDirectory() && (process.platform === "win32" || !(metadata.mode & 0o022)), "Use a private or read-only fixture directory");
+  }
   for (const [id, address] of Object.entries(NetwardenListSources.presets)) {
     let text;
-    if (directory) text = await readFile(join(directory, id + ".txt"), "utf8");
+    if (root) text = await readSnapshot(root, id);
     else if (id === "adguard") text = "||ads.adguard.example^\n@@||safe.ads.adguard.example^|\n";
     else if (id === "oisd") text = "[Adblock Plus]\n! Title: oisd big\n||ads.oisd.example^\n";
     else if (id === "stevenblack") text = "# StevenBlack hosts\n127.0.0.1 localhost\n0.0.0.0 ads.stevenblack.example\n";

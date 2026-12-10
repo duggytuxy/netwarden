@@ -1,0 +1,344 @@
+[
+  {
+    "id": 50,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "regexFilter": "^https?://",
+      "resourceTypes": [
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "csp_report",
+        "media",
+        "webtransport",
+        "webbundle",
+        "other"
+      ],
+      "requestDomains": [
+        "analytics.google.com",
+        "bat.bing.com",
+        "clarity.ms",
+        "connect.hotjar.com",
+        "google-analytics.com",
+        "script.hotjar.com",
+        "snap.licdn.com",
+        "static.hotjar.com",
+        "pebed.dm-event.net",
+        "secure-gl.imrworldwide.com",
+        "ep1.adtrafficquality.google",
+        "ep2.adtrafficquality.google",
+        "fresnel.vimeocdn.com",
+        "fresnel-events.vimeocdn.com",
+        "player-telemetry.vimeo.com",
+        "analytics.m7g.twitch.tv",
+        "spade.twitch.tv",
+        "adnxs.com",
+        "adsrvr.org",
+        "ads-twitter.com",
+        "amazon-adsystem.com",
+        "ads.trafficjunky.net",
+        "ads.exoclick.com",
+        "syndication.exosrv.com",
+        "ads.juicyads.com",
+        "bidr.io",
+        "criteo.net",
+        "doubleclick.net",
+        "edge.ads.twitch.tv",
+        "googleadservices.com",
+        "googlesyndication.com",
+        "googletagservices.com",
+        "pixel.rubiconproject.com"
+      ]
+    }
+  },
+  {
+    "id": 51,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "facebook.com",
+        "youtube.com",
+        "youtube-nocookie.com"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "image",
+        "xmlhttprequest",
+        "ping"
+      ],
+      "isUrlFilterCaseSensitive": true,
+      "excludedRequestDomains": [
+        "m.youtube-nocookie.com"
+      ],
+      "regexFilter": "^https?://([^/]*k[.][a-z]+/[tT][rR]([^a-zA-Z0-9_.%-]|$)|((www|m)[.])?[b-z-]+([.][a-z0-9:]+/youtubei/v1/log_event|ie[.][a-z0-9:]+/api/stats/(watchtime|playback))/?([?]|$))"
+    }
+  },
+  {
+    "id": 53,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "linkedin.com"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "csp_report",
+        "media",
+        "webtransport",
+        "webbundle",
+        "other"
+      ],
+      "regexFilter": "^https?://(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 54,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "youtube.com",
+        "youtube-nocookie.com",
+        "youtubei.googleapis.com"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "csp_report",
+        "media",
+        "webtransport",
+        "webbundle",
+        "other"
+      ],
+      "isUrlFilterCaseSensitive": true,
+      "regexFilter": "^https?://[^/?#]+/(pagead/|get_midroll_info/?([?]|$)|api/stats/ads([/?]|$)|youtubei/v1/player/ad_break([/?]|$))"
+    }
+  },
+  {
+    "id": 55,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "initiatorDomains": [
+        "youporn.com",
+        "you-porn.com",
+        "vimeo.com"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "csp_report",
+        "media",
+        "webtransport",
+        "webbundle",
+        "other"
+      ],
+      "requestDomains": [
+        "trafficjunky.net",
+        "trafficjunky.com",
+        "adtng.com",
+        "exoclick.com",
+        "exosrv.com",
+        "juicyads.com",
+        "arclight.vimeo.com",
+        "lensflare.vimeo.com"
+      ],
+      "regexFilter": "^https?://([^/]*[a-np-z][.](com|net)[:.0-9]*/|arclight[.]vimeo[.]com/(add/player-stats/?([?]|$)|player-events([/?]|$))|lensflare[.]vimeo[.]com/add/)",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 58,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "youporn.com",
+        "you-porn.com"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "csp_report",
+        "media",
+        "webtransport",
+        "webbundle",
+        "other"
+      ],
+      "regexFilter": "^https?://[^/?#]+/_xa/ads(_batch)?/?([?]|$)",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 59,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "initiatorDomains": [
+        "youporn.com",
+        "you-porn.com"
+      ],
+      "requestDomains": [
+        "flffetre.net"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "stylesheet",
+        "script",
+        "image",
+        "font",
+        "object",
+        "xmlhttprequest",
+        "ping",
+        "csp_report",
+        "media",
+        "webtransport",
+        "webbundle",
+        "other"
+      ],
+      "regexFilter": "^https?://[^/?#]+/_[xz]/",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 60,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "px.ads.linkedin.com",
+        "dc.ads.linkedin.com",
+        "ct.pinterest.com",
+        "s.pinimg.com"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "image",
+        "ping",
+        "script",
+        "xmlhttprequest"
+      ],
+      "regexFilter": "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 61,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "youtube.com",
+        "youtube-nocookie.com"
+      ],
+      "resourceTypes": [
+        "sub_frame",
+        "image",
+        "ping",
+        "xmlhttprequest"
+      ],
+      "regexFilter": "^https?://[^/?#]+/((ytcs/(adview|adinteraction)|pcs/activeview|ptracking)/?([?]|$)|api/stats/qoe[?]([^#]*&)?event=streamingstats(&|$))",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 62,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "youtube.com"
+      ],
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com",
+        "tv.youtube.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest"
+      ],
+      "regexFilter": "^https?://[^/?#]+/get_video_info[?]([^#]*&)?el=adunit(&|$)",
+      "isUrlFilterCaseSensitive": true
+    }
+  },
+  {
+    "id": 63,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "requestDomains": [
+        "googlevideo.com"
+      ],
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest"
+      ],
+      "regexFilter": "^https?://[^/?#]+/initplayback[?]source=youtube&([^c&#][^&#]*&|c[^=&#][^&#]*&)*c=(TVHTML5|tvhtml5)&([^#]*&)?oad=",
+      "isUrlFilterCaseSensitive": true
+    }
+  }
+]

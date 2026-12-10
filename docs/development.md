@@ -13,19 +13,21 @@ npm test
 The browser suite requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. On Fedora it finds `chromium-browser` on your path.
 
 ```sh
-node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs
+node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs tests/chromium-contracts.mjs
 ```
 
 To use another browser executable or local filter list fixtures, copy [the example environment file](../.env.example) to `.env`, edit the relevant paths and run `node --env-file=.env --test tests/chromium.mjs`. These settings are optional and used only by the development tools.
 
-Run `npm run build` with Python 3 on your path as `python3` to build the ZIP and artwork kit in `dist/`. You can also invoke `scripts/package.py` directly with your Python interpreter. To produce and verify a Linux CRX3 with an existing release key, run `python3 scripts/sign_crx.py`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
+Run `npm run build` with Python 3 on your path as `python3` to build the extension archive `dist/netwarden-0.1.18.zip` and the WatchCat artwork kit. You can also invoke `python3 scripts/package.py` directly. From the repository root, run `python3 .github/scripts/verify-package.py` to check the local ZIP's version, file list, file contents and manifest permissions.
+
+To produce and verify a Linux CRX3 with an existing signing key, run `python3 scripts/sign_crx.py`. The 0.1.18 signer needs a checkout owned by the signing user or root and a `dist/` directory owned by the signing user. Both must deny write access to the group and other users. Release signing requires tracked inputs matching HEAD. For a local candidate with pending edits and a disposable test identity, use `python3 scripts/sign_crx.py --working-tree`. Both modes reject untracked extension files. The signer stages regular inputs privately, verifies the package and writes `dist/netwarden-0.1.18.crx`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
 
 ```sh
-NETWARDEN_CRX=dist/netwarden-0.1.17.crx node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs
-NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.1.16.crx NETWARDEN_CRX=dist/netwarden-0.1.17.crx node --test tests/chromium-update.mjs
+NETWARDEN_CRX=dist/netwarden-0.1.18.crx node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs
+NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.1.17.crx NETWARDEN_CRX=dist/netwarden-0.1.18.crx node --test tests/chromium-update.mjs
 ```
 
-The update test uses the previous signed CRX and a fresh Chromium profile. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
+The update test uses two CRX files signed with the same key and a fresh Chromium profile. For a test identity, sign both versions with the same disposable key. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
 
 The toolbar test opens the actual action popup over HTTP, HTTPS and a browser-controlled page. It checks the saved setting, navigation type, document identity and server requests across tabs. The warning tests exercise overlapping imported sources, exceptions, Back and a single permitted visit. They check that a blocked resource keeps its document open and that a subsequent reload or a visit in another tab is filtered again. [Toolbar fixture](../tests/helpers/toolbar-reload.mjs) · [Warning fixture](../tests/helpers/warning-navigation.mjs)
 
@@ -35,11 +37,13 @@ The video tests use Chromium and a local HTTPS server to check network arrivals,
 
 The browser suite imports each preset on its own and checks a navigation and a resource request before import, after import and after removal. To test full publisher snapshots, set `NETWARDEN_PRESET_FIXTURES` to a directory containing `hagezi.txt`, `adguard.txt`, `threats.txt`, `oisd.txt` and `stevenblack.txt`. Use the direct downloads in the [filter list table](../README.md#filter-lists-and-sources). The browser routes all probe domains to the local HTTPS server.
 
+The bundled public DNS suffixes come from IANA root zone snapshot `2026120900` (December 9, 2026). The upstream file has SHA-256 `3d18e06965f235b5fc7e9a1a1ada361ef04f7827670d4e912b5bdcc408e93243`. When refreshing the snapshot, check its version and digest, keep the ASCII labels, and run the first-click redirect, direct navigation and private-tab tests. The extension makes no network request for this list. [IANA root zone list](https://data.iana.org/TLD/tlds-alpha-by-domain.txt)
+
 ## Workflow security checks
 
 On pull requests and merge queue revisions, **Verify workflow security** runs Plumber against the checked-out integration commit. It uses a read-only GitHub token and enforces a score of 100. To update Plumber, authorize the new upstream commit in the repository's Actions policy and check the pull request result. The pinned action supplies its matching CLI version.
 
-On pushes to `main`, **Plumber Score** publishes the public score and archives the reports. The separate delivery receipt in the archive records whether the hosted Agent accepted the full commit ID. A known HTTP 400 response for a Git SHA-256 revision produces a warning and a rejected receipt. Other unexpected delivery errors fail the publishing job. [Upstream Agent issue](https://github.com/getplumber/plumber/issues/672)
+On pushes to `main`, **Plumber Score** publishes the public score and archives the reports. For a redistributed bundle, locate the matching commit and run attempt in the official NETwarden workflow. Compare the SHA-256 of `SHA256SUMS` with the evidence manifest digest in that GitHub job summary, then run `sha256sum -c SHA256SUMS` from the extracted bundle. The separate delivery receipt in the archive records whether the hosted Agent accepted the full commit ID. A known HTTP 400 response for a Git SHA-256 revision produces a warning and a rejected receipt. Other unexpected delivery errors fail the publishing job. [Upstream Agent issue](https://github.com/getplumber/plumber/issues/672)
 
 ## Publish a release
 
@@ -49,7 +53,7 @@ Use the same public listing for the README installation badge and the **Website*
 
 ## Try it manually on Fedora 45
 
-1. Install 0.1.17 in a fresh Chromium profile. Confirm that the popup shows **Blocklist only** and protection is off. Enable protection and try ordinary same-origin and external links on a familiar page. Both should open. Choose **External links** in settings and save. The same-origin link should still open and the external link should display a blocked notice, including when you focus it and press Enter.
+1. Load NETwarden 0.1.18 in a fresh Chromium profile. Confirm that the popup shows **Blocklist only** and protection is off. Enable protection and try ordinary same-origin and external links on a familiar page. Both should open. Choose **External links** in settings and save. The same-origin link should still open and the external link should display a blocked notice, including when you focus it and press Enter.
 2. Open the gear and add the external hostname to **Allowed domains**. Save and try the link again. Add the same hostname to **Blocked domains** and save. It should now be blocked.
 3. Switch to **All links**. On a domain outside your allowlist, try an internal link. Disable protection and confirm it opens.
 4. In **Blocklist only** mode, import a text file containing the full HTTPS URL of a link on your test page. Follow that link, try another path on the same host, then remove the list and repeat.

@@ -33,12 +33,12 @@
     return host.includes(".") || host.startsWith("[") ? host : null;
   }
 
-  function exactURL(line) {
+  function exactURL(line, limit = 16384) {
     if (!/^https?:\/\/[^/]/i.test(line) || /[\s\u0000-\u001f\u007f\\|^*$#]/u.test(line)) return null;
     try {
       const url = new URL(line);
       if (url.username || url.password || !importableHost(url.hostname)) return null;
-      return url.href;
+      return url.href.length <= limit ? url.href : null;
     } catch {
       return null;
     }
@@ -49,7 +49,10 @@
     let safariBlock = false;
     let hinted = false;
     let continued = false;
+    let physical = 0;
     for (const match of text.matchAll(/[^\r\n]+/g)) {
+      if (++physical > 2_000_000) throw new RangeError("Filter list exceeds the physical line budget");
+      if (physical % 2048 === 0) yield null;
       const line = match[0].trim();
       if (/^!#if\b/i.test(line)) { depth++; continue; }
       if (/^!#endif\b/i.test(line)) { depth = Math.max(0, depth - 1); continue; }
@@ -74,7 +77,7 @@
     }
   }
 
-  function parse(text, {dnsEndAnchors = false} = {}) {
+  function* parseSteps(text, {dnsEndAnchors = false} = {}) {
     if (typeof text !== "string") throw new TypeError("Expected filter list text");
     if (exceedsSizeLimit(text)) throw new RangeError("Filter list exceeds 32 MiB");
     // Both ^ and a trailing | mark the end of an AdGuard DNS hostname mask.
@@ -85,6 +88,7 @@
     const urls = new Set();
     const disabled = new Set();
     const tally = { skipped: 0 };
+    let tokens = 0;
     function add(set, value) {
       set.add(value);
       if (domains.size + exceptions.size + urls.size + disabled.size > maxEntries) {
@@ -96,6 +100,7 @@
     // mapping for the same name is a separate rule and stays effective.
     if (/\$badfilter/i.test(text)) {
       for (const line of rules(text, { skipped: 0 })) {
+        if (line === null) { yield; continue; }
         if (/\$badfilter$/i.test(line) && !/\s/.test(line)) {
           add(disabled, line.slice(0, -"$badfilter".length));
         }
@@ -103,6 +108,7 @@
     }
 
     for (const line of rules(text, tally)) {
+      if (line === null) { yield; continue; }
       if (disabled.has(line)) continue;
       if (/\$badfilter$/i.test(line) && disabled.has(line.slice(0, -"$badfilter".length))) continue;
       if (/^https?:\/\//i.test(line)) {
@@ -130,6 +136,8 @@
       const names = fields.length === 1 ? fields : fields.slice(1);
       let accepted = false;
       for (const name of names) {
+        if (++tokens > 2_000_000) throw new RangeError("Filter list exceeds the hostname token budget");
+        if (tokens % 2048 === 0) yield;
         const host = importableHost(name);
         if (host) {
           add(domains, host);
@@ -141,5 +149,24 @@
     return { domains: [...domains], exceptions: [...exceptions], urls: [...urls], skipped: tally.skipped };
   }
 
-  globalThis.NetwardenListParser = Object.freeze({ parse, exceedsSizeLimit, importableHost, exactURL });
+  function parse(text, options) {
+    const steps = parseSteps(text, options);
+    let step;
+    do { step = steps.next(); } while (!step.done);
+    return step.value;
+  }
+
+  async function parseAsync(text, options) {
+    const steps = parseSteps(text, options);
+    let deadline = Date.now() + 10;
+    for (let step = steps.next(); ; step = steps.next()) {
+      if (step.done) return step.value;
+      if (Date.now() >= deadline) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        deadline = Date.now() + 10;
+      }
+    }
+  }
+
+  globalThis.NetwardenListParser = Object.freeze({ parse, parseAsync, maxBytes, exceedsSizeLimit, importableHost, exactURL });
 })();

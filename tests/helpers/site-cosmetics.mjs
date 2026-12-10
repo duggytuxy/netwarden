@@ -546,21 +546,28 @@ async function testProfileFrame(open, set, ad) {
       await shown() && await page.evaluate("document.getElementById('rail-frame').contentDocument?.querySelector('h2')?.textContent === 'Profile settings'"));
     await page.evaluate(`(() => {
       const frame = document.getElementById('rail-frame');
-      window.measureForeign = () => frame.contentWindow.postMessage('measure', 'https://destination.test');
-      window.addEventListener('message', event => {
-        if (event.source === frame.contentWindow && event.origin === 'https://destination.test') {
-          window.foreignHeight = event.data.height;
+      window.measureForeign = () => new Promise(resolve => {
+        const timeout = setTimeout(() => { removeEventListener('message', reply); resolve(null); }, 200);
+        function reply(event) {
+          if (event.source !== frame.contentWindow || event.origin !== 'https://destination.test') return;
+          clearTimeout(timeout);
+          removeEventListener('message', reply);
+          resolve(event.data.height);
         }
+        addEventListener('message', reply);
+        frame.contentWindow.postMessage('measure', 'https://destination.test');
       });
       frame.removeAttribute('srcdoc');
       frame.src = ${JSON.stringify("https://destination.test" + ad.path)};
     })()`);
-    const foreignHeight = () => page.evaluate("measureForeign(); window.foreignHeight");
+    const foreignHeight = () => page.evaluate("measureForeign()");
     await until(ad.name + " creative inside a third-party iframe is hidden", async () => await foreignHeight() === 0);
     await set({allowlist: ["www.linkedin.com"]});
-    await until("allowlisting the LinkedIn parent restores the third-party card", async () => await foreignHeight() > 0);
+    await until("allowlisting the LinkedIn parent preserves third-party filtering", async () => await foreignHeight() === 0);
+    await set({allowlist: ["destination.test"]});
+    await until("the frame's own exception restores its card", async () => await foreignHeight() > 0);
     await set({allowlist: []});
-    await until("removing the parent exception hides the third-party card", async () => await foreignHeight() === 0);
+    await until("removing the frame exception hides the card again", async () => await foreignHeight() === 0);
   } finally {
     await page.close();
     await set({cosmeticFiltering: true, allowlist: []});
