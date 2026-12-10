@@ -199,9 +199,46 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       page.evaluate("location.href === " + JSON.stringify(inbox) + " && !!document.getElementById('nested')"));
     const notice = kind => "document.querySelector('[data-netwarden-notice=\"" + kind + "\"]')";
     const goInbox = async () => {
-      await page.call("Page.navigate", { url: inbox });
+      const navigation = await page.call("Page.navigate", { url: inbox });
+      assert.equal(navigation.errorText, undefined);
+      assert.ok(navigation.loaderId, "A new inbox document must load");
+      await until("the committed inbox document", async () =>
+        (await page.call("Page.getFrameTree")).frameTree.frame.loaderId === navigation.loaderId);
       await atInbox();
     };
+    async function goProtectedInbox() {
+      await goInbox();
+      // Content settings arrive asynchronously after each fresh document starts.
+      await until("saved protection applied in the new inbox", () => page.evaluate(`(() => {
+        const slot = document.createElement('ins');
+        slot.className = 'adsbygoogle';
+        document.body.append(slot);
+        const active = getComputedStyle(slot).display === 'none';
+        slot.remove();
+        return active;
+      })()`));
+    }
+
+    async function expectBlockedNavigation(url, action) {
+      let requestId, networkError;
+      const stopRequests = page.on("Network.requestWillBeSent", event => {
+        if (event.type === "Document" && event.request.url === url) requestId = event.requestId;
+      });
+      const stopErrors = page.on("Network.loadingFailed", event => {
+        if (requestId && event.requestId === requestId) networkError = event.errorText;
+      });
+      try {
+        await page.call("Network.enable");
+        await action();
+        // The extension can replace the native error page with its own warning.
+        await until("Chromium's network verdict for " + url, () => networkError);
+        assert.equal(networkError, "net::ERR_BLOCKED_BY_CLIENT");
+      } finally {
+        stopRequests();
+        stopErrors();
+        await page.call("Network.disable");
+      }
+    }
     const settings = () => popup.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
     const set = async patch => {
       const r = await popup.evaluate("chrome.runtime.sendMessage(" +
@@ -337,8 +374,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           return result;
         })()`);
         assert.deepEqual(await clickLink(true), [false, false]);
-        await clickLink(false);
-        await until("native network block for the scripted link", () => page.evaluate("document.documentURI.startsWith('chrome-error:')"));
+        await expectBlockedNavigation(address, () => clickLink(false));
         assert.equal(count(path), 0);
         await set({blocklist: []});
         await goInbox();
@@ -352,32 +388,31 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("external nested links and form submissions stop before leaving the inbox", async () => {
-      await set({ mode: "external" });
-      for (const selector of ["#nested button", "#submit"]) {
-        await goInbox();
+      await set({ enabled: true, mode: "external", cosmeticFiltering: true });
+      for (const [selector, path] of [["#nested button", "/nested"], ["#submit", "/form"]]) {
+        const before = count(path);
+        await goProtectedInbox();
         await page.click(selector);
-        await until("blocked interaction", () => page.evaluate("!!" + notice("blocked")));
+        await until("blocked interaction on " + selector, () => page.evaluate("!!" + notice("blocked")));
         assert.equal(await page.evaluate("location.href"), inbox);
+        assert.equal(count(path), before);
       }
-      assert.equal(count("/nested"), 1);
-      assert.equal(count("/form"), 0);
     });
 
     await t.test("a script-only button is blocked by Chromium and direct navigation stays usable", async () => {
-      await page.click("#script");
-      await until("a browser-blocked top-level request", () =>
-        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      await goProtectedInbox();
+      await expectBlockedNavigation(other + "/script", () => page.click("#script"));
       assert.equal(count("/script"), 0);
       await page.call("Page.navigate", { url: other + "/typed" });
       await until("direct navigation to destination", () => count("/typed") === 1);
     });
 
     await t.test("a same-origin redirect cannot fetch an external landing page", async () => {
-      await goInbox();
-      await page.click("#bounce");
-      await until("the local redirect", () => site.hits.some(hit => hit.path === "/bounce"));
-      await until("a browser-blocked redirect", () =>
-        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
+      await goProtectedInbox();
+      const receipts = () => site.hits.filter(hit => hit.host === new URL(inbox).host && hit.path === "/bounce").length;
+      const before = receipts();
+      await expectBlockedNavigation(other + "/after-redirect", () => page.click("#bounce"));
+      assert.equal(receipts(), before + 1);
       assert.equal(count("/after-redirect"), 0);
     });
 
@@ -580,37 +615,54 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("a text file blocks the exact URL until removed", async () => {
       await set({ mode: "listed", blocklist: [], allowlist: [] });
-      const file = join(temp, "my-rules.txt");
-      await writeFile(file, other + "/nested\n");
-      const { root } = await options.call("DOM.getDocument");
-      const { nodeId } = await options.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#list-file" });
-      await options.call("DOM.setFileInputFiles", { files: [file], nodeId });
-      await options.click("#import-list");
-      await until("a saved URL rule", async () => (await listRecords())?.some(r => r.urls === 1));
-      await goInbox();
-      const before = count("/nested");
-      await page.click("#nested button");
-      await until("an imported URL blocked by Chromium", () =>
-        page.evaluate("document.documentURI.startsWith('chrome-error:') || document.body?.innerText.includes('ERR_BLOCKED_BY_CLIENT')"));
-      assert.equal(count("/nested"), before);
-      await goInbox();
-      await page.click("#script");
-      await until("a different path on the same host", () => count("/script") === 1);
-      await options.click("#imported-lists button");
-      await until("list removal", async () => (await listRecords()).length === 0);
-      await goInbox();
-      await page.click("#nested button");
-      await until("unblocked link after removal", () => count("/nested") === before + 1);
+      const name = "my-rules.txt";
+      const file = join(temp, name);
+      const exact = other + "/nested";
+      await writeFile(file, exact + "\n");
+      try {
+        const { root } = await options.call("DOM.getDocument");
+        const { nodeId } = await options.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#list-file" });
+        await options.call("DOM.setFileInputFiles", { files: [file], nodeId });
+        await options.click("#import-list");
+        await until("the imported file contains the exact URL", async () =>
+          (await listRecords()).some(entry => entry.name === name && entry.urls === 1));
+        await goInbox();
+        const before = count("/nested");
+        await expectBlockedNavigation(exact, () => page.click("#nested button"));
+        assert.equal(count("/nested"), before);
+        await goInbox();
+        const scriptBefore = count("/script");
+        await page.click("#script");
+        await until("a different path on the same host", () => count("/script") === scriptBefore + 1);
+        await options.click('#imported-lists button[aria-label*="my-rules.txt"]');
+        await until("file list removed", async () => !(await listRecords()).some(entry => entry.name === name));
+        await goInbox();
+        await page.click("#nested button");
+        await until("unblocked link after removal", () => count("/nested") === before + 1);
+      } finally {
+        if ((await listRecords()).some(entry => entry.name === name)) {
+          const removed = await options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify({type:"removeList", name}) + ")");
+          assert.equal(removed.ok, true, removed.error);
+        }
+      }
     });
 
     await t.test("a custom HTTPS text source imports standalone URLs", async () => {
-      await selectValue("#list-source", "url");
-      await options.evaluate("document.getElementById('list-url').value = 'https://destination.test/custom.txt'");
-      await options.click("#import-list");
-      await until("custom direct HTTPS import", async () =>
-        (await listRecords())?.some(entry => entry.urls === 1 && entry.name.endsWith("/custom.txt")));
-      await options.click("#imported-lists button");
-      await until("custom import removed", async () => (await listRecords()).length === 0);
+      const name = "destination.test/custom.txt";
+      try {
+        await selectValue("#list-source", "url");
+        await options.evaluate("document.getElementById('list-url').value = 'https://destination.test/custom.txt'");
+        await options.click("#import-list");
+        await until("custom direct HTTPS import", async () =>
+          (await listRecords()).some(entry => entry.urls === 1 && entry.name === name));
+        await options.click('#imported-lists button[aria-label*="destination.test/custom.txt"]');
+        await until("custom import removed", async () => !(await listRecords()).some(entry => entry.name === name));
+      } finally {
+        if ((await listRecords()).some(entry => entry.name === name)) {
+          const removed = await options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify({type:"removeList", name}) + ")");
+          assert.equal(removed.ok, true, removed.error);
+        }
+      }
     });
 
     await t.test("linked files update hourly and reconnect after transfer", () => testLinkedFiles(options));
