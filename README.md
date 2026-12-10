@@ -17,6 +17,8 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
+**NETwarden 0.1.18** validates backups before applying them and keeps the last working filters when a replacement list is invalid. The update also restricts access to extension storage and verifies package contents against the release inputs. [Release notes and downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18)
+
 ## Features at a glance
 
 | Feature | What you can do with NETwarden |
@@ -32,7 +34,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Relative link protection** | Prevent a page or embedded frame from using another host as the base for relative links, form actions and resources. The browser enforces the policy when the document loads. |
 | **Misleading links and phishing** | Detect embedded sign-in credentials, official domains disguised inside another hostname, and selected Greek or Cyrillic lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton. An optional threat feed adds domains reported for phishing or malware. |
 | **Navigation warnings** | Eligible blocked visits in a regular tab show the destination hostname and matching local rules or lists. Go back, or accept the risk for one visit to the exact address when available. [How to read a warning](docs/user-guide.md#navigation-warnings) |
-| **Webmail reminder** | Enable protection from a dismissible prompt on recognized Gmail, Outlook, Yahoo Mail, AOL Mail, Proton Mail and Fastmail pages. Recognition uses the mailbox address locally. Enabling protection applies your rules across accessible sites. |
+| **Webmail reminder** | Open the extension controls from a dismissible reminder on recognized Gmail, Outlook, Yahoo Mail, AOL Mail, Proton Mail and Fastmail pages. Confirm activation inside NETwarden. Recognition uses the mailbox address locally. Enabling protection applies your rules across accessible sites. |
 | **Ad and tracker requests** | Block known ad delivery, analytics, tracking pixels and conversion requests before they load, plus recognized ad redirects and popunders on supported video sites. Built-in rules cover DoubleClick, Google Analytics, the Meta pixel and LinkedIn and Pinterest conversion tags. The same switch extends manual and imported rules to page resources. |
 | **Cosmetic filtering** | **Hide ad spaces** collapses recognized ad slots and empty containers, including placements added after load. It covers AdSense, Google Publisher Tag, AMP and Ezoic. On supported video sites it also hides inline ads and pauses their autoplay. Allow the page host or turn off this switch to restore its layout. |
 | **LinkedIn profiles** | With **Hide ad spaces** on, recognized sponsored slots at the top and bottom of the right column collapse when you open or switch profiles. This includes Spotlight and Work With Us cards. The profile cards between the slots stay visible. Network filtering also blocks the sponsored click redirect. |
@@ -96,7 +98,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Install the ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.17 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.17/netwarden-0.1.17.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.18 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.18/netwarden-0.1.18.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -105,18 +107,18 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.17 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.17/netwarden-0.1.17.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.18 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.18/netwarden-0.1.18.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.17.crx",
-     "external_version": "0.1.17"
+     "external_crx": "/absolute/path/to/netwarden-0.1.18.crx",
+     "external_version": "0.1.18"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.17** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.18** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 

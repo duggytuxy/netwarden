@@ -28,7 +28,7 @@
     const name = document.createElement("strong");
     name.dir = "auto";
     const imported = evidence.kind === "list";
-    name.textContent = imported ? evidence.source || t("reasonFilterList") : t("warningBuiltIn");
+    name.textContent = imported ? evidence.source || t(evidence.restored ? "restoredSnapshot" : "reasonFilterList") : t("warningBuiltIn");
     const rule = document.createElement("span");
     rule.className = "warning-rule";
     rule.textContent = t("warningRule", {id: evidence.ruleId});
@@ -53,6 +53,12 @@
   }
 
   async function refresh() {
+    if (location.hash === "#private") {
+      NetwardenUI.localize(language);
+      expired();
+      heading("blockedTitle", "blockedMessage");
+      return;
+    }
     try {
       const report = await send("getWarning");
       language = report?.language || "auto";

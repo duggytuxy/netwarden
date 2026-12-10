@@ -1,3 +1,4 @@
+import { checkReceipts, recordReceipt } from "./fixture-receipts.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -38,7 +39,7 @@ export async function testBaseUri(open, set, settings, site) {
   assert.equal(before.restrictBaseUri, false);
   const httpHits = [];
   const http = createServer((req, res) => {
-    httpHits.push({ host: req.headers.host, path: req.url });
+    recordReceipt(httpHits, { host: req.headers.host, path: req.url });
     if (!respondBaseUri(req, res)) res.end();
   });
   http.listen(0, "127.0.0.1");
@@ -108,6 +109,7 @@ export async function testBaseUri(open, set, settings, site) {
     await tab?.close();
     http.closeAllConnections();
     await new Promise(resolve => http.close(resolve));
+    checkReceipts(httpHits);
     await set(before);
   }
 }

@@ -327,6 +327,16 @@ test("feed evidence enforces per-source exclusions, exact URLs, method and curre
   assert.equal(reads(), 2);
 });
 
+test("a dotted initiator preserves independent evidence and defers ambiguous exceptions", async () => {
+  const {match, state} = setup();
+  const url = "https://ads.doubleclick.net/measurement";
+  const request = {initiator: "https://reader.test."};
+  assert.equal(await match(url, request), 50);
+  state.rules = [{id: 5, priority: 10, action: {type: "allow"},
+    condition: {initiatorDomains: ["reader.test"], resourceTypes: ["image"]}}, ...state.rules];
+  assert.equal(await match(url, request), null);
+});
+
 test("long URL hosts retain eligible suffixes and exact navigation rules see fragments", async () => {
   const {match, first} = setup();
   const prefix = "a.".repeat(2048);

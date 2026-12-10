@@ -77,11 +77,11 @@ globalThis.NetwardenBlockCount = (() => {
 
   // The worker serializes all mutations. Bursts of pixels update the toolbar and
   // session storage together, at most once per batch.
-  async function increment(tabId, enqueue) {
+  async function increment(tabId, enqueue, amount = 1) {
     if (!enabled) return;
     const count = await get(tabId);
     if (count < overflow) {
-      values.set(tabId, count + 1);
+      values.set(tabId, Math.min(overflow, count + amount));
       dirty.add(tabId);
     }
     schedule(enqueue, 80);

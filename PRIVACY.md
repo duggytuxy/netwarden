@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers versions 0.1.9 through 0.1.17 of the NETwarden browser extension. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden versions 0.1.9 through 0.1.18. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 
@@ -20,10 +20,10 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 | --- | --- |
 | Preferences and rules | Your browser profile holds your settings, manual domain lists and imported filter definitions. An import can contain exact URLs. You can edit manual rules and remove imports in Firewall settings. |
 | Subscription details | The extension stores the list address or selected filename, its update status and related update information. If you link a file, it retains read access to that file while permission lasts. Removing a list ends its subscription. |
-| Blocked hostnames | The automatic blocklist keeps up to 5,000 hostnames with a reason and expiry. Entries expire 24 hours after the first recorded block. Some entries also keep a local rule identifier. This cache excludes private browsing, request paths, queries and credentials. Select Clear list in Firewall settings to empty it. |
+| Blocked hostnames | The automatic blocklist keeps up to 5,000 hostnames from matching browser-observed request errors, with a reason and expiry. Content scripts have no direct access to this history. Entries expire 24 hours after the first recorded block. Some entries also keep a local rule identifier. This cache excludes private browsing, request paths, queries and credentials. Select Clear list in Firewall settings to empty it. |
 | Block counts | NETwarden keeps a session total for each tab so the toolbar can display it. Closing the tab, restarting the browser or disabling protection clears the relevant counts. |
-| Navigation warnings (0.1.13) | In a regular tab, NETwarden can keep the destination hostname, matching rule details and a random token in browser session storage. To offer a one-time visit, it also keeps the exact eligible URL, including its path, query parameters and fragment. These can contain private information. Addresses containing a username or password and addresses over 2,000 characters are excluded from the stored target. Each warning expires after five minutes. Continuing, leaving the warning or closing the tab clears its record. A browser restart clears session storage. |
-| Network rule information | To distinguish website navigation from typed addresses, NETwarden temporarily stores the final hostname label or IPv4 octet, a full IPv6 literal or a single-label network name. Disabling protection clears these entries. In 0.1.16, only External links and All links modes use them. Private-tab identifiers stay in session memory and are discarded when the corresponding tabs close. |
+| Navigation warnings (0.1.13) | In a regular tab, NETwarden can keep the destination hostname, matching rule details and a random token in browser session storage. To offer a one-time visit, it also keeps the exact eligible URL, including its path, query parameters and fragment. These can contain private information. Addresses containing a username or password and addresses over 2,000 characters are excluded from the stored target. A private tab can show a generic notice for an intercepted misleading link. That notice stores no destination. Each regular warning expires after five minutes. Continuing, leaving the warning or closing the tab clears its record. A browser restart clears session storage. |
+| Network rule information | To distinguish website navigation from typed addresses, NETwarden temporarily stores the final hostname label or IPv4 octet, a full IPv6 literal or a single-label network name. Disabling protection clears these entries. In 0.1.16, only External links and All links modes use them. Version 0.1.18 uses numeric tab and frame IDs in session storage to retain a suffix while a document still uses it. Closing the tab releases its references. Private registrations stay separate. Browser restart clears the session. |
 
 ## When your browser contacts another service
 

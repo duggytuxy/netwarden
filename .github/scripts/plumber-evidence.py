@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 
-folder = Path("plumber-evidence")
+folder = Path(os.environ["PLUMBER_EVIDENCE_DIR"])
 if sys.argv[1:] == ["--prepare-agent"]:
     raw_payload = (folder / "score-payload.json").read_bytes()
     payload = json.loads(raw_payload)
@@ -33,7 +33,8 @@ grade = score.get("score")
 points = score.get("finalPoints")
 has_score = grade in ("A", "B", "C", "D", "E") and isinstance(points, (int, float))
 verdict = f"{grade} ({points}/100)" if has_score else "Unavailable"
-run = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+run = (f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/"
+       f"{os.environ['GITHUB_RUN_ID']}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}")
 lines = [
     "# NETwarden Plumber evidence", "",
     f"**Measured score** {verdict}", "",
@@ -61,7 +62,9 @@ if delivery_path.exists():
     lines.extend(["", f"**Plumber Agent delivery** {outcome} (HTTP {delivery['httpStatus']})."])
 
 lines.extend(["", "## Verify", "",
-              "Run `sha256sum -c SHA256SUMS` from the extracted bundle. "
+              "Find this commit and run attempt in the official duggytuxy/netwarden Plumber Score workflow. "
+              "Compare the SHA-256 of SHA256SUMS with the evidence manifest digest in its GitHub job summary. "
+              "Then run `sha256sum -c SHA256SUMS` from the extracted bundle, including the delivery receipt. "
               "The Plumber job log records the publication outcome and, when signing succeeds, the Rekor log index. "
               "Compare the hash of `score-payload.json` with that entry. "
               "[Plumber signed score verification](https://getplumber.io/docs/plumber-score/signed-push)", ""])

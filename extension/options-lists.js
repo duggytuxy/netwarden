@@ -163,19 +163,28 @@ globalThis.NetwardenListsPanel = (() => {
     }
   }
 
+  async function beginImport(name, url, filename) {
+    const result = await chrome.runtime.sendMessage({type: "beginImport", name, url, filename});
+    if (!result?.ok || !result.token) throw new Error(result?.error || "invalidList");
+    return result.token;
+  }
+
   async function importFile(handle, existingName, replaceSourceId) {
     let text, selected;
+    const filename = handle?.name || file.files[0]?.name;
+    if (!filename || !/\.txt$/i.test(filename)) throw new Error("chooseFileError");
+    const name = existingName || await sourceName(filename);
+    const importToken = await beginImport(name, undefined, filename);
     try {
       selected = handle ? await handle.getFile() : file.files[0];
     } catch { throw new Error("fileAccessError"); }
-    if (!selected || !/\.txt$/i.test(selected.name)) throw new Error("chooseFileError");
-    const name = existingName || await sourceName(selected.name);
+    if (selected?.name !== filename) throw new Error("chooseFileError");
     try {
       text = await NetwardenListSources.readFile(selected);
     } catch (error) {
       throw new Error(error.message === "tooLarge" ? "tooLarge" : "invalidList");
     }
-    const payload = {type: "importList", name, text, fileImport: true, replaceSourceId};
+    const payload = {type: "importList", name, text, fileImport: true, replaceSourceId, importToken};
     for (;;) {
       let result;
       if (handle) {
@@ -202,10 +211,13 @@ globalThis.NetwardenListsPanel = (() => {
     if (source.value === "file") return importFile(selectedHandle);
     if (!subscriptionsAllowed) throw new Error("regularWindowRequired");
     const address = NetwardenListSources.presets[source.value] || url.value.trim();
-    const {text, validators} = await NetwardenListSources.fetchUpdate(address);
-    const location = new URL(address);
+    const location = new URL(NetwardenListSources.normalizeUrl(address));
     const name = await sourceName(location.host + location.pathname);
-    return request({type: "importList", name, text, source: {type: "https", url: location.href, validators}});
+    const importToken = await beginImport(name, location.href);
+    const download = await chrome.runtime.sendMessage({type: "downloadSubscription", url: location.href});
+    if (!download?.ok) throw new Error(download?.error || "downloadFailed");
+    return request({type: "importList", name, importToken, text: download.text,
+      source: {type: "https", url: location.href, validators: download.validators}});
   }
 
   source.addEventListener("change", () => { showMessage(); showSource(); });

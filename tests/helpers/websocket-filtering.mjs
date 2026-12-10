@@ -1,3 +1,4 @@
+import { recordReceipt } from "./fixture-receipts.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -13,6 +14,7 @@ export const webSocketMaps = [domain, "*." + domain].map(host => "MAP " + host +
 function echoFrames(socket, head) {
   let pending = Buffer.alloc(0);
   function read(chunk) {
+    if (pending.length + chunk.length > 64 * 1024) return socket.destroy();
     pending = Buffer.concat([pending, chunk]);
     while (pending.length >= 2) {
       const opcode = pending[0], length = pending[1] & 127;
@@ -24,7 +26,11 @@ function echoFrames(socket, head) {
       for (let i = 0; i < length; i++) reply[2 + i] = pending[6 + i] ^ pending[2 + (i % 4)];
       pending = pending.subarray(6 + length);
       if (opcode === 0x88) return socket.end(reply);
-      socket.write(reply);
+      if (!socket.write(reply)) {
+        socket.pause();
+        socket.once("drain", () => { read(Buffer.alloc(0)); if (!socket.writableNeedDrain) socket.resume(); });
+        return;
+      }
     }
   }
   socket.on("data", read);
@@ -43,12 +49,13 @@ export async function startWebSocketFixture(httpsServer) {
     res.end("<!doctype html><title>WebSocket fixture</title>");
   });
   function recordRequest(req) {
-    if (req.url === socketPath) requests.push((req.socket.encrypted ? "https://" : "http://") + req.headers.host + req.url);
+    if (req.url === socketPath) recordReceipt(requests, (req.socket.encrypted ? "https://" : "http://") + req.headers.host + req.url);
   }
   function upgrade(req, socket, head) {
-    handshakes.push((req.socket.encrypted ? "wss://" : "ws://") + req.headers.host + req.url);
     const key = req.headers["sec-websocket-key"];
     if (req.url !== socketPath || !key || req.headers.upgrade?.toLowerCase() !== "websocket") return socket.destroy();
+    if (connections.size >= 32) return socket.destroy();
+    recordReceipt(handshakes, (req.socket.encrypted ? "wss://" : "ws://") + req.headers.host + req.url);
     connections.add(socket);
     socket.once("close", () => connections.delete(socket));
     socket.on("error", () => socket.destroy());

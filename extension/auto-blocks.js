@@ -164,7 +164,7 @@ globalThis.NetwardenAutoBlocks = (() => {
     if (repair) await commit(writes, true);
   }
 
-  async function ready(version, invalidate = false) {
+  async function ready(version, invalidate = false, changedIds) {
     if (!Number.isSafeInteger(version) || version < 0) throw new TypeError("Invalid catalog version");
     const now = Date.now();
     if (!state) await load(version, now);
@@ -178,7 +178,7 @@ globalThis.NetwardenAutoBlocks = (() => {
     let publish = changedCatalog || state.navigationPaused;
     state.navigationPaused = false;
     for (const entry of state.byHost.values()) {
-      if (entry.expiresAt <= now || (removeFeeds && entry.kind === "imported")) {
+      if (entry.expiresAt <= now || (removeFeeds && entry.kind === "imported" && (!changedIds || !entry.ruleId || changedIds.has(entry.ruleId)))) {
         if (removeEntry(entry, writes)) publish = true;
       } else {
         state.nextExpiry = Math.min(state.nextExpiry, entry.expiresAt);
@@ -271,23 +271,6 @@ globalThis.NetwardenAutoBlocks = (() => {
     });
   }
 
-  function recordDeceptive(input, version, incognito = false) {
-    const host = hostname(input);
-    if (!host || privateContext(incognito)) return Promise.resolve(false);
-    return serial(async () => {
-      await ready(version);
-      return remember(host, {kind: "deceptive"});
-    });
-  }
-
-  function recordSiteAd(host, version, incognito = false) {
-    if (privateContext(incognito) || (host !== "linkedin.com" && host !== "www.linkedin.com")) return Promise.resolve(false);
-    return serial(async () => {
-      await ready(version);
-      return remember(host, {kind: "ad"});
-    });
-  }
-
   function list(version) {
     if (privateContext(false)) return Promise.resolve([]);
     return serial(async () => {
@@ -332,9 +315,9 @@ globalThis.NetwardenAutoBlocks = (() => {
     });
   }
 
-  function invalidate(version) {
+  function invalidate(version, ids) {
     if (privateContext(false)) return Promise.resolve();
-    return serial(() => ready(version, true));
+    return serial(() => ready(version, true, ids && new Set(ids)));
   }
 
   function pauseNavigation(version) {
@@ -360,5 +343,5 @@ globalThis.NetwardenAutoBlocks = (() => {
     ruleCache.clear();
   }
 
-  return Object.freeze({record, recordDeceptive, recordSiteAd, list, page, prune, clear, invalidate, pauseNavigation, projection, resetRuleCache});
+  return Object.freeze({record, list, page, prune, clear, invalidate, pauseNavigation, projection, resetRuleCache});
 })();

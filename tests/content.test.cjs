@@ -47,6 +47,10 @@ class Element extends EventSource {
     this.namespaceURI = "http://www.w3.org/1999/xhtml";
     this.attributes = new Map(Object.entries(attributes));
   }
+  querySelectorAll(selector) {
+    if (selector !== "*") return [];
+    return this.children.flatMap(child => [child, ...child.querySelectorAll("*")]);
+  }
   append(...children) {
     for (const child of children) child.parent = this;
     this.children.push(...children);
@@ -79,7 +83,7 @@ class HTMLInputElement extends Element {
 class ShadowRoot extends Element {}
 
 function page({ url = "https://inbox.example/mail", settings = { enabled: true },
-  iframe = false, incognito = false, origin = new URL(url).origin, storageRead, initialReply, autoNavigation } = {}) {
+  iframe = false, incognito = false, origin = new URL(url).origin, initialReply, autoNavigation, watchRoots = false } = {}) {
   const document = new EventSource();
   document.adoptedStyleSheets = [];
   document.baseURI = url;
@@ -96,29 +100,23 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   const messages = [];
   const payloads = [];
   const clock = { now: Date.now() };
-  let onChange;
+  let receive;
   const chrome = {
     dom: { openOrClosedShadowRoot: node => node.root || null },
     extension: { inIncognitoContext: incognito },
-    storage: {
-      local: { get: async key => key === "autoNavigation" ? { autoNavigation }
-        : { settings: storageRead ? await storageRead : settings } },
-      onChanged: { addListener: listener => { onChange = listener; } }
-    },
-    runtime: { id: "cabfdgebfbmllpfkbnjebfggmgidngkp", async sendMessage(message) {
+    runtime: { id: "cabfdgebfbmllpfkbnjebfggmgidngkp",
+      onMessage: {addListener(handler) { receive = handler; }},
+      async sendMessage(message) {
       messages.push(message.type);
       payloads.push(message);
-      if (message.type === "enableProtection") {
-        settings = { ...settings, enabled: true };
-        onChange({ settings: { newValue: settings } }, "local");
-      }
       if (messages.length === 1 && initialReply) return initialReply;
-      if (message.type === "getSettings" && message.includeSettings === false) return { ok: true, autoNavigation };
+      if (message.type !== "getSettings" || message.includeSettings === false) return {ok: true};
       return { ok: true, settings, autoNavigation };
     } }
   };
   const context = vm.createContext({ window, document, location: new URL(url), chrome, origin, URL, AbortController,
     Date: class extends Date { static now() { return clock.now; } },
+    ...(watchRoots ? {MutationObserver: class {observe() {} disconnect() {}}} : {}),
     MouseEvent, HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement, HTMLAnchorElement, HTMLAreaElement,
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout: () => 1, clearTimeout() {} });
   function inject() {
@@ -131,19 +129,17 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     const Constructor = constructors[tag] || Element;
     const node = new Constructor(tag, attributes);
     node.baseURI = document.baseURI;
+    node.ownerDocument = document;
     return node;
   }
   function activate(type, path, extra = {}) {
     return window.emit(type, { target: path[0], composedPath: () => path, ...extra });
   }
   return { document, window, chrome, make, activate, inject, messages, payloads, clock,
-    project(value) {
-      autoNavigation = value;
-      onChange({ autoNavigation: { newValue: value } }, "local");
-    },
+    receive(message, sender = {id: chrome.runtime.id}) { receive(message, sender); },
     change(patch) {
       settings = { ...settings, ...patch };
-      onChange({ settings: { newValue: settings } }, "local");
+      receive({type: "refreshDocumentSettings", settings}, {id: chrome.runtime.id});
     },
     notice: () => document.documentElement.children.at(-1)
   };
@@ -164,7 +160,7 @@ test("overlapping injections register one guard and keep ownership of its cosmet
   assert.deepEqual([...p.document.adoptedStyleSheets], [sheet]);
   const link = p.make("a", { href: "/local" });
   assert.ok(p.activate("click", [link], { isTrusted: true, button: 0 }).defaultPrevented);
-  assert.deepEqual(p.messages, ["getSettings", "blockedInteraction"]);
+  assert.deepEqual(p.messages, ["getSettings", "getSettings", "blockedInteraction"]);
   p.change({ enabled: false });
   assert.equal(p.document.adoptedStyleSheets.length, 0);
   assert.equal(p.activate("click", [link]).defaultPrevented, false);
@@ -242,19 +238,19 @@ test("scripted real links retain in-page protections outside native network cove
   const sameSite = p.make("a", {href: p.document.baseURI.replace("https://", "https://sub.")});
   assert.equal(p.activate("click", [sameSite], click).defaultPrevented, true);
   const custom = p.make("button", {"data-url": "mailto:person@example.test"});
-  assert.equal(p.activate("click", [custom], click).defaultPrevented, true);
+  assert.equal(p.activate("click", [custom], click).defaultPrevented, false);
   const privatePage = page({incognito: true, settings: {enabled: true, mode: "all"}});
   const frame = page({iframe: true, settings: {enabled: true, mode: "listed", blockResources: false, blocklist: ["deny.example"]}});
   await settle();
   const child = privatePage.make("a", {href: "https://destination.example/", target: "_blank"});
   assert.equal(privatePage.activate("click", [child], click).defaultPrevented, true);
   const frameButton = frame.make("span", {role: "link", "data-href": "https://deny.example/"});
-  assert.equal(frame.activate("click", [frameButton], click).defaultPrevented, true);
+  assert.equal(frame.activate("click", [frameButton], click).defaultPrevented, false);
   assert.equal(p.notice(), undefined);
   assert.deepEqual(p.messages, ["getSettings"]);
 });
 
-test("reports only a canonical host for genuine deceptive native destinations", async () => {
+test("deceptive native destinations increment the aggregate and redact credentials in warnings", async () => {
   const p = page({ settings: { enabled: true, mode: "listed" } });
   await settle();
   const href = "https://fixture:sample@BÜCHER.test/private?token=sample";
@@ -277,113 +273,51 @@ test("reports only a canonical host for genuine deceptive native destinations", 
     assert.equal(warning.target, "https://redacted@xn--bcher-kva.test/");
   }
   assert.deepEqual(reports, [
-    { type: "blockedInteraction", deceptiveHost: "xn--bcher-kva.test" },
-    { type: "blockedInteraction", deceptiveHost: "xn--bcher-kva.test" },
+    { type: "blockedInteraction" },
+    { type: "blockedInteraction" },
     { type: "blockedInteraction" }, { type: "blockedInteraction" }
   ]);
 });
 
-test("a trusted click on an embedded official hostname reports only the observed destination host", async () => {
+test("a deceptive hostname counts a trusted interaction without adding a host to the report", async () => {
   const p = page({settings: {enabled: true, mode: "listed"}});
   await settle();
   const link = p.make("a", {href: "https://paypal.com.fixture.test/path?private=value"});
   const click = {isTrusted: true, button: 0, detail: 1};
   assert.ok(p.activate("click", [link], click).stopped);
   assert.deepEqual(p.payloads.filter(x => x.type === "blockedInteraction").map(x => ({...x})), [
-    {type: "blockedInteraction", deceptiveHost: "paypal.com.fixture.test"}
+    {type: "blockedInteraction"}
   ]);
 });
 
-test("cached imported domains only intercept eligible exact-host native same-tab links", async () => {
-  const autoNavigation = { version: 3, hosts: [{ host: "known.test", expiresAt: Date.now() + 60000 }] };
-  const setup = { settings: { enabled: true, mode: "listed" }, autoNavigation };
-  const p = page(setup);
-  const frame = page({ ...setup, iframe: true });
-  await settle();
-  const click = { isTrusted: true, button: 0, detail: 1 };
-  const href = "https://known.test/path";
-  const link = p.make("a", { href });
-  assert.ok(p.activate("click", [link], click).stopped);
-  assert.deepEqual(p.payloads.slice(-2).map(message => ({...message})), [
-    {type: "blockedInteraction"}, {type: "openLinkWarning", target: href}
-  ]);
-  for (const attrs of [{ href: "https://child.known.test/" }, { href, target: "_blank" },
-    { href, target: "namedFrame" }, { href, download: "" }, { href: href + "#section" },
-    { href: "ftp://known.test/" }]) {
-    assert.equal(p.activate("click", [p.make("a", attrs)], click).stopped, false);
+test("legacy projections never turn an imported host into a document rule", async () => {
+  const projection = {version: 3, hosts: [{host: "known.test", expiresAt: Date.now() + 60000}]};
+  for (const context of [{}, {iframe: true}, {incognito: true}]) {
+    const p = page({...context, settings: {enabled: true, mode: "listed"}, autoNavigation: projection});
+    await settle();
+    const link = p.make("a", {href: "https://known.test/path"});
+    for (const event of ["click", "auxclick", "keydown"]) {
+      assert.equal(p.activate(event, [link], {button: event === "auxclick" ? 1 : 0, key: "Enter"}).stopped, false);
+    }
+    assert.deepEqual(p.messages, ["getSettings"]);
+    p.change({blocklist: ["known.test"]});
+    assert.ok(p.activate("click", [link], {button: 0}).stopped);
   }
-  for (const change of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { altKey: true },
-    { isTrusted: false }]) assert.equal(p.activate("click", [link], { ...click, ...change }).stopped, false);
-  assert.equal(p.activate("auxclick", [link], { ...click, button: 1 }).stopped, false);
-  assert.equal(p.activate("click", [p.make("button"), link], click).stopped, false);
-  assert.equal(p.activate("click", [p.make("button", { "data-url": href })], click).stopped, false);
-  assert.equal(frame.activate("click", [frame.make("a", { href })], click).stopped, false);
-  p.document.querySelector = () => p.make("base", { target: "_blank" });
-  assert.equal(p.activate("click", [link], click).stopped, false);
-  link.setAttribute("target", "_self");
-  assert.ok(p.activate("click", [link], click).stopped);
-  p.change({ allowlist: ["known.test"] });
-  assert.equal(p.activate("click", [link], click).stopped, false);
-  p.change({ blocklist: ["known.test"] });
-  assert.ok(p.activate("click", [link], click).stopped);
 });
 
-test("local expiry, feed invalidation and registration epochs prevent stale cache blocks", async () => {
-  const expiresAt = Date.now() + 60000;
-  const hosts = [{ host: "known.test", expiresAt }];
-  const reply = Promise.withResolvers();
-  const p = page({ settings: { enabled: true, mode: "listed" }, initialReply: reply.promise });
-  await settle();
-  const link = p.make("a", { href: "https://known.test/" });
-  const click = () => p.activate("click", [link], { isTrusted: true, button: 0, detail: 1 }).stopped;
-  p.project({ version: 2, hosts: [] });
-  reply.resolve({ ok: true, autoNavigation: { version: 1, hosts } });
-  await settle();
-  assert.equal(click(), false);
-  p.project({ version: 3, hosts });
-  assert.equal(click(), true);
-  p.clock.now = expiresAt;
-  assert.equal(click(), false);
-  const renewed = [{ host: "known.test", expiresAt: expiresAt + 60000 }];
-  p.project({ version: 4, hosts: renewed });
-  p.change({ enabled: false });
-  assert.equal(click(), false);
-  p.project({ version: 5, hosts: [] });
-  p.change({ enabled: true });
-  assert.equal(click(), false);
-  await settle();
-  assert.equal(click(), false);
-  p.project({ version: 6, hosts: renewed });
-  assert.equal(click(), true);
-  p.window.emit("pageshow", { isTrusted: true, persisted: true });
-  assert.equal(click(), false);
-  await settle();
-  assert.equal(click(), true);
-  p.project({ version: 7, hosts: [] });
-  p.project({ version: 6, hosts: renewed });
-  assert.equal(click(), false);
+test("regular and private documents use the same redacted warning request", async () => {
+  for (const incognito of [false, true]) {
+    const p = page({incognito, settings: {enabled: true, mode: "listed"}});
+    await settle();
+    const link = p.make("a", {href: "https://name@known.test/"});
+    assert.ok(p.activate("click", [link], {button: 0}).stopped);
+    assert.deepEqual(p.payloads.slice(-2).map(row => ({...row})), [
+      {type: "blockedInteraction"}, {type: "openLinkWarning", target: "https://redacted@known.test/"}
+    ]);
+  }
 });
 
-test("a cache broadcast never activates early blocking for an unregistered document", async () => {
-  const p = page({ settings: { enabled: true, mode: "listed" } });
-  await settle();
-  p.project({ version: 1, hosts: [{ host: "known.test", expiresAt: Date.now() + 60000 }] });
-  const link = p.make("a", { href: "https://known.test/" });
-  assert.equal(p.activate("click", [link], { isTrusted: true, button: 0 }).stopped, false);
-});
-
-test("private documents neither reuse projected domains nor report deceptive hostnames", async () => {
-  const value = { version: 3, hosts: [{ host: "known.test", expiresAt: Date.now() + 60000 }] };
-  const p = page({ incognito: true, settings: { enabled: true, mode: "listed" }, autoNavigation: value });
-  await settle();
-  p.project({ ...value, version: 4 });
-  const click = { isTrusted: true, button: 0 };
-  assert.equal(p.activate("click", [p.make("a", { href: "https://known.test/" })], click).stopped, false);
-  assert.ok(p.activate("click", [p.make("a", { href: "https://name@known.test/" })], click).stopped);
-  assert.deepEqual(Object.keys(p.payloads.at(-1)), ["type"]);
-});
-
-test("sponsored LinkedIn links stop on keyboard or new-tab activation and report only their host", async () => {
+test("sponsored LinkedIn links stop on keyboard or new-tab activation and count only the interaction", async () => {
   const url = "https://www.linkedin.com/feed/";
   const p = page({ url, settings: { enabled: true, mode: "listed" } });
   await settle();
@@ -391,7 +325,7 @@ test("sponsored LinkedIn links stop on keyboard or new-tab activation and report
   assert.ok(p.activate("keydown", [ad], { key: "Enter", isTrusted: true }).stopped);
   assert.ok(p.activate("click", [ad], { isTrusted: true, button: 0, detail: 0 }).stopped);
   const reports = () => p.payloads.filter(message => message.type === "blockedInteraction");
-  assert.deepEqual(reports().map(m => ({...m})), [{ type: "blockedInteraction", adHost: "www.linkedin.com" }]);
+  assert.deepEqual(reports().map(m => ({...m})), [{ type: "blockedInteraction" }]);
   assert.equal(p.activate("click", [p.make("a", { href: "/jobs/view/1" })]).stopped, false);
   p.change({ allowlist: ["linkedin.com"] });
   assert.equal(p.activate("click", [ad]).stopped, false);
@@ -626,7 +560,6 @@ test("an invalidated extension context retires its page and closed-root guards",
 
     if (idCleared) delete p.chrome.runtime.id;
     p.chrome.dom.openOrClosedShadowRoot = () => { throw new Error("Extension context invalidated."); };
-    p.chrome.storage.local.get = () => { throw new Error("Extension context invalidated."); };
     assert.equal(p.activate("click", [host]).defaultPrevented, false);
     assert.equal(inside().defaultPrevented, false);
     assert.equal(p.activate("click", [link]).defaultPrevented, false);
@@ -653,48 +586,46 @@ test("uses the inherited origin in srcdoc frames independently of their base URL
   assert.equal(p.messages.includes("getSettings"), true);
 });
 
-test("stale asynchronous reads cannot undo a live settings change", async () => {
-  const storageRead = Promise.withResolvers();
+test("an older worker reply cannot undo an authenticated settings notification", async () => {
   const initialReply = Promise.withResolvers();
-  const p = page({ settings: { enabled: false }, storageRead: storageRead.promise,
-    initialReply: initialReply.promise });
-  p.change({ enabled: true, mode: "all" });
-  storageRead.resolve({ enabled: false });
-  initialReply.resolve({ ok: true, settings: { enabled: false } });
+  const p = page({settings: {enabled: false}, initialReply: initialReply.promise});
+  p.change({enabled: true, mode: "all"});
+  initialReply.resolve({ok: true, settings: {enabled: false}});
   await settle();
-  assert.equal(p.activate("click", [p.make("a", { href: "/folder" })]).stopped, true);
-  assert.deepEqual(p.messages, ["getSettings"]);
+  assert.ok(p.activate("click", [p.make("a", {href: "/folder"})]).stopped);
+  assert.equal(p.payloads.filter(m => m.type === "getSettings").length, 2);
 });
 
-test("standby pages leave the worker asleep and restored active pages register again", async () => {
-  const p = page({ settings: { enabled: false } });
-  await settle();
-  assert.deepEqual(p.messages, []);
-  p.change({ enabled: true });
-  assert.deepEqual(p.messages, ["getSettings"]);
-  p.window.emit("pageshow", { isTrusted: false, persisted: true });
-  p.window.emit("pageshow", { isTrusted: true, persisted: false });
+test("document registration reads settings once and rechecks restored active pages", async () => {
+  const p = page({settings: {enabled: false}});
   await settle();
   assert.deepEqual(p.messages, ["getSettings"]);
-  p.window.emit("pageshow", { isTrusted: true, persisted: true });
-  await settle();
+  p.change({enabled: true});
+  p.change({theme: "light"});
   assert.deepEqual(p.messages, ["getSettings", "getSettings"]);
+  p.window.emit("pageshow", {isTrusted: false, persisted: true});
+  p.window.emit("pageshow", {isTrusted: true, persisted: false});
+  await settle();
+  assert.equal(p.messages.length, 2);
+  p.window.emit("pageshow", {isTrusted: true, persisted: true});
+  await settle();
+  assert.equal(p.messages.length, 3);
 });
 
-test("page registration requests settings only when its local read fails", async () => {
-  const normal = page();
+test("settings notifications accept only the extension worker", async () => {
+  const p = page({settings: {enabled: false}});
   await settle();
-  assert.equal(normal.payloads[0].includeSettings, false);
-  const storageRead = Promise.withResolvers();
-  const recovered = page({ storageRead: storageRead.promise });
-  storageRead.reject(new Error("Local storage unavailable"));
-  await settle();
-  assert.equal(recovered.payloads[0].includeSettings, true);
-  const link = recovered.make("a", { href: "https://other.example/" });
-  assert.equal(recovered.activate("click", [link]).defaultPrevented, true);
+  const notification = {type: "refreshDocumentSettings", settings: {enabled: true, mode: "all"}};
+  const link = p.make("a", {href: "/local"});
+  for (const sender of [{id: "other-extension"}, {id: p.chrome.runtime.id, tab: {id: 4}}]) {
+    p.receive(notification, sender);
+    assert.equal(p.activate("click", [link]).stopped, false);
+  }
+  p.receive(notification);
+  assert.equal(p.activate("click", [link]).stopped, true);
 });
 
-test("only trusted activation in a recognized top-level mailbox enables protection", async () => {
+test("only trusted activation in a recognized top-level mailbox opens extension controls", async () => {
   const mail = { settings: { enabled: false }, url: "https://mail.google.com/mail/u/0/" };
   const p = page(mail);
   const frame = page({ ...mail, iframe: true });
@@ -707,12 +638,12 @@ test("only trusted activation in a recognized top-level mailbox enables protecti
   const enable = p.notice().root.children[0].children[1];
   assert.equal(enable.textContent, "Enable");
   enable.emit("click", { isTrusted: false });
-  assert.deepEqual(p.messages, []);
+  assert.deepEqual(p.messages, ["getSettings"]);
   enable.emit("click", { isTrusted: true });
   await settle();
-  assert.ok(p.messages.includes("enableProtection"));
+  assert.deepEqual(p.messages, ["getSettings", "openProtectionControls"]);
   assert.equal(p.notice(), undefined);
-  assert.equal(p.activate("click", [p.make("a", { href: "https://other.example/" })]).stopped, true);
+  assert.equal(p.activate("click", [p.make("a", {href: "https://other.example/"})]).stopped, false);
 });
 
 test("webmail prompt follows settings and dismissal without taking focus", async () => {
@@ -727,4 +658,40 @@ test("webmail prompt follows settings and dismissal without taking focus", async
   p.window.navigation.emit("navigatesuccess");
   assert.equal(p.notice(), undefined);
   assert.equal(p.activate("click", [p.make("a", { href: "//other.example/" })]).stopped, false);
+});
+
+test("the password guard attaches to a newly announced form root before ordinary input", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", blockUnsafePasswords: true}, watchRoots: true});
+  await settle();
+  const host = p.make("div");
+  p.document.documentElement.append(host);
+  const root = host.attachShadow({mode: "closed"});
+  p.document.emit("netwarden:form-root", {relatedTarget: host});
+  const form = p.make("form", {method: "post", action: "https://inbox.example/login"});
+  const field = p.make("input", {name: "account-secret"});
+  field.type = "password";
+  form.controls.push(field);
+  root.append(form);
+  const submit = () => root.emit("submit", {target: form, composedPath: () => [form, root]});
+  assert.equal(root.listeners.get("submit")?.length, 1);
+  assert.equal(submit().defaultPrevented, false);
+  form.setAttribute("method", "get");
+  assert.equal(submit().defaultPrevented, true);
+});
+
+test("final form data protection preserves ordinary fields on a guarded form", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", blockUnsafePasswords: true}});
+  await settle();
+  const form = p.make("form", {action: "/account"});
+  const field = p.make("input", {name: "password"});
+  field.type = "password";
+  form.controls.push(field);
+  for (const [method, protectedField] of [["post", true], ["get", false]]) {
+    form.setAttribute("method", method);
+    p.activate("submit", [form]);
+    const data = new Map([["account", "fixture"], ["password", ""]]);
+    p.window.emit("formdata", {target: form, formData: data});
+    assert.ok(data.has("account"));
+    assert.equal(data.has("password"), protectedField);
+  }
 });

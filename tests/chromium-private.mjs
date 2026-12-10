@@ -1,3 +1,4 @@
+import { checkReceipts, recordReceipt } from "./helpers/fixture-receipts.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -9,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
 
-test("private initiators are scoped to private tabs and disappear on closure", {timeout: 60000}, async () => {
+test("private initiators are scoped to private tabs and disappear on closure", {timeout: 60000}, async t => {
   const extension = fileURLToPath(new URL("../extension", import.meta.url));
   const id = createHash("sha256").update(extension).digest("hex").slice(0, 32)
     .replace(/[0-9a-f]/g, digit => String.fromCharCode(97 + parseInt(digit, 16)));
@@ -18,8 +19,9 @@ test("private initiators are scoped to private tabs and disappear on closure", {
   const regularHost = "regular-intranet";
   const destination = "http://destination.example/leave";
   const hits = [];
+  t.after(() => checkReceipts(hits));
   const server = createServer((request, response) => {
-    hits.push(request.headers.host + request.url);
+    recordReceipt(hits, request.headers.host + request.url);
     response.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
     response.end('<!doctype html><title>Local fixture</title><div data-ad-slot="sample">Ad</div>' +
       '<button id="leave">Visit another site</button><script>leave.onclick = () => location.assign("' + destination + '")</script>');

@@ -1,6 +1,7 @@
+import { checkReceipts, recordReceipt } from "./helpers/fixture-receipts.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -8,16 +9,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
-import { registerPackage } from "./helpers/packed-profile.mjs";
+import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousFile = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.16.crx");
-const currentFile = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.17.crx");
+const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
+
+function verifySignature(file, directory) {
+  const result = spawnSync(process.env.CHROMIUM || "chromium-browser",
+    ["--headless=new", "--no-first-run", "--disable-background-networking", "--user-data-dir=" + directory,
+      "--validate-crx=" + file], {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000});
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, "Chromium failed to validate the CRX");
+  assert.ok([result.stdout, result.stderr].some(text => text.split(/\r?\n/).includes("ValidateCrx Success")),
+    "Chromium rejected the CRX signature");
+}
 
 function packageVersion(file) {
   return execFileSync("python3", ["-c",
-    "import json, sys, zipfile; print(json.loads(zipfile.ZipFile(sys.argv[1]).read('manifest.json'))['version'])",
+    `import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    manifest = archive.getinfo("manifest.json")
+    if manifest.file_size > 64 * 1024:
+        raise ValueError("Unexpected manifest size")
+    with archive.open(manifest) as stream:
+        raw = stream.read(64 * 1024 + 1)
+    if len(raw) != manifest.file_size:
+        raise ValueError("Invalid manifest size")
+    print(json.loads(raw)["version"])`,
     file], {encoding: "utf8"}).trim();
 }
 
@@ -36,6 +56,12 @@ async function workerVersion(browser, extensionUrl) {
 
 test("a signed Chromium update preserves filter modes, configured protection, imported sources and original cache expiry", {timeout: 180000}, async t => {
   const temp = await mkdtemp(join(tmpdir(), "netwarden-update-"));
+  t.after(() => rm(temp, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}));
+  const previousFile = join(temp, "previous.crx"), currentFile = join(temp, "current.crx");
+  const previousId = await inspectPackage(previousInput, previousFile);
+  const currentId = await inspectPackage(currentInput, currentFile);
+  assert.equal(currentId, previousId, "The candidate must use the previous package identity");
+  for (const file of [previousFile, currentFile]) verifySignature(file, join(temp, "validation"));
   const profile = join(temp, "profile");
   const previous = packageVersion(previousFile);
   const current = packageVersion(currentFile);
@@ -55,9 +81,10 @@ test("a signed Chromium update preserves filter modes, configured protection, im
   const hosts = ["update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
     "second-feed.test", "safe.second-feed.test", "manual.test", "path-feed.test", "ads.doubleclick.net"];
   const hits = [];
+  t.after(() => checkReceipts(hits));
   let browser;
   const server = createServer((request, response) => {
-    hits.push("http://" + request.headers.host + request.url);
+    recordReceipt(hits, "http://" + request.headers.host + request.url);
     response.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
     response.end("<!doctype html><title>Local signed update fixture</title><p>Ready</p>");
   });
@@ -196,6 +223,5 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     await browser?.close();
     server.closeAllConnections();
     if (server.listening) await new Promise(resolve => server.close(resolve));
-    await rm(temp, {recursive: true, force: true, maxRetries: 3, retryDelay: 100});
   }
 });

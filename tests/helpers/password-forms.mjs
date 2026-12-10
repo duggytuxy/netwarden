@@ -1,3 +1,4 @@
+import { checkReceipts, recordReceipt } from "./fixture-receipts.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -7,7 +8,7 @@ export async function testPasswordForms(open, set, site, settings) {
   const { settings: before } = await settings();
   const httpHits = [];
   const server = createServer((request, response) => {
-    httpHits.push({ method: request.method, path: request.url.split("?")[0] });
+    recordReceipt(httpHits, { method: request.method, path: request.url.split("?")[0] });
     response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
     response.end("<!doctype html><title>Local form fixture</title><body></body>");
   });
@@ -100,10 +101,44 @@ export async function testPasswordForms(open, set, site, settings) {
     await attempt("disabled-check", http, "post", false);
     assert.ok(httpHits.some(hit => hit.method === "POST" && hit.path === "/form-check/disabled-check"));
     for (const [origin, path] of denied) assert.equal(seen(origin, path), false, path);
+    await set({enabled: true, blockUnsafePasswords: true});
+    await tab.evaluate(`(() => {
+      document.open();
+      document.write('<!doctype html><title>Updated form</title><form><input type="password" name="sample"></form>');
+      document.close();
+      document.forms[0].addEventListener("submit", event => {
+        document.documentElement.dataset.guarded = String(event.defaultPrevented);
+        event.preventDefault();
+      });
+    })()`);
+    await tab.evaluate("document.forms[0].requestSubmit()");
+    assert.equal(await tab.evaluate("document.documentElement.dataset.guarded"), "true",
+      "The protected document must retain its guard after replacement");
+    for (const mode of ["open", "closed"]) {
+      // Disallow navigation in every fixture listener, including the safe control.
+      const checks = await tab.evaluate(`(() => {
+        const sample = document.createElement('section');
+        document.body.append(sample);
+        const root = sample.attachShadow({mode:${JSON.stringify(mode)}});
+        const form = document.createElement('form');
+        form.innerHTML = '<input name="sample" type="password">';
+        root.append(form);
+        form.method = 'post';
+        const results = [];
+        form.addEventListener('submit', event => { results.push(event.defaultPrevented); event.preventDefault(); });
+        form.action = ${JSON.stringify(http + "/empty-probe")};
+        form.requestSubmit();
+        form.action = ${JSON.stringify(https + "/empty-probe")};
+        form.requestSubmit();
+        return results;
+      })()`);
+      assert.deepEqual(checks, [true, false], "First local submission and secure control in " + mode + " root");
+    }
   } finally {
     await tab?.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    checkReceipts(httpHits);
     await set({ enabled: before.enabled, mode: before.mode, blockUnsafePasswords: before.blockUnsafePasswords,
       allowlist: before.allowlist, blocklist: before.blocklist });
   }

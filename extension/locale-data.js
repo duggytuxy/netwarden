@@ -5,7 +5,7 @@ globalThis.NetwardenPageMessages = {
   en: {
     blockedTab: "Blocked in this tab",
     webmailTitle: "Protect links in your inbox?",
-    webmailMessage: "Apply your link rules here and on other websites you visit.",
+    webmailMessage: "Apply your link rules here and on other websites you visit. Confirm in the NETwarden tab.",
     enable: "Enable",
     dismiss: "Dismiss",
     unsafePasswordTitle: "Password form blocked",
@@ -17,7 +17,7 @@ globalThis.NetwardenPageMessages = {
   fr: {
     blockedTab: "Blocages dans cet onglet",
     webmailTitle: "Protéger les liens de votre messagerie ?",
-    webmailMessage: "Appliquez vos règles aux liens de votre messagerie et des autres sites que vous consultez.",
+    webmailMessage: "Appliquez vos règles aux liens de votre messagerie et des autres sites que vous consultez. Confirmez dans l’onglet NETwarden.",
     enable: "Activer",
     dismiss: "Fermer",
     unsafePasswordTitle: "Envoi du mot de passe bloqué",
@@ -29,7 +29,7 @@ globalThis.NetwardenPageMessages = {
   it: {
     blockedTab: "Blocchi in questa scheda",
     webmailTitle: "Proteggere i link nella posta?",
-    webmailMessage: "Applica le tue regole ai link della posta e degli altri siti che visiti.",
+    webmailMessage: "Applica le tue regole ai link della posta e degli altri siti che visiti. Conferma nella scheda NETwarden.",
     enable: "Attiva",
     dismiss: "Chiudi",
     unsafePasswordTitle: "Invio della password bloccato",
@@ -41,7 +41,7 @@ globalThis.NetwardenPageMessages = {
   es: {
     blockedTab: "Bloqueos en esta pestaña",
     webmailTitle: "¿Proteger los enlaces de tu correo?",
-    webmailMessage: "Aplica tus reglas a los enlaces de tu correo y de los demás sitios que visites.",
+    webmailMessage: "Aplica tus reglas a los enlaces de tu correo y de los demás sitios que visites. Confirma en la pestaña NETwarden.",
     enable: "Activar",
     dismiss: "Cerrar",
     unsafePasswordTitle: "Envío de contraseña bloqueado",
@@ -53,7 +53,7 @@ globalThis.NetwardenPageMessages = {
   pl: {
     blockedTab: "Blokady w tej karcie",
     webmailTitle: "Włączyć ochronę linków w skrzynce pocztowej?",
-    webmailMessage: "Twoje reguły dotyczące linków będą działać tutaj i w innych odwiedzanych witrynach.",
+    webmailMessage: "Twoje reguły dotyczące linków będą działać tutaj i w innych odwiedzanych witrynach. Potwierdź na karcie NETwarden.",
     enable: "Włącz",
     dismiss: "Zamknij",
     unsafePasswordTitle: "Zablokowano przesłanie hasła",
@@ -65,7 +65,7 @@ globalThis.NetwardenPageMessages = {
   de: {
     blockedTab: "In diesem Tab blockiert",
     webmailTitle: "Links im Posteingang schützen?",
-    webmailMessage: "Ihre Linkregeln gelten dann hier und auf anderen Websites, die Sie besuchen.",
+    webmailMessage: "Ihre Linkregeln gelten dann hier und auf anderen Websites, die Sie besuchen. Bestätigen Sie dies im NETwarden-Tab.",
     enable: "Aktivieren",
     dismiss: "Schließen",
     unsafePasswordTitle: "Passwortübertragung blockiert",
@@ -77,7 +77,7 @@ globalThis.NetwardenPageMessages = {
   nl: {
     blockedTab: "Blokkades op dit tabblad",
     webmailTitle: "Links in je inbox beveiligen?",
-    webmailMessage: "Pas je linkregels toe in je inbox en op andere websites die je bezoekt.",
+    webmailMessage: "Pas je linkregels toe in je inbox en op andere websites die je bezoekt. Bevestig dit op het tabblad van NETwarden.",
     enable: "Inschakelen",
     dismiss: "Sluiten",
     unsafePasswordTitle: "Versturen van wachtwoord geblokkeerd",
@@ -89,7 +89,7 @@ globalThis.NetwardenPageMessages = {
   pt: {
     blockedTab: "Bloqueios neste separador",
     webmailTitle: "Proteger as ligações da sua caixa de entrada?",
-    webmailMessage: "Aplique as suas regras às ligações da caixa de entrada e dos outros sites que visita.",
+    webmailMessage: "Aplique as suas regras às ligações da caixa de entrada e dos outros sites que visita. Confirme no separador do NETwarden.",
     enable: "Ativar",
     dismiss: "Fechar",
     unsafePasswordTitle: "Envio de palavra-passe bloqueado",

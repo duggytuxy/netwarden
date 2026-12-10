@@ -162,6 +162,7 @@ test("private options allow saved copies and removal while blocking subscription
   const item = {name: "copy.txt", blocked: 1, exceptions: 0, urls: 0, skipped: 0};
   const sendMessage = async payload => {
     requests.push(payload);
+    if (payload.type === "beginImport") return {ok: true, token: "local-copy"};
     return {ok: true, subscriptionsAllowed: false, lists: payload.type === "removeList" ? [] : [item]};
   };
   const source = find("list-source");
@@ -188,7 +189,7 @@ test("private options allow saved copies and removal while blocking subscription
   source.value = "file";
   await submit();
   assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1))),
-    {type: "importList", name: "copy.txt", text: "blocked.test", fileImport: true});
+    {type: "importList", name: "copy.txt", text: "blocked.test", fileImport: true, importToken: "local-copy"});
   await actions[0].listeners.click();
   assert.equal(requests.at(-1).type, "removeList");
   assert.deepEqual(calls, []);

@@ -60,20 +60,36 @@ export async function testEmbeddedException(open, set) {
       frame.id = "player-frame";
       frame.allow = "autoplay";
       frame.src = ${JSON.stringify(embedOrigin + embedPath)};
-      window.addEventListener('message', event => {
-        if (event.origin === ${JSON.stringify(embedOrigin)} && event.source === frame.contentWindow) {
-          window.playerState = event.data;
-        }
-      });
-      document.body.append(frame);
+      const slot = document.createElement('ins');
+      slot.id = 'publisher-slot';
+      slot.className = 'adsbygoogle';
+      slot.textContent = 'Local sponsored slot';
+      document.body.append(slot, frame);
     })()`);
-    const visible = expected => until("embedded creative visibility " + expected, () => page.evaluate(
-      `document.getElementById('player-frame').contentWindow.postMessage('probe', ${JSON.stringify(embedOrigin)});
-       window.playerState?.playing && window.playerState.creative === ${expected}`));
+    const visible = expected => until("embedded creative visibility " + expected, () => page.evaluate(`new Promise(resolve => {
+      const frame = document.getElementById('player-frame');
+      const origin = ${JSON.stringify(embedOrigin)};
+      const timeout = setTimeout(() => { removeEventListener('message', reply); resolve(false); }, 200);
+      function reply(event) {
+        if (event.origin !== origin || event.source !== frame.contentWindow) return;
+        clearTimeout(timeout);
+        removeEventListener('message', reply);
+        resolve(event.data?.playing && event.data.creative === ${expected});
+      }
+      addEventListener('message', reply);
+      frame.contentWindow.postMessage('probe', origin);
+    })`));
+    const publisherSlot = expected => until("publisher slot visibility " + expected, () => page.evaluate(
+      "!!document.getElementById('publisher-slot').getClientRects().length === " + expected));
+    await publisherSlot(false);
     await visible(false);
     await set({allowlist: ["destination.test"]});
+    await publisherSlot(true);
+    await visible(false);
+    await set({allowlist: ["destination.test", "player.vimeo.com"]});
     await visible(true);
     await set({allowlist: []});
+    await publisherSlot(false);
     await visible(false);
   } finally { await page.close(); }
 }

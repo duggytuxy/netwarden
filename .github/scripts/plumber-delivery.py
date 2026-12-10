@@ -7,22 +7,26 @@ import re
 import sys
 
 
-folder = Path("plumber-evidence")
+folder = Path(os.environ["PLUMBER_EVIDENCE_DIR"])
 status = int(sys.argv[1])
+transfer = int(sys.argv[3])
 sha = os.environ["GITHUB_SHA"]
 payload = json.loads((folder / "agent-payload.json").read_bytes())
 if payload.get("headCommitSha") != sha:
     raise SystemExit("The Agent payload does not match the workflow commit.")
 
 receipt = {"httpStatus": status, "commit": sha, "ref": os.environ["GITHUB_REF"],
-           "accepted": 200 <= status < 300}
-if not receipt["accepted"]:
+           "accepted": transfer == 0 and 200 <= status < 300}
+reply = {}
+if transfer:
+    receipt["error"] = "response_too_large" if transfer == 63 else "transport_error"
+elif not receipt["accepted"]:
     with Path(sys.argv[2]).open("rb") as stream:
         body = stream.read(8192)
     try:
         reply = json.loads(body)
     except (ValueError, UnicodeError):
-        reply = {}
+        pass
     if isinstance(reply, dict):
         for field in ("error", "detail", "message", "reason"):
             value = reply.get(field)

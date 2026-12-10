@@ -1,3 +1,4 @@
+import { recordReceipt } from "./fixture-receipts.mjs";
 import assert from "node:assert/strict";
 import { until } from "./chromium.mjs";
 
@@ -12,20 +13,38 @@ export function httpsSubscriptions() {
     [second, {etag: '"second"', body: "other-hourly.example\n"}]
   ]);
   const requests = [];
+  const probeUrl = "https://destination.test/download-control.txt";
+  let probe;
+  function finishProbe() {
+    if (!probe) return;
+    probe.writeHead(200, {"content-type": "text/plain", "cache-control": "no-store"});
+    probe.end("disabled-fixture.example\n");
+    probe = undefined;
+  }
   function respond(req, res) {
     const url = "https://" + req.headers.host + req.url;
+    if (url === probeUrl && req.method === "GET") {
+      if (probe) res.writeHead(409).end();
+      else {
+        probe = res;
+        res.on("close", () => { if (probe === res) probe = undefined; });
+      }
+      return true;
+    }
     const feed = feeds.get(url);
     if (!feed) return false;
     const headers = {"content-type": "text/plain", "cache-control": "no-store", etag: feed.etag,
       "last-modified": modified, "access-control-allow-origin": "*", "access-control-expose-headers": "etag,last-modified",
       "access-control-allow-headers": "if-none-match,if-modified-since"};
     const status = req.headers["if-none-match"] === feed.etag ? 304 : 200;
-    if (req.method === "GET") requests.push({url, status, headers: req.headers});
+    if (req.method === "GET") recordReceipt(requests, {url, status, headers: {
+      "if-none-match": req.headers["if-none-match"], "if-modified-since": req.headers["if-modified-since"],
+      cookie: req.headers.cookie === undefined ? undefined : true, referer: req.headers.referer === undefined ? undefined : true}});
     res.writeHead(req.method === "OPTIONS" ? 204 : status, headers);
     res.end(req.method === "GET" && status === 200 ? feed.body : undefined);
     return true;
   }
-  return {respond, requests, change(body, etag) { feeds.set(first, {body, etag}); }};
+  return {respond, requests, probeUrl, probePending: () => !!probe, finishProbe, change(body, etag) { feeds.set(first, {body, etag}); }};
 }
 
 export async function testHttpsRefresh(options, site, set, open) {
@@ -76,19 +95,19 @@ export async function testHttpsRefresh(options, site, set, open) {
     const hitCount = () => site.hits.filter(hit => hit.host === "first-load.example" && hit.path === "/hourly-probe").length;
     const probeRequest = () => probe.evaluate(`fetch("https://first-load.example/hourly-probe",
       {mode:"no-cors",cache:"no-store"}).then(() => true, () => false)`);
-    // Reconnect a custom source whose older version saved its display name only.
+    // An offline snapshot with the same label retains its own rules and identity.
     assert.equal((await message({type: "importList", name, text: "legacy.example\n"})).ok, true);
     await importUrl(first);
     await importUrl(second);
     await importUrl(second);
     const info = await listInfo();
-    assert.deepEqual(info.lists.map(l => l.name), [name, name + " (2)"]);
+    assert.deepEqual(info.lists.map(l => l.name).sort(), [name, name + " (2)", name + " (3)"]);
     assert.doesNotMatch(JSON.stringify(info), /edition/);
     assert.doesNotMatch(await options.evaluate("document.getElementById('imported-lists').innerText"), /edition/);
     const initial = await state(first);
     const originalSecond = await state(second);
-    assert.equal(initial.entry.summary.name, name);
-    assert.equal(originalSecond.entry.summary.name, name + " (2)");
+    assert.equal(initial.entry.summary.name, name + " (2)");
+    assert.equal(originalSecond.entry.summary.name, name + " (3)");
     assert.equal(initial.entry.source.validators.etag, '"first"');
     assert.deepEqual(initial.rules.flatMap(r => r.condition.requestDomains), ["old-hourly.example"]);
     const scheduled = await until("hourly list alarm", alarm);
@@ -132,14 +151,15 @@ export async function testHttpsRefresh(options, site, set, open) {
     assert.equal(hitCount(), received);
     assert.deepEqual((await state(second)).entry, originalSecond.entry);
     assert.equal(subscription.requests.filter(r => r.url === second).length, 2);
-    await remove(name);
+    await remove(name + " (2)");
     assert.equal(await state(first), null);
     assert.equal(await probeRequest(), true);
     assert.equal(hitCount(), received + 1);
     // Removing the base name must not rename the other subscription on re-import.
     await importUrl(second);
-    assert.deepEqual((await listInfo()).lists.map(l => l.name), [name + " (2)"]);
-    await remove(name + " (2)");
+    assert.deepEqual((await listInfo()).lists.map(l => l.name).sort(), [name, name + " (3)"]);
+    await remove(name + " (3)");
+    await remove(name);
     await until("removed subscriptions cancel the hourly alarm", async () => !await alarm());
   } finally {
     await probe?.close();

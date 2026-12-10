@@ -37,10 +37,15 @@ globalThis.NetwardenImportRules = (() => {
       chunks[index].domains.push(host);
     }
     // A feed's exceptions belong only to chunks with a matching blocked ancestor.
+    let exclusionCount = 0, exclusionBytes = 0;
     for (const host of exceptions) {
       for (const suffix of suffixes(host)) {
         const index = positions.get(suffix);
-        if (index !== undefined) chunks[index].exclusions.add(host);
+        if (index === undefined || chunks[index].exclusions.has(host)) continue;
+        exclusionCount++;
+        exclusionBytes += host.length + 3;
+        if (exclusionCount > 1_000_000 || exclusionBytes > 32 * 1024 * 1024) throw new Error("ruleLimit");
+        chunks[index].exclusions.add(host);
       }
     }
     const rules = [];
@@ -63,5 +68,18 @@ globalThis.NetwardenImportRules = (() => {
     return rules;
   }
 
-  return Object.freeze({ compile, coversDomain, methods });
+  function summary(name, rules, skipped) {
+    let blocked = 0, urls = 0;
+    const exclusions = new Set();
+    for (const {condition} of rules) {
+      if (condition.urlFilter) urls++;
+      else {
+        blocked += condition.requestDomains.length;
+        for (const host of condition.excludedRequestDomains || []) exclusions.add(host);
+      }
+    }
+    return {name, blocked, exceptions: exclusions.size, urls, skipped};
+  }
+
+  return Object.freeze({ compile, coversDomain, methods, summary });
 })();

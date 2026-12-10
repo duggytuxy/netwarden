@@ -202,7 +202,19 @@ globalThis.NetwardenRequestMatcher = (() => {
     // DNR treats trailing DNS dots differently across URL and domain conditions.
     // Leave those uncommon errors unattributed.
     const host = url.hostname;
-    if (host.endsWith(".") || initiator.endsWith(".")) return null;
+    if (host.endsWith(".")) return null;
+    if (initiator.endsWith(".")) {
+      const normalized = new URL(details.initiator);
+      normalized.hostname = initiator.replace(/\.+$/, "");
+      const normalizedId = await matchHost(details, url, normalized.hostname, current, readFeeds);
+      const literalId = await matchHost(details, url, initiator, current, readFeeds);
+      return normalizedId === literalId ? literalId : null;
+    }
+    return matchHost(details, url, initiator, current, readFeeds);
+  }
+
+  async function matchHost(details, url, initiator, current, readFeeds) {
+    const host = url.hostname;
     // The core rules and imported sources share the same DNS suffixes for this request.
     const requestSuffixes = hostSuffixes(host);
     const initiatorSuffixes = hostSuffixes(initiator);

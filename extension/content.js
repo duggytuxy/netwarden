@@ -11,6 +11,11 @@
   const attribute = Function.prototype.call.bind(Element.prototype.getAttribute);
   const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get;
   const observedRoots = new WeakSet();
+  const submitting = new WeakMap();
+  let shadowDiscovery;
+  let scannedRoots;
+  let observedDocumentRoot = document.documentElement;
+  let rootChanges;
   const activationByEvent = new WeakMap();
   const activationEvents = ["click", "auxclick", "keydown", "contextmenu", "dragstart", "submit"];
   const bases = document.getElementsByTagName("base");
@@ -28,12 +33,6 @@
   let noticeTimer;
   let noticeSheet;
   let latestActivation;
-  let registered = false;
-  let registrationEpoch = 0;
-  let projectionVersion = -1;
-  let importedHosts = new Map();
-  let catalogVersion = 0;
-
   function sourceURL() {
     if (location.protocol === "http:" || location.protocol === "https:") return location;
     // For inherited frames, a page-controlled <base> must never determine the source origin.
@@ -43,8 +42,9 @@
   function retireDocument() {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
+    rootChanges?.disconnect();
+    shadowDiscovery?.disconnect();
     revision++;
-    clearProjection();
     latestActivation = undefined;
     closeNotice();
     cosmetic.apply({ enabled: false }, sourceURL());
@@ -59,17 +59,12 @@
     return false;
   }
 
-  function canReceiveProjection() {
-    return window === window.top && !chrome.extension?.inIncognitoContext &&
-      globalThis.origin === location.origin && ["http:", "https:"].includes(location.protocol);
-  }
-
-  function isSameTabLink(node, event, url, forWarning = false) {
+  function isSameTabLink(node, event, url) {
     const followsLink = (event.type === "click" && event.button === 0) ||
-      (forWarning && event.type === "keydown" && event.key === "Enter" && !event.repeat);
+      (event.type === "keydown" && event.key === "Enter" && !event.repeat);
     if (!followsLink || !event.isTrusted || event.defaultPrevented ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        attribute(node, "download") !== null || (!forWarning && url.hash)) return false;
+        attribute(node, "download") !== null) return false;
     const path = event.composedPath();
     for (const child of path) {
       if (child === node) break;
@@ -90,32 +85,21 @@
     return false;
   }
 
-  function blockedDestination(raw, base, nativeControl, event, submittedMethod) {
+  function blockedDestination(raw, base, nativeControl, submittedMethod) {
     if (raw === null) return;
     let target;
     try {
       target = new URL(raw, base);
     } catch { /* Let the policy handle an invalid destination. */ }
     const decision = policy.evaluate(settings, sourceURL(), target ?? raw, hostRules);
-    if (decision.blocked) {
-      if (decision.reason === "siteAd" && target && !chrome.extension?.inIncognitoContext) {
-        decision.adHost = target.hostname;
-      }
-      if (decision.reason === "deceptive" && nativeControl && target && !chrome.extension?.inIncognitoContext) {
-        decision.deceptiveHost = policy.normalizeHost(target.hostname);
-      }
-      return decision;
-    }
+    if (decision.blocked) return decision;
     if (submittedMethod) {
       if (settings.blockUnsafePasswords && decision.reason !== "allowlist" &&
           (target?.protocol === "http:" || (target?.protocol === "https:" && submittedMethod !== "post")) &&
           sendsPassword(nativeControl)) return { reason: "unsafePassword" };
       return;
     }
-    if (!importedHosts.size || !registered || !nativeControl || !event || !target || decision.reason === "allowlist" ||
-        !["http:", "https:"].includes(target.protocol)) return;
-    const expiresAt = importedHosts.get(target.hostname.replace(/\.$/, ""));
-    if (expiresAt > Date.now() && isSameTabLink(nativeControl, event, target)) return { reason: "imported" };
+
   }
 
   function blocksForm(form, submitter, submitting = false, programmatic = false) {
@@ -126,7 +110,7 @@
     const href = action || location.href;
     if (programmatic && (!settings.blockUnsafePasswords || !sendsPassword(form)) &&
         nativeSyntheticTarget(form, href, true, submitter && attribute(submitter, "formtarget"))) return false;
-    return blockedDestination(href, document.baseURI, form, null, submitting ? method || "get" : undefined);
+    return blockedDestination(href, document.baseURI, form, submitting ? method || "get" : undefined);
   }
 
   function nativeSyntheticTarget(node, href, native, targetOverride) {
@@ -179,14 +163,12 @@
       if (!event.isTrusted && href !== null && nativeSyntheticTarget(node, href, true)) return false;
       const native = node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
         htmlHref !== null && attribute(node, "download") === null;
-      const block = href !== null && blockedDestination(href, node.baseURI, native ? node : null, event);
+      const block = href !== null && blockedDestination(href, node.baseURI, native ? node : null);
       if (block) {
-        const checkLists = catalogVersion > 0 && (block.reason === "external" || block.reason === "all");
-        if (native && window === window.top && !chrome.extension?.inIncognitoContext &&
-            (block.reason === "deceptive" || block.reason === "imported" || checkLists)) {
+        if (native && window === window.top && block.reason === "deceptive") {
           try {
             const target = new URL(href, node.baseURI);
-            if ((target.protocol === "http:" || target.protocol === "https:") && isSameTabLink(node, event, target, true)) {
+            if ((target.protocol === "http:" || target.protocol === "https:") && isSameTabLink(node, event, target)) {
               // Credentialed addresses cannot be replayed or imported as exact URL rules.
               block.warningTarget = target.username || target.password
                 ? target.protocol + "//redacted@" + target.host + "/" : target.href;
@@ -196,11 +178,10 @@
         return block;
       }
     }
-    if (button || role === "link") {
+    if (event.isTrusted && (button || role === "link")) {
       for (const name of ["href", "data-href", "data-url"]) {
         const href = attribute(node, name);
         if (href === null) continue;
-        if (!event.isTrusted && nativeSyntheticTarget(node, href, false)) continue;
         const block = blockedDestination(href, node.baseURI);
         if (block) return block;
       }
@@ -214,10 +195,66 @@
   function observeShadow(root) {
     if (!(root instanceof ShadowRoot) || observedRoots.has(root)) return;
     observedRoots.add(root);
+    root.addEventListener("formdata", protectFormData, capture);
+    root.addEventListener("netwarden:form-root", newShadowRoot, capture);
+    shadowDiscovery?.observe(root, {childList: true, subtree: true});
     // Non-composed submissions stay inside a shadow root. A closed root also hides its inner
     // path until event dispatch reaches that root's own capturing listener.
     for (const type of root.mode === "open" ? ["submit"] : activationEvents) {
       root.addEventListener(type, guard, capture);
+    }
+  }
+
+  function discoverTree(node) {
+    if (!(node instanceof Element)) return;
+    discoverRoot(node);
+    for (const child of node.querySelectorAll("*")) discoverRoot(child);
+  }
+
+  function discoverRoot(host) {
+    const root = chrome.dom?.openOrClosedShadowRoot?.(host) || host.shadowRoot;
+    if (!root || scannedRoots.has(root)) return;
+    scannedRoots.add(root);
+    observeShadow(root);
+    // An earlier click may already have registered this root while discovery was off.
+    shadowDiscovery.observe(root, {childList: true, subtree: true});
+    for (const child of root.children) discoverTree(child);
+  }
+
+  function newShadowRoot(event) {
+    if (!shadowDiscovery) return;
+    const host = event.target instanceof Element ? event.target : event.relatedTarget;
+    if (host instanceof Element && host.ownerDocument === document) discoverRoot(host);
+  }
+
+  function watchPasswordRoots() {
+    if (!settings.enabled || !settings.blockUnsafePasswords) {
+      shadowDiscovery?.disconnect();
+      shadowDiscovery = undefined;
+      scannedRoots = undefined;
+      return;
+    }
+    if (shadowDiscovery || typeof MutationObserver === "undefined") return;
+    scannedRoots = new WeakSet();
+    shadowDiscovery = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) discoverTree(node);
+    });
+    shadowDiscovery.observe(document, {childList: true, subtree: true});
+    discoverTree(document.documentElement);
+  }
+
+  function protectFormData(event) {
+    const form = event.target;
+    if (!settings.enabled || !settings.blockUnsafePasswords || !event.isTrusted ||
+        !(form instanceof HTMLFormElement) || !submitting.has(form)) return;
+    const submitter = submitting.get(form);
+    submitting.delete(form);
+    if (blocksForm(form, submitter, true)?.reason !== "unsafePassword") return;
+    for (const control of formElements.call(form)) {
+      if (control instanceof HTMLInputElement && control.type === "password") {
+        const name = attribute(control, "name");
+        if (name) event.formData.delete(name);
+      }
     }
   }
 
@@ -260,14 +297,11 @@
     return activation;
   }
 
-  async function reportBlock(activation, block) {
+  async function reportBlock(activation) {
     if (!activation || activation.counted) return;
     activation.counted = true;
     try {
-      const message = { type: "blockedInteraction" };
-      if (block.deceptiveHost) message.deceptiveHost = block.deceptiveHost;
-      if (block.adHost) message.adHost = block.adHost;
-      await chrome.runtime.sendMessage(message);
+      await chrome.runtime.sendMessage({type: "blockedInteraction"});
     } catch { /* A tab may outlive its extension context. */ }
   }
 
@@ -298,6 +332,11 @@
     }
     const activation = userActivation(event, path);
     const submission = event.type === "submit";
+    if (submission && settings.blockUnsafePasswords && event.target instanceof HTMLFormElement && sendsPassword(event.target)) {
+      const form = event.target;
+      submitting.set(form, event.submitter || null);
+      setTimeout(() => submitting.delete(form), 0);
+    }
     let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter, true, !activation);
     for (const node of path) {
       if (node instanceof ShadowRoot) observeShadow(node);
@@ -310,7 +349,7 @@
       // JavaScript sign-in handlers can still process the submit event themselves.
       const password = blocked.reason === "unsafePassword";
       if (!password) event.stopImmediatePropagation();
-      if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation, blocked);
+      if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation);
       if (!alreadyCanceled && event.defaultPrevented && blocked.warningTarget) {
         // The worker checks its own rules before replacing this top-level document.
         chrome.runtime.sendMessage({type: "openLinkWarning", target: blocked.warningTarget}).catch(() => {});
@@ -389,9 +428,9 @@
         enable.disabled = true;
         const before = revision;
         try {
-          const response = await chrome.runtime.sendMessage({ type: "enableProtection" });
+          const response = await chrome.runtime.sendMessage({ type: "openProtectionControls" });
           if (!response?.ok) throw new Error("Activation failed");
-          if (revision === before && hasLiveContext()) applySettings(response.settings);
+          if (revision === before && hasLiveContext()) closeNotice();
         } catch {
           if (hasLiveContext()) body.textContent = t("updateError");
         } finally {
@@ -429,129 +468,96 @@
     if (!shouldShow && notice?.getAttribute("data-netwarden-notice") === "webmail") closeNotice();
   }
 
-  function clearProjection() {
-    registered = false;
-    registrationEpoch++;
-    importedHosts.clear();
-    catalogVersion = 0;
-  }
-
-  function acceptProjection(value) {
-    if (!value || !Number.isSafeInteger(value.version) || value.version < 0 ||
-        !Array.isArray(value.hosts) || value.hosts.length > 256) return false;
-    if (value.version >= projectionVersion) {
-      const current = new Map();
-      const now = Date.now();
-      for (const entry of value.hosts) {
-        if (typeof entry?.host === "string" && entry.host === policy.normalizeHost(entry.host) &&
-            Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > now &&
-            entry.expiresAt <= now + 24 * 60 * 60 * 1000) {
-          current.set(entry.host, entry.expiresAt);
-        }
-      }
-      importedHosts = current;
-      projectionVersion = value.version;
-      catalogVersion = value.catalogVersion || 0;
-    }
-    return true;
-  }
-
   function applySettings(value) {
     const previous = settings;
     settings = policy.normalizeSettings(value);
     hostRules = settings.enabled ? policy.compileHostRules(settings) : undefined;
     ready = true;
+    watchPasswordRoots();
     cosmetic.apply(settings, sourceURL(), hostRules);
     if (settings.language !== previous.language || settings.enabled !== previous.enabled) closeNotice();
     if (!settings.enabled) {
       latestActivation = undefined;
-      if (previous.enabled) clearProjection();
     }
     if (settings.theme !== previous.theme) noticeCard?.setAttribute("data-theme", settings.theme);
     refreshMailNotice();
   }
 
-  async function registerDocument(recoverSettings = false) {
-    if (!hasLiveContext()) return;
-    const before = revision;
-    const epoch = registrationEpoch;
-    // Register the frame's browser-authenticated initiator with the native navigation rules.
-    try {
-      const response = await chrome.runtime.sendMessage({ type: "getSettings", includeSettings: recoverSettings });
-      if (!hasLiveContext()) return;
-      if (recoverSettings && response?.ok && revision === before) applySettings(response.settings);
-      if (response?.ok && settings.enabled && epoch === registrationEpoch && canReceiveProjection()) {
-        registered = acceptProjection(response.autoNavigation);
-        if (registered && response.autoNavigation.version < projectionVersion) {
-          // A storage update raced registration. Read its snapshot only after the
-          // worker confirmed this document can participate in native filtering.
-          const current = await chrome.storage.local.get("autoNavigation");
-          if (registered && epoch === registrationEpoch) acceptProjection(current.autoNavigation);
-        }
-      }
-    } catch { /* The worker or the extension may have stopped. */ }
+  function settingsMessage(options) {
+    // Opaque sandboxed frames can read preferences, but have no authenticated network initiator.
+    return {type: globalThis.origin === "null" ? "getOpaqueSettings" : "getSettings", ...options};
   }
 
   async function loadSettings() {
     if (!hasLiveContext()) return;
     const before = revision;
     try {
-      const { settings: value } = await chrome.storage.local.get("settings");
-      if (revision !== before || !hasLiveContext()) return;
-      applySettings(value);
-      if (settings.enabled) registerDocument();
-    } catch {
-      if (revision === before) registerDocument(true);
-    }
+      const response = await chrome.runtime.sendMessage(settingsMessage({hadPasswordGuard: settings.enabled && settings.blockUnsafePasswords}));
+      if (response?.ok && revision === before && hasLiveContext()) applySettings(response.settings);
+    } catch { /* The tab or extension may be closing. */ }
   }
 
   globalThis[installed] = true;
-  for (const type of activationEvents) window.addEventListener(type, guard, capture);
-  window.addEventListener("keyup", event => {
+  function finishKey(event) {
     if (event.isTrusted && latestActivation?.key === event.key && latestActivation.targets.has(event.target)) {
       // Space activates buttons on release, including after a long key press.
       latestActivation.at = event.timeStamp;
     }
-  }, capture);
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !hasLiveContext()) return;
-    if (Object.hasOwn(changes, "settings")) {
-      const previous = settings;
-      revision++;
-      applySettings(changes.settings.newValue);
-      if (settings.enabled && (!previous.enabled || (previous.mode === "listed" && settings.mode !== "listed"))) {
-        registrationEpoch++;
-        registerDocument();
-      }
-    }
-    if (Object.hasOwn(changes, "autoNavigation") && settings.enabled && canReceiveProjection()) {
-      const value = changes.autoNavigation.newValue;
-      if (registered) {
-        if (!acceptProjection(value)) clearProjection();
-      } else if (Number.isSafeInteger(value?.version)) {
-        projectionVersion = Math.max(projectionVersion, value.version);
-      }
-    }
-  });
-  window.addEventListener("pageshow", (event) => {
+  }
+  function resumeDocument(event) {
     if (event.isTrusted && event.persisted) {
       revision++;
-      clearProjection();
-      loadSettings();
+      void loadSettings();
     }
-  }, { signal: lifetime.signal });
-  if (window === window.top && location.protocol === "https:" && !location.port &&
-      ["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) {
-    // Chromium resumes both frozen background tabs and documents restored from its back/forward cache.
-    document.addEventListener("resume", event => {
-      if (event.isTrusted && hasLiveContext()) {
-        void chrome.runtime.sendMessage({ type: "restoreYouTubePlayer" }).catch(() => {});
+  }
+
+  function resumePlayer(event) {
+    if (event.isTrusted && hasLiveContext()) {
+      void chrome.runtime.sendMessage({type: "restoreYouTubePlayer"}).catch(() => {});
+    }
+  }
+
+  function attachDocumentGuards() {
+    for (const type of activationEvents) window.addEventListener(type, guard, capture);
+    window.addEventListener("formdata", protectFormData, capture);
+    document.addEventListener("netwarden:form-root", newShadowRoot, capture);
+    window.addEventListener("keyup", finishKey, capture);
+    window.addEventListener("pageshow", resumeDocument, {signal: lifetime.signal});
+    if (window === window.top) {
+      document.addEventListener("DOMContentLoaded", refreshMailNotice, {once: true, signal: lifetime.signal});
+      window.navigation?.addEventListener("navigatesuccess", refreshMailNotice, {signal: lifetime.signal});
+      if (location.protocol === "https:" && !location.port &&
+          ["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) {
+        document.addEventListener("resume", resumePlayer, {signal: lifetime.signal});
       }
-    }, { signal: lifetime.signal });
+    }
   }
-  if (window === window.top) {
-    document.addEventListener("DOMContentLoaded", refreshMailNotice, { once: true, signal: lifetime.signal });
-    window.navigation?.addEventListener("navigatesuccess", refreshMailNotice, { signal: lifetime.signal });
+  attachDocumentGuards();
+  if (typeof MutationObserver !== "undefined") {
+    // document.open() clears DOM event listeners while the isolated world survives.
+    rootChanges = new MutationObserver(records => {
+      if (observedDocumentRoot === document.documentElement &&
+          !records.some(record => Array.from(record.removedNodes).includes(observedDocumentRoot))) return;
+      observedDocumentRoot = document.documentElement;
+      if (!hasLiveContext()) return;
+      attachDocumentGuards();
+      if (settings.enabled && settings.blockUnsafePasswords) {
+        void chrome.runtime.sendMessage(settingsMessage({includeSettings: false})).catch(() => {});
+      }
+      if (ready) cosmetic.apply(settings, sourceURL(), hostRules);
+    });
+    rootChanges.observe(document, {childList: true});
   }
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== "refreshDocumentSettings") return;
+    const previous = settings;
+    revision++;
+    applySettings(message.settings);
+    if ((settings.enabled && (!previous.enabled || previous.mode !== settings.mode)) ||
+        (settings.blockUnsafePasswords && settings.enabled) !== (previous.blockUnsafePasswords && previous.enabled)) {
+      void chrome.runtime.sendMessage(settingsMessage({includeSettings: false,
+        hadPasswordGuard: previous.enabled && previous.blockUnsafePasswords})).catch(() => {});
+    }
+  });
   loadSettings();
 })();

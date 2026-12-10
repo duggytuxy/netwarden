@@ -3,12 +3,12 @@
 
   // Chromium also serializes this function to update documents already open when
   // the user changes protection. Keep all page-world logic inside the function.
-  function configurePlayer(allowedHosts) {
+  function configurePlayer(active) {
     if (window !== window.top || location.protocol !== "https:" || location.port ||
         !["www.youtube.com", "m.youtube.com", "youtube.com"].includes(location.hostname)) return;
     const stop = "netwarden:stop-youtube-player-data";
     window.dispatchEvent(new Event(stop));
-    if (allowedHosts && !allowedHosts.includes(location.hostname)) return;
+    if (active === false) return;
     const restore = [];
     let enabled = true;
     function resetBeforeCache(event) {

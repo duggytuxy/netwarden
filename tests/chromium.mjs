@@ -1,3 +1,4 @@
+import { checkReceipts, recordReceipt } from "./helpers/fixture-receipts.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:https";
@@ -69,7 +70,7 @@ async function localServer(temp) {
   const subscription = httpsSubscriptions();
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
-    hits.push({ host: req.headers.host, path: req.url });
+    recordReceipt(hits, { host: req.headers.host, path: req.url });
     if (respondBaseUri(req, res)) return;
     if (respondStreamingEmbed(req, res)) return;
     if (subscription.respond(req, res)) return;
@@ -157,6 +158,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const site = await localServer(temp);
     server = site.server;
     sockets = await startWebSocketFixture(server);
+    t.after(() => checkReceipts(site.hits, site.subscription.requests, sockets.requests, sockets.handshakes));
     const maps = ["mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
@@ -264,7 +266,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
-    await t.test("disabled links work and the webmail invitation activates protection", async () => {
+    await t.test("disabled links work and webmail activation requires confirmation on the extension page", async () => {
       await enabled(false);
       await set({ language: "en" });
       await until("webmail prompt", () => page.evaluate("!!" + notice("webmail")));
@@ -272,6 +274,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await until("unfiltered link request", () => count("/nested") === 1);
       await goInbox();
       const inboxDocument = await page.evaluate("performance.timeOrigin");
+      const existing = new Set((await targets()).map(target => target.targetId));
       await until("the trusted enable control", async () => {
         const { nodes } = await page.call("Accessibility.getFullAXTree");
         const button = nodes.find(n => n.role?.value === "button" && n.name?.value === "Enable");
@@ -281,7 +284,17 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await page.clickAt((x1 + x2) / 2, (y1 + y2) / 2);
         return true;
       });
-      await enabled(true);
+      const panelTarget = await until("extension-owned confirmation tab", async () =>
+        (await targets()).find(target => !existing.has(target.targetId) && target.url === extensionUrl + "/popup.html"));
+      const panel = await browser.page(panelTarget.targetId);
+      try {
+        assert.equal((await settings()).settings.enabled, false);
+        await until("confirmation controls ready", () => panel.evaluate("!!document.querySelector('#enable:enabled')"));
+        await panel.click("#enable");
+        await enabled(true);
+      } finally {
+        await panel.close();
+      }
       assert.equal((await settings()).settings.enabled, true);
       assert.equal(await page.evaluate("performance.timeOrigin"), inboxDocument);
     });
@@ -411,6 +424,29 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     const options = await open(extensionUrl + "/options.html");
     await until("settings controls", () => options.evaluate("document.getElementById('settings-form')?.hidden === false"));
+
+    await t.test("extension pages retain settings access while page content scripts have restricted storage", async () => {
+      const probeUrl = "https://first-load.example/isolated-storage";
+      const probe = await open(probeUrl);
+      try {
+        await until("ordinary probe document", () => probe.evaluate("document.title === 'Local inbox fixture'"));
+        const stored = await options.evaluate("chrome.storage.local.get('settings').then(v=>v.settings)");
+        assert.ok(stored && stored.language === "fr");
+        assert.equal((await settings()).settings.language, stored.language);
+        const receipt = await options.evaluate(`(async () => {
+          const [tab] = await chrome.tabs.query({url:${JSON.stringify(probeUrl)}});
+          const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",
+            func:async () => {
+              try {
+                await chrome.storage.local.get("settings");
+                return [chrome.runtime.id, true];
+              } catch { return [chrome.runtime.id, false]; }
+            }});
+          return frame.result;
+        })()`);
+        assert.deepEqual(receipt, [id, false]);
+      } finally { await probe.close(); }
+    });
 
     await t.test("filter modes run from least to most restrictive and each describes a use case", async () => {
       const modes = await options.evaluate(`Array.from(document.querySelectorAll('input[name="mode"]'), radio => {
@@ -584,6 +620,27 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       () => testBaseUri(open, set, settings, site));
     await t.test("native WebSocket filtering applies domain rules and preserves ordinary connections",
       () => testWebSocketFiltering(options, set, open, sockets));
+    await t.test("a background list download holds one scoped exception until its response completes", async () => {
+      const {subscription} = site;
+      await options.evaluate(`globalThis.downloadResult = chrome.runtime.sendMessage(
+        {type:"downloadSubscription",url:${JSON.stringify(subscription.probeUrl)}}); true`);
+      try {
+        await until("background download reached the fixture", () => subscription.probePending());
+        const permits = () => options.evaluate(`chrome.declarativeNetRequest.getSessionRules()
+          .then(rules => rules.filter(rule => rule.action.type === "allow" && rule.condition.tabIds?.includes(-1) &&
+            rule.condition.requestDomains?.includes("destination.test")))`);
+        const live = await permits();
+        assert.equal(live.length, 1);
+        assert.deepEqual(live[0].condition.tabIds, [-1]);
+        assert.deepEqual(live[0].condition.initiatorDomains, [id]);
+        assert.deepEqual(live[0].condition.resourceTypes, ["xmlhttprequest"]);
+        assert.deepEqual(live[0].condition.requestMethods, ["get"]);
+        subscription.finishProbe();
+        assert.equal((await options.evaluate("downloadResult")).ok, true);
+        assert.deepEqual(await permits(), []);
+      } finally { subscription.finishProbe(); }
+    });
+
     await t.test("hourly HTTPS subscriptions refresh native blocks and retain valid rules on failure",
       () => testHttpsRefresh(options, site, set, open));
 
@@ -951,7 +1008,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       () => testStreamingChapters(open, set));
     await t.test("Dailymotion only activates an available player skip control and preserves the program",
       () => testDailymotionSkip(open, set));
-    await t.test("allowing the publisher restores sponsored creative inside a playing cross-origin embed",
+    await t.test("publisher and embedded player exceptions apply independently while playback continues",
       () => testEmbeddedException(open, set));
     await t.test("IT-Connect reserves no ad space around its article and sidebar when cleanup is active", () => testReservedSpaces(open, set));
     await t.test("the options page exports and restores a complete local settings file", () =>

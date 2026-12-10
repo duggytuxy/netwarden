@@ -22,6 +22,15 @@ globalThis.NetwardenProtectionRules = (() => {
     "bidr.io", "criteo.net", "doubleclick.net", "edge.ads.twitch.tv", "googleadservices.com",
     "googlesyndication.com", "googletagservices.com", "pixel.rubiconproject.com"
   ];
+  const dedicatedHosts = new Set(resourceHosts);
+  function dedicatedHost(host) {
+    for (;;) {
+      if (dedicatedHosts.has(host)) return true;
+      const dot = host.indexOf(".");
+      if (dot === -1) return false;
+      host = host.slice(dot + 1);
+    }
+  }
   const videoSites = ["youporn.com", "you-porn.com"];
   const linkedInRoute = "(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)";
   const deliveryPath = "/_xa/ads(_batch)?/?([?]|$)";
@@ -43,7 +52,7 @@ globalThis.NetwardenProtectionRules = (() => {
         // compiled regex budget without using another dynamic rule.
         id: 51, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["facebook.com", "youtube.com", "youtube-nocookie.com"],
-          resourceTypes: ["image", "xmlhttprequest", "ping"], isUrlFilterCaseSensitive: true,
+          resourceTypes: ["sub_frame", "image", "xmlhttprequest", "ping"], isUrlFilterCaseSensitive: true,
           excludedRequestDomains: ["m.youtube-nocookie.com"],
           regexFilter: "^https?://([^/]*k[.][a-z]+/[tT][rR]([^a-zA-Z0-9_.%-]|$)|" +
             "((www|m)[.])?[b-z-]+([.][a-z0-9:]+/youtubei/v1/log_event|" +
@@ -82,13 +91,13 @@ globalThis.NetwardenProtectionRules = (() => {
         // Conversion tags also send events directly, without their loader script.
         id: 60, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com"],
-          resourceTypes: ["image", "ping", "script", "xmlhttprequest"],
+          resourceTypes: ["sub_frame", "image", "ping", "script", "xmlhttprequest"],
           regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
             "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
       }, {
         // Quality reports share a path with other player calls. Match the named streaming statistics event.
         id: 61, priority: 2, action: { type: "block" },
-        condition: { requestDomains: ["youtube.com", "youtube-nocookie.com"], resourceTypes: ["image", "ping", "xmlhttprequest"],
+        condition: { requestDomains: ["youtube.com", "youtube-nocookie.com"], resourceTypes: ["sub_frame", "image", "ping", "xmlhttprequest"],
           regexFilter: "^https?://[^/?#]+/((ytcs/(adview|adinteraction)|pcs/activeview|ptracking)/?([?]|$)|" +
             "api/stats/qoe[?]([^#]*&)?event=streamingstats(&|$))",
           isUrlFilterCaseSensitive: true }
@@ -117,17 +126,5 @@ globalThis.NetwardenProtectionRules = (() => {
     return rules;
   }
 
-  // These two rules share the same action, priority, case sensitivity and resource
-  // types. Keep their hostname/path pairs intact when sharing one legacy quota slot.
-  function combineAdRoutes(rules) {
-    const linkedIn = rules.find(rule => rule.id === 53);
-    const delivery = rules.findIndex(rule => rule.id === 58);
-    if (!linkedIn || delivery < 0) return;
-    const authority = "([^/?#]*[.@])?you-?porn[.]com[.]*(:[0-9]+)?";
-    linkedIn.condition.requestDomains = ["linkedin.com", ...videoSites];
-    linkedIn.condition.regexFilter = "^https?://(" + linkedInRoute + "|" + authority + deliveryPath + ")";
-    rules.splice(delivery, 1);
-  }
-
-  return Object.freeze({ build, combineAdRoutes, trackerHosts, resourceTypes: Object.freeze(resourceTypes) });
+  return Object.freeze({ build, dedicatedHost, trackerHosts, resourceTypes: Object.freeze(resourceTypes) });
 })();

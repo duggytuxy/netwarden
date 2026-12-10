@@ -19,6 +19,7 @@ globalThis.NetwardenWarnings = (() => {
 
   function sourceName(entry) {
     const source = entry.source;
+    if (source?.restored) return undefined;
     if (source?.type === "https") {
       for (const [id, address] of Object.entries(NetwardenListSources.presets)) {
         if (address === source.url) return presetNames[id];
@@ -47,7 +48,7 @@ globalThis.NetwardenWarnings = (() => {
       for (const entry of catalog.entries) {
         for (const id of entry.ids) {
           const match = byId.get(id);
-          if (match) found.push({kind: "list", source: sourceName(entry), sourceId: entry.source?.id, ...match});
+          if (match) found.push({kind: "list", source: sourceName(entry), ...(entry.source?.restored ? {restored: true} : {}), sourceId: entry.source?.id, ...match});
         }
       }
     }
@@ -122,7 +123,7 @@ globalThis.NetwardenWarnings = (() => {
     return tab?.pendingUrl || tab?.url;
   }
 
-  async function open(tabId, url, expected, current, fromLink, documentId) {
+  async function open(tabId, url, expected, current, fromLink, valid = () => true) {
     const found = await evidence(url, current);
     if (!found.length) return {ok: false, error: "notAllowed"};
     const items = await entries();
@@ -137,15 +138,7 @@ globalThis.NetwardenWarnings = (() => {
       // A match alone cannot authorize replacing a tab. Verify the current
       // navigation again after asynchronous catalog and storage reads.
       const tab = await chrome.tabs.get(tabId);
-      if (tab.incognito !== false || tab.pendingUrl || tab.url !== expected) throw new Error("Obsolete navigation");
-      if (fromLink) {
-        // An old document may have sent the click before a same-URL reload.
-        const [frame] = await chrome.scripting.executeScript({target: {tabId, documentIds: [documentId]},
-          func: () => location.href, injectImmediately: true});
-        if (frame?.frameId !== 0 || frame.documentId !== documentId || frame.result !== expected) {
-          throw new Error("Obsolete document");
-        }
-      }
+      if (!valid() || tab.incognito !== false || tab.pendingUrl || tab.url !== expected) throw new Error("Obsolete navigation");
       await chrome.tabs.update(tabId, {url: warningUrl(token)});
     } catch {
       if (previous) items[tabId] = previous;
@@ -183,13 +176,36 @@ globalThis.NetwardenWarnings = (() => {
     await committedError(tabId, error);
   }
 
-  async function link(source, target, current) {
-    if (!source.topLevelWebDocument || !source.documentId || source.incognito || typeof target !== "string" || target.length > 16384) {
+  async function verifyDocument(source) {
+    if (!source.topLevelWebDocument || !source.documentId) return false;
+    let timer;
+    try {
+      const probe = chrome.scripting.executeScript({target: {tabId: source.tabId, documentIds: [source.documentId]},
+        func: () => location.href, injectImmediately: true});
+      const [frame] = await Promise.race([probe, new Promise(resolve => { timer = setTimeout(() => resolve([]), 1200); })]);
+      return frame?.frameId === 0 && frame.documentId === source.documentId && frame.result === source.webUrl;
+    } catch { return false; }
+    finally { clearTimeout(timer); }
+  }
+
+  async function link(source, target, current, valid = () => true) {
+    if (!source.topLevelWebDocument || !source.documentId || typeof target !== "string" || target.length > 16384) {
       return {ok: false, error: "notAllowed"};
     }
     let url;
     try { url = new URL(target); } catch { return {ok: false, error: "notAllowed"}; }
-    return open(source.tabId, url, source.webUrl, current, true, source.documentId);
+    // Only public, built-in deceptive-link criteria can authorize a DOM warning.
+    // Imported membership alone must never change the result of a renderer message.
+    if (NetwardenPolicy.evaluate(current.settings, source.webUrl, url).reason !== "deceptive") {
+      return {ok: false, error: "notAllowed"};
+    }
+    if (source.incognito) {
+      const tab = await chrome.tabs.get(source.tabId);
+      if (!valid() || !tab.incognito || tab.pendingUrl || tab.url !== source.webUrl) return {ok: false, error: "notAllowed"};
+      await chrome.tabs.update(source.tabId, {url: warningUrl("private")});
+      return {ok: true};
+    }
+    return open(source.tabId, url, source.webUrl, current, true, valid);
   }
 
   async function issue(tabId, target, enqueue) {
@@ -245,7 +261,7 @@ globalThis.NetwardenWarnings = (() => {
     const target = record.target && new URL(record.target);
     const fresh = target ? await evidence(target, current) : [];
     const canContinue = Boolean(target && fresh.length && fresh.length === record.evidence.length &&
-      fresh.every((row, i) => ["kind", "ruleId", "domain", "exact", "source", "sourceId"].every(key =>
+      fresh.every((row, i) => ["kind", "ruleId", "domain", "exact", "source", "sourceId", "restored"].every(key =>
         (row[key] ?? null) === (record.evidence[i][key] ?? null))));
     if (type === "getWarning") return {ok: true, host: record.host,
       evidence: record.evidence.map(({sourceId, ...row}) => row),
@@ -268,15 +284,13 @@ globalThis.NetwardenWarnings = (() => {
     const error = nativeErrors.get(tabId);
     if (error && change.status === "complete") enqueue(() => committedError(tabId, error)).catch(() => {});
     if (permits.has(tabId) && change.url) enqueue(() => cleanPermit(tabId)).catch(() => {});
-    // Expiry and token checks cover a departure while this worker is asleep.
-    const record = records?.[tabId];
-    if (record && change.url && change.url !== warningUrl(record.token)) {
-      enqueue(async () => {
-        if (records[tabId] === record && observedAddress(await chrome.tabs.get(tabId)) !== warningUrl(record.token)) {
-          await forget(tabId);
-        }
-      }).catch(() => {});
-    }
+    if (!change.url || (records && !records[tabId])) return;
+    enqueue(async () => {
+      const item = (await entries())[tabId];
+      if (!item || change.url === warningUrl(item.token)) return;
+      const tab = await chrome.tabs.get(tabId);
+      if (records[tabId] === item && observedAddress(tab) !== warningUrl(item.token)) await forget(tabId);
+    }).catch(() => {});
   }
 
   function retryFailed(request) {
@@ -296,5 +310,5 @@ globalThis.NetwardenWarnings = (() => {
     }
   }
 
-  return Object.freeze({alarmName, permitIds, native, link, page, closed, changed, expire, retryFailed, revokeAll, clearOrphans});
+  return Object.freeze({alarmName, permitIds, native, link, verifyDocument, page, closed, changed, expire, retryFailed, revokeAll, clearOrphans});
 })();

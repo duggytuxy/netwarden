@@ -2,9 +2,9 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To load the 0.1.18 source release, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Enable** in the toolbar popup to apply your blocklists and enabled protections while browsing. On a recognized webmail page, you can also turn protection on from the in-page reminder. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
+On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Enable** in the toolbar popup to apply your blocklists and enabled protections while browsing. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
 
 Selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
 
@@ -44,7 +44,7 @@ The following three protections are on by default and take effect when the firew
 
 The following three protections are off by default.
 
-- **Block unsafe password forms** stops a standard HTML form from sending a named, enabled password field over HTTP or including it in a GET URL, even on HTTPS. The check uses the destination and method of the button you submit with. A regular HTTPS POST can proceed. To make an exception, add the receiving hostname to **Allowed domains**. A manual block still takes priority. The check runs on the browser's form submission event. A site that sends data directly from JavaScript can bypass that event.
+- **Block unsafe password forms** stops a standard HTML form from sending a named, enabled password field over HTTP or including it in a GET URL, even on HTTPS. The check uses the destination and method of the button you submit with. A regular HTTPS POST can proceed. To make an exception, add the receiving hostname to **Allowed domains**. A manual block still takes priority. The guard checks the native submission and checks the transport again when the browser assembles the form data. If the destination or method has become unsafe, it removes named password fields from that data. Site scripts can still read fields, change the destination later or send their own requests.
 - **Filter WebSocket connections** applies manual domain rules and eligible imported domain rules, including their exceptions, when a site opens a WS or WSS connection. Unlisted hosts remain available, including chat and live updates. An exact HTTP or HTTPS URL in a list keeps its original scope. Changing the switch affects new connections. The extension does not inspect messages or close connections already open. Chromium enforces these blocks without reporting them to NETwarden's tab counter or automatic blocklist.
 - **Prevent relative link hijacking** adds a Content Security Policy (`base-uri 'self'`) to HTTP and HTTPS document responses, including embedded frames. With the switch on, Chromium ignores a `<base href>` that points to another host. A same-host upgrade from HTTP to HTTPS can also satisfy Chromium’s CSP rules. For example, a relative form action on a sign-in page still resolves on that page's origin. The site's own policies also apply. If a site relies on an external base, you can turn the switch off or add the document hostname to **Allowed domains**. Reload the page after changing the setting. Documents served entirely by a site's service worker can bypass network rules.
 
@@ -54,7 +54,7 @@ If a legitimate widget stops loading, allow the hostname serving the blocked res
 
 Enable the firewall and turn on **Hide ad spaces** to collapse recognized sponsored slots at the top and bottom of the right column. Version 0.1.12 also recognizes an ad frame labeled in French or identified by the ad feedback controls beside it. The frame and the space reserved for it collapse even when LinkedIn replaces them as you switch profiles. This works alongside the existing Spotlight and Work With Us filters. Profile links, suggestions between the slots and ordinary embedded previews stay visible.
 
-To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains** and save. To turn off cosmetic filtering across sites, turn off **Hide ad spaces** and save. An embedded ad without a recognizable marker on the profile page can still leave a gap.
+Cosmetic exceptions apply to each document’s own site. To restore an embedded player’s original layout, allow its hostname as well as the publisher when they differ. To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains** and save. To turn off cosmetic filtering across sites, turn off **Hide ad spaces** and save. An embedded ad without a recognizable marker on the profile page can still leave a gap.
 
 ## YouTube
 
@@ -76,7 +76,7 @@ With **Hide ad spaces** enabled, NETwarden collapses recognized Dailymotion disp
 
 ## Webmail reminder
 
-While protection is off, NETwarden can offer to enable it from a recognized top-level HTTPS mailbox. It checks the address locally. Enabling from the reminder applies protection to other websites too. **Dismiss** hides the reminder for the current page.
+While protection is off, NETwarden can offer to enable it from a recognized top-level HTTPS mailbox. It checks the address locally. Select the reminder to open NETwarden in a separate tab. Choose **Enable** in that tab to apply protection across your profile. **Dismiss** hides the reminder for the current page.
 
 | Service | Recognized hosts | Paths |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ Choose **Link a file** to refresh a local file hourly while Chromium grants read
 
 Imported rules apply to eligible top-level HTTP and HTTPS navigations. With **Block ad and tracker requests** on, they also apply to supported page resources. Chromium can display its blocked-page message or reject a resource in the Network panel. If a list blocks a legitimate service, a narrow manual allow can restore it while the rest of the snapshot stays active.
 
-An import accepts up to 32 MiB and one million entries, subject to Chromium's rule budget. Domain rules are grouped. Each distinct exact URL needs its own native rule. The parser skips unsupported syntax, including scoped modifiers, conditional blocks and imported cosmetic filters. The skipped count also includes exact-host DNS exceptions such as `@@|host.example^|`. A block for the parent domain can still apply to that host. It honors whole-rule `$badfilter` cancellation within the source. A failed replacement leaves the previous import in place. HTTPS downloads require a direct link, permission to access its host and a successful response. For a host that redirects or requires sign-in, download the file yourself and choose the local copy.
+An import accepts up to 32 MiB and one million entries, subject to Chromium's rule budget. The parser also bounds processing to two million nonempty input lines and two million hostname tokens. The list counters show installed domains, exceptions and exact URLs. Automatic updates share the remaining rule slots with other subscriptions. Domain rules are grouped. Each distinct exact URL needs its own native rule. The parser skips unsupported syntax, including scoped modifiers, conditional blocks and imported cosmetic filters. The skipped count also includes exact-host DNS exceptions such as `@@|host.example^|`. A block for the parent domain can still apply to that host. It honors whole-rule `$badfilter` cancellation within the source. A failed replacement leaves the previous import in place. HTTPS downloads require a direct link, permission to access its host and a successful response. For a host that redirects or requires sign-in, download the file yourself and choose the local copy.
 
 ## Toolbar badge
 
@@ -119,7 +119,7 @@ Chromium applies declarative network rules before loading the resource. NETwarde
 
 Open **Firewall settings** and find **Automatic blocklist** to inspect a domain, the reason for its block and its local expiry time. It holds up to **5,000 distinct hostnames** from automatic protections for advertising, tracking, misleading links and imported filters. A hostname expires 24 hours after its first recorded block. Further hits keep the original deadline. At capacity, a new hostname replaces the oldest entry. Settings show 50 domains per page. Select **Clear list** to empty the cache. Existing filter rules continue to apply.
 
-Chromium enforces every active native rule. The page guard can also stop a repeated same-tab link early for up to 256 exact hostnames confirmed by imported domain rules. Individual resource and URL matches retain their original scope, so a tracking link on a social network never makes the whole site a blocked destination. The cache excludes private browsing and retains the original expiry when a hostname appears again.
+Chromium applies imported rules on the first visit and on repeat visits. Pages receive their filtering preferences from the worker. Blocked-host history stays in the extension. The counter includes genuine blocked interactions, while hostname history uses browser-observed request errors that match a local rule.
 
 ## Updates and configuration transfer
 
@@ -135,7 +135,7 @@ For a signed update, download the new CRX, change the file path and version in t
 
 The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
-In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. A change to the path or query of an address requires review even on the same host.
+In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
 
 Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 
