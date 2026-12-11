@@ -37,7 +37,6 @@ jobs:
         env:
           PLUMBER_SCORE_PAYLOAD_OUT: ${{ steps.prepare.outputs.folder }}/score-payload.json
         with:
-          version: v0.7.34
           verify-attestation: true
           score: true
           score-push: true
