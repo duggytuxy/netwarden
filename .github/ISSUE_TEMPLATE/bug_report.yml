@@ -22,8 +22,10 @@ body:
       label: How did you install NETwarden?
       options:
         - Chrome Web Store
-        - Release ZIP loaded unpacked
-        - Signed CRX
+        - Firefox Add-ons
+        - Temporary Firefox add-on
+        - Chromium release ZIP loaded unpacked
+        - Signed Chromium CRX
         - From a source checkout
         - Unsure
   - type: textarea

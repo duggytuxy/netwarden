@@ -46,6 +46,10 @@ The automatic blocklist retains up to 5,000 hostnames for 24 hours from first ob
 
 Review changes to the cache for fixed expiry, private browsing exclusion, manual allowlist precedence, list replacement and removal, and cleanup when users clear the cache. The worker restricts local storage to trusted extension contexts. The options page can request or clear the automatic blocklist. Content scripts receive their filtering preferences through messages. The worker uses browser request evidence for hostname history and records DOM interaction totals separately.
 
+## Desktop Firefox
+
+The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
+
 ## Release identity
 
 CRX updates use the same private extension key and a higher manifest version. In 0.1.18, the Linux signer opens inputs without following symbolic links and copies each regular file from the descriptor it checked. It signs in a private directory, verifies the CRX3 with Chromium and compares each packaged member with its staged source. Only then does it atomically publish the CRX in a signer-owned output directory with group and other write access disabled. [Signing tool](scripts/sign_crx.py)

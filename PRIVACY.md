@@ -1,14 +1,14 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden versions 0.1.9 through 0.1.18. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden versions 0.1.9 through 0.1.18. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account. This policy also covers the desktop Firefox edition of 0.1.18.
 
 ## What the extension reads
 
 On websites where you grant access, NETwarden uses page addresses, link destinations and request URLs to apply your settings. Its link guard checks actions such as a click, pressing Enter on a link, or submitting a form. For a form, it checks the destination address without reading the values you typed into the fields. The misleading-link check detects whether a URL contains a username or password. While protection is off, NETwarden can recognize a supported webmail address and offer to enable protection.
 
-You can optionally block unsafe password forms. The check uses the form destination, submission method and presence of an enabled, named password field. It does not read field values. A separate option applies domain rules to new WebSocket connections inside Chromium. NETwarden does not read WebSocket messages. Both settings start off.
+You can optionally block unsafe password forms. The check uses the form destination, submission method and presence of an enabled, named password field. It does not read field values. A separate option applies domain rules to new WebSocket connections inside the browser. NETwarden does not read WebSocket messages. Both settings start off.
 
-In version 0.1.13, you can also restrict a document's base URL to its own origin. Chromium enforces this optional policy locally when loading the document. NETwarden does not collect link destinations or form values for this protection.
+In version 0.1.13, you can also restrict a document's base URL to its own origin. The browser enforces this optional policy locally when loading the document. NETwarden does not collect link destinations or form values for this protection.
 
 When you switch protection from the toolbar in 0.1.13, NETwarden uses the current tab, window, document identifier and address to reload the page you selected. These checks take place in memory.
 
@@ -25,9 +25,13 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 | Navigation warnings (0.1.13) | In a regular tab, NETwarden can keep the destination hostname, matching rule details and a random token in browser session storage. To offer a one-time visit, it also keeps the exact eligible URL, including its path, query parameters and fragment. These can contain private information. Addresses containing a username or password and addresses over 2,000 characters are excluded from the stored target. A private tab can show a generic notice for an intercepted misleading link. That notice stores no destination. Each regular warning expires after five minutes. Continuing, leaving the warning or closing the tab clears its record. A browser restart clears session storage. |
 | Network rule information | External links and All links use a bundled list of public DNS suffixes to distinguish site-initiated visits from typed addresses. Your browser uses this list offline. For addresses outside its coverage, the extension can retain an initiating host suffix, an IPv6 literal or a single-label network name with numeric tab and frame IDs in session storage. Private registrations stay separate. Closing a tab releases its references. Disabling protection or switching to Blocklist only clears these registrations, as does a browser restart. |
 
+On Firefox, preferences and blocked-host records use a database accessible to extension pages. Firefox can report a cancelled request and a blocked request using the same error. NETwarden excludes these errors from its counter and blocked-host history. Its Firefox counter records blocked page interactions. In the two stricter link modes, Firefox can also store a complete IPv4 initiating address temporarily to apply the session rules.
+
 ## When your browser contacts another service
 
 If you import a list from an HTTPS address, your browser requests that address on import and approximately hourly while the browser is running, including when filtering is off. The host receives your connection's IP address, the requested path and any query parameters. If a subscription URL contains an access token, the host receives that token. Updates can also send cache validators that the host supplied on an earlier download. Requests omit cookies and referrers and reject redirects.
+
+On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The exact bundled preset URLs and local file imports work without this permission.
 
 The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset downloads from adguardteam.github.io. The optional oisd big preset downloads from big.oisd.nl and StevenBlack Unified Hosts downloads from raw.githubusercontent.com. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
 
@@ -35,7 +39,7 @@ The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset dow
 
 When you select Export backup, NETwarden creates a file containing your preferences, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
 
-You can remove NETwarden from Chrome to clear the extension's local browser storage. Delete any exported backups separately if you no longer need them.
+You can remove NETwarden from your browser to clear the extension's local browser storage. Delete any exported backups separately if you no longer need them.
 
 ## Use of information and contact
 
