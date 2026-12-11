@@ -107,7 +107,7 @@ globalThis.NetwardenAutoBlocksPanel = (() => {
   });
   previous.addEventListener("click", () => update("getAutoBlocks", Math.max(0, offset - pageSize)));
   next.addEventListener("click", () => update("getAutoBlocks", offset + pageSize));
-  chrome.storage.onChanged.addListener((changes, area) => {
+  (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area === "local" && (Object.hasOwn(changes, "autoBlocks") ||
         Object.keys(changes).some(key => key.startsWith("autoBlockSlot.")))) scheduleRefresh();
   });

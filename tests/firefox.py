@@ -1,0 +1,419 @@
+"""Run NETwarden's packaged desktop add-on in a clean, headless Firefox profile."""
+
+import argparse
+import base64
+from collections import Counter
+from contextlib import closing
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+
+SOURCE = "source.firefox.test"
+BLOCKED = "listed.firefox.test"
+CONTROL = "allowed.example.test"
+MISLEADING = "github.com.fixture.test"
+HOSTS = (SOURCE, BLOCKED, CONTROL, MISLEADING)
+
+
+class Fixture(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_CONNECT(self):
+        # The profile sends external HTTPS traffic to this closed proxy.
+        self.send_error(403)
+
+    def do_GET(self):
+        host = self.headers.get("Host", "").partition(":")[0]
+        if host not in HOSTS or not self.path.startswith("/"):
+            self.send_error(403)
+            return
+        self.server.receipts[(host, self.path)] += 1
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            self.connection.settimeout(4)
+            self.connection.recv(128)
+            self.wfile.write(bytes([0x88, 0]))
+            self.close_connection = True
+            return
+        port = self.server.server_port
+        body = f"""<!doctype html><meta charset=utf-8><title>Local NETwarden fixture</title>
+          <a id=listed href="http://{BLOCKED}:{port}/link">Listed link</a>
+          <a id=external href="http://{CONTROL}:{port}/external">External link</a>
+          <a id=internal href="/internal">Internal link</a>
+          <a id=misleading href="http://{MISLEADING}:{port}/warning">Built-in warning fixture</a>
+          <form action="/unsafe" method=get target=fixture_result><input name=fixture type=password>
+          <button id=submit>Submit fixture</button></form><iframe name=fixture_result></iframe>""".encode()
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 128))
+        self.do_GET()
+
+
+class Marionette:
+    """Use Firefox's length-prefixed WebDriver transport without installing a driver."""
+
+    def __init__(self, process, port):
+        self.sequence = 0
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"Firefox exited with status {process.returncode}")
+            try:
+                self.socket = socket.create_connection(("127.0.0.1", port), timeout=.5)
+                break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise TimeoutError("Firefox did not open its Marionette port")
+        self.socket.settimeout(30)
+        self.stream = self.socket.makefile("rb")
+        assert self.read_packet()["applicationType"] == "gecko"
+        self.call("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {
+            "timeouts": {"pageLoad": 10000, "script": 10000}
+        }}})
+
+    def read_packet(self):
+        length = bytearray()
+        while True:
+            char = self.stream.read(1)
+            if char == b":":
+                return json.loads(self.stream.read(int(length)))
+            if not char or not char.isdigit() or len(length) > 8:
+                raise ValueError("Invalid Marionette response length")
+            length.extend(char)
+
+    def call(self, operation, parameters=None):
+        self.sequence += 1
+        packet = json.dumps([0, self.sequence, operation, parameters or {}]).encode()
+        self.socket.sendall(str(len(packet)).encode() + b":" + packet)
+        kind, sequence, error, answer = self.read_packet()
+        assert kind == 1 and sequence == self.sequence
+        if error:
+            raise RuntimeError(f"{operation}: {error['error']}: {error['message']}")
+        return answer["value"] if isinstance(answer, dict) and set(answer) == {"value"} else answer
+
+    def navigate(self, url):
+        self.call("WebDriver:Navigate", {"url": url})
+
+    def script(self, script, *args):
+        return self.call("WebDriver:ExecuteScript", {"script": script, "args": list(args), "sandbox": None})
+
+    def promise(self, expression, *args):
+        script = """
+          const done = arguments[arguments.length - 1];
+          Promise.resolve().then(() => EXPRESSION).then(
+            value => done({value}), error => done({error: String(error)}));
+        """.replace("EXPRESSION", expression)
+        reply = self.call("WebDriver:ExecuteAsyncScript", {"script": script, "args": list(args), "sandbox": None})
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        return reply.get("value")
+
+    def element(self, selector):
+        handle = self.call("WebDriver:FindElement", {"using": "css selector", "value": selector})
+        return handle["element-6066-11e4-a52e-4f735466cecf"]
+
+    def click(self, selector):
+        self.call("WebDriver:ElementClick", {"id": self.element(selector)})
+
+    def wait(self, expression, label):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if self.script("return " + expression):
+                return
+            time.sleep(.08)
+        page = self.script("return [location.href, document.body?.innerText?.slice(0, 360)]")
+        raise AssertionError(f"Timed out waiting for {label}. Page: {page}")
+
+    def message(self, message):
+        return self.promise("browser.runtime.sendMessage(arguments[0])", message)
+
+    def set_options(self, patch):
+        reply = self.message({"type": "updateSettings", "patch": patch})
+        assert reply["ok"], reply
+
+    def screenshot(self, path, selector=None):
+        params = {"id": self.element(selector)} if selector else {"full": False}
+        path.write_bytes(base64.b64decode(self.call("WebDriver:TakeScreenshot", params), validate=True))
+
+
+def exercise(browser, server, origin, screenshots):
+    def url(host, path):
+        return f"http://{host}:{server.server_port}{path}"
+
+    def fetch(host, path):
+        return browser.promise("fetch(arguments[0], {cache:'no-store'}).then(() => true, () => false)", url(host, path))
+
+    def options():
+        browser.navigate(origin + "/options.html")
+        browser.wait("document.querySelector('#settings-form')?.hidden === false", "settings form")
+
+    def popup(enabled):
+        browser.navigate(origin + "/popup.html")
+        browser.wait(f"document.querySelector('#status-card')?.dataset.enabled === '{str(enabled).lower()}'", "popup status")
+
+    def check_socket(host, path):
+        return browser.promise("""new Promise(resolve => {
+          const socket = new WebSocket(arguments[0]);
+          socket.onopen = () => { resolve(true); socket.close(); };
+          socket.onerror = () => resolve(false);
+        })""", url(host, path).replace("http:", "ws:", 1))
+
+    seen = server.receipts
+    source = url(SOURCE, "/")
+    popup(False)
+    fresh = browser.message({"type": "getSettings"})["settings"]
+    assert fresh["mode"] == "listed" and fresh["enabled"] is False, fresh
+    assert browser.message({"type": "getLists"}) == {"ok": False, "error": "notAllowed"}
+    browser.click("#enable")
+    browser.wait("document.querySelector('#status-card').dataset.enabled === 'true'", "popup enable")
+    options()
+    assert browser.message({"type": "setPopupProtection", "enabled": False}) == {"ok": False, "error": "notAllowed"}
+    if screenshots:
+        for language in ("en", "fr"):
+            browser.set_options({"language": language})
+            popup(True)
+            browser.wait("document.documentElement.lang === " + json.dumps(language), "localized popup")
+            browser.screenshot(screenshots / f"popup-{language}.png", "body")
+            options()
+            browser.screenshot(screenshots / f"options-{language}.png")
+            browser.screenshot(screenshots / f"protections-{language}.png", ".protection-panel")
+        browser.set_options({"language": "auto"})
+    browser.script("""
+      const form = document.getElementById('settings-form');
+      for (const [name, value] of Object.entries(arguments[0])) {
+        const field = form.elements[name];
+        if (typeof value === 'boolean') field.checked = value;
+        else field.value = value;
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+      }""", {"blocklist": BLOCKED, "blockUnsafePasswords": True, "blockWebSockets": True, "restrictBaseUri": True})
+    browser.click("#save")
+    browser.wait("document.querySelector('#save').disabled && !document.querySelector('#editor').disabled", "saved settings")
+    browser.call("WebDriver:Refresh")
+    browser.wait("document.querySelector('#blocklist')?.value === " + json.dumps(BLOCKED), "persisted private settings")
+    assert browser.promise("browser.storage.local.get(null)") == {}
+    rules = browser.promise("browser.declarativeNetRequest.getDynamicRules().then(rules => rules.map(r => r.id))")
+    assert 3 in rules and 6 in rules
+    print("Verified clean installation, UI permissions, private settings and rule registration", flush=True)
+
+    browser.navigate(source)
+    assert fetch(CONTROL, "/fetch") and not fetch(BLOCKED, "/fetch")
+    assert seen[CONTROL, "/fetch"] == 1 and seen[BLOCKED, "/fetch"] == 0
+    for host in (BLOCKED, CONTROL):
+        browser.script("""
+          const img = document.createElement('img');
+          img.srcset = arguments[0] + '/image 1x';
+          document.body.append(img);
+          navigator.sendBeacon(arguments[0] + '/beacon', 'fixture');
+        """, url(host, ""))
+    deadline = time.monotonic() + 4
+    while not (seen[CONTROL, "/image"] and seen[CONTROL, "/beacon"]) and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert seen[CONTROL, "/image"] and seen[CONTROL, "/beacon"]
+    assert not seen[BLOCKED, "/image"] and not seen[BLOCKED, "/beacon"]
+    browser.click("#listed")
+    browser.wait("document.querySelector('[data-netwarden-notice=blocked]')", "blocked click notice")
+    assert seen[BLOCKED, "/link"] == 0 and browser.script("return location.href") == source
+    browser.click("#submit")
+    browser.wait("document.querySelector('[data-netwarden-notice=unsafePassword]')", "unsafe password notice")
+    assert not any(host == SOURCE and path.startswith("/unsafe") for host, path in seen)
+    browser.script("const base = document.createElement('base');base.href=arguments[0];document.head.append(base);",
+                   url(CONTROL, "/base/"))
+    assert browser.script("return document.baseURI") == source
+    assert check_socket(CONTROL, "/socket") and not check_socket(BLOCKED, "/socket")
+    assert seen[CONTROL, "/socket"] == 1 and seen[BLOCKED, "/socket"] == 0
+    print("Verified native HTTP, responsive image, beacon, WebSocket, form, base URI and click protections", flush=True)
+
+    options()
+    result = browser.message({"type": "importList", "name": "Local fixture", "text": url(CONTROL, "/imported")})
+    assert result["ok"] and result["lists"][0]["urls"] == 1, result
+    browser.navigate(source)
+    assert not fetch(CONTROL, "/imported") and seen[CONTROL, "/imported"] == 0
+    browser.click("#misleading")
+    browser.wait("location.pathname === '/warning.html' && document.querySelector('#warning-continue')?.hidden === false",
+                 "built-in deceptive-link warning")
+    assert browser.script("return document.querySelector('#warning-host').textContent") == MISLEADING
+    assert seen[MISLEADING, "/warning"] == 0
+    browser.click("#warning-continue")
+    browser.wait("document.title === 'Local NETwarden fixture' && location.hostname === " + json.dumps(MISLEADING),
+                 "single-visit authorization")
+    assert seen[MISLEADING, "/warning"] == 1
+    browser.navigate(source)
+    browser.click("#misleading")
+    browser.wait("location.pathname === '/warning.html'", "second warning for same address")
+    assert seen[MISLEADING, "/warning"] == 1
+    browser.wait("document.querySelector('#warning-back') && !document.querySelector('.warning-footer').hidden",
+                 "second warning controls")
+    browser.click("#warning-back")
+    browser.wait("location.href === " + json.dumps(source), "return from warning")
+    assert seen[MISLEADING, "/warning"] == 1
+    print("Verified imported rule, deceptive link evidence and single-use warning continuation", flush=True)
+
+    options()
+    for mode, selector in (("external", "#external"), ("all", "#internal")):
+        browser.set_options({"mode": mode})
+        session = browser.promise("browser.declarativeNetRequest.getSessionRules().then(rules => rules.map(r => r.id))")
+        assert 1 in session
+        browser.navigate(source)
+        browser.click(selector)
+        browser.wait("document.querySelector('[data-netwarden-notice=blocked]')", mode + " click guard")
+        assert browser.script("return location.href") == source
+        options()
+    assert seen[CONTROL, "/external"] == 0 and seen[SOURCE, "/internal"] == 0
+    browser.set_options({"mode": "listed"})
+
+    def new_tab(path, active):
+        return browser.promise("browser.tabs.create({active:arguments[1], url:arguments[0]}).then(tab => tab.id)",
+                               url(SOURCE, path), active)
+
+    inactive = new_tab("/inactive", False)
+    tab = new_tab("/toolbar", True)
+    try:
+        # Keep Marionette on the options tab while the real action panel targets the selected web tab.
+        probe = browser.promise("""(async () => {
+          const tab = arguments[0];
+          const pause = () => new Promise(resolve => setTimeout(resolve, 40));
+          for (let i=0; i<100 && (await browser.tabs.get(tab)).status !== 'complete'; ++i) await pause();
+          const [source] = await browser.scripting.executeScript({target:{tabId:tab}, world:'ISOLATED', func:async () => ({
+            stored: await browser.storage.local.get(null),
+            mutation: await browser.runtime.sendMessage({type:'updateSettings', patch:{enabled:false}})
+          })});
+          if (Object.keys(source.result.stored).length || source.result.mutation.error !== 'notAllowed') {
+            throw new Error('Untrusted document received access to private settings');
+          }
+          await browser.action.openPopup();
+          for (let i=0; i<100; ++i) {
+            const panel = browser.extension.getViews({type:'popup'})[0];
+            const control = panel?.document?.querySelector('#disable');
+            if (control && !control.disabled) {
+              control.click();
+              for (let j=0; j<100; ++j) {
+                if ((await browser.runtime.sendMessage({type:'getSettings'})).settings.enabled === false) {
+                  panel.close();
+                  return true;
+                }
+                await pause();
+              }
+              break;
+            }
+            await pause();
+          }
+          return false;
+        })()""", tab)
+        assert probe, "The real Firefox toolbar popup did not toggle protection"
+        deadline = time.monotonic() + 5
+        while seen[SOURCE, "/toolbar"] < 2 and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert seen[SOURCE, "/toolbar"] == 2 and seen[SOURCE, "/inactive"] == 1, seen
+    finally:
+        browser.promise("browser.tabs.remove(arguments[0])", [tab, inactive])
+    browser.set_options({"enabled": True})
+    print("Verified the real Firefox action popup toggles protection and reloads the active web tab", flush=True)
+
+    current = browser.call("WebDriver:GetWindowHandle")
+    previous = set(browser.call("WebDriver:GetWindowHandles"))
+    browser.promise("browser.windows.create({incognito:true, url:arguments[0]}).then(w => w.id)", origin + "/options.html")
+    private, = set(browser.call("WebDriver:GetWindowHandles")) - previous
+    browser.call("WebDriver:SwitchToWindow", {"handle": private})
+    browser.wait("document.querySelector('#settings-form')?.hidden === false", "private options")
+    private_report = browser.message({"type": "getAutoBlocks"})
+    assert private_report["ok"] and not private_report["entries"]
+    assert browser.message({"type": "getLists"})["subscriptionsAllowed"] is False
+    browser.call("WebDriver:CloseWindow")
+    browser.call("WebDriver:SwitchToWindow", {"handle": current})
+    popup(True)
+    browser.click("#disable")
+    browser.wait("document.querySelector('#status-card').dataset.enabled === 'false'", "popup disable")
+    browser.navigate(source)
+    assert fetch(BLOCKED, "/after-off") and seen[BLOCKED, "/after-off"] == 1
+    print("Verified restrictive modes, private window restrictions and disabling protection", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firefox", default=os.environ.get("FIREFOX_BINARY", "firefox"))
+    parser.add_argument("--package", required=True, type=Path)
+    parser.add_argument("--screenshots", type=Path, help="Save English and French screenshots of the popup, settings and protections.")
+    args = parser.parse_args()
+    binary = shutil.which(args.firefox)
+    if not binary:
+        parser.error("Pass --firefox with the path to the desktop Firefox executable.")
+    with zipfile.ZipFile(args.package) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
+    addon_uuid = str(uuid.uuid4())
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="netwarden-firefox-") as directory, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        profile = Path(directory) / "profile"
+        profile.mkdir()
+        server.receipts = Counter()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with closing(socket.socket()) as port:
+            port.bind(("127.0.0.1", 0))
+            marionette_port = port.getsockname()[1]
+        prefs = {
+            "marionette.port": marionette_port, "extensions.webextensions.uuids": json.dumps({addon_id: addon_uuid}),
+            "network.dns.localDomains": ",".join(HOSTS), "network.trr.mode": 5,
+            "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": server.server_port,
+            "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": server.server_port,
+            "network.proxy.no_proxies_on": ",".join(HOSTS), "network.http.speculative-parallel-limit": 0,
+            "browser.shell.checkDefaultBrowser": False, "browser.startup.homepage_override.mstone": "ignore",
+            "browser.newtabpage.enabled": False, "intl.locale.requested": "en-US",
+            "datareporting.healthreport.uploadEnabled": False, "datareporting.policy.dataSubmissionEnabled": False,
+            "network.captive-portal-service.enabled": False, "network.connectivity-service.enabled": False,
+        }
+        (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
+        log = Path(directory) / "firefox.log"
+        with log.open("w") as stream:
+            process = subprocess.Popen([binary, "--headless", "--no-remote", "--profile", str(profile), "--marionette",
+                                        "--remote-allow-system-access", "about:blank"], stdout=stream, stderr=stream,
+                                       env={**os.environ, "MOZ_CRASHREPORTER_DISABLE": "1",
+                                            "XDG_CACHE_HOME": str(Path(directory) / "cache")})
+            try:
+                browser = Marionette(process, marionette_port)
+                installed = browser.call("Addon:Install", {"path": str(args.package.resolve()), "temporary": True,
+                                                           "allowPrivateBrowsing": True})
+                assert installed == addon_id
+                browser.call("WebDriver:SetWindowRect", {"width": 1440, "height": 1024})
+                exercise(browser, server, "moz-extension://" + addon_uuid, args.screenshots)
+            except Exception:
+                print(log.read_text(errors="replace")[-4500:], flush=True)
+                raise
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

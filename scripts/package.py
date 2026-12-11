@@ -1,4 +1,4 @@
-"""Build the unpacked extension archive and the WatchCat artwork kit."""
+"""Build the Chromium extension and WatchCat artwork kit, or the Firefox extension."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ("LICENSE", "extension", "branding/watchcat", "SECURITY.md")
+FIREFOX_SCRIPTS = ("firefox-api.js", "firefox-storage.js")
 WINDOWS_DEVICES = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.I)
 
 
@@ -20,11 +21,12 @@ def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args])
 
 
-def inventory(revision=None):
+def inventory(revision=None, firefox=False):
+    inputs = (*INPUTS, "firefox") if firefox else INPUTS
     if revision:
-        listing = git("ls-tree", "-r", "-z", "--full-tree", revision, "--", *INPUTS)
+        listing = git("ls-tree", "-r", "-z", "--full-tree", revision, "--", *inputs)
     else:
-        listing = git("ls-files", "--stage", "-z", "--", *INPUTS)
+        listing = git("ls-files", "--stage", "-z", "--", *inputs)
     entries = {}
     for record in filter(None, listing.split(b"\0")):
         fields, raw = record.split(b"\t", 1)
@@ -80,13 +82,76 @@ def archives(entries):
     return extension, artwork
 
 
+def firefox_archive(files, entries, manifest):
+    def read(name):
+        path = files[name]
+        return source_bytes(path, entries[path])
+
+    def json_bytes(value):
+        return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+
+    for name in FIREFOX_SCRIPTS:
+        path = f"firefox/{name}"
+        if path not in entries or name in files:
+            raise SystemExit(f"Expected a unique tracked Firefox script: {path}")
+        files[name] = path
+    portable_names(files)
+
+    # An event page loads the same modules as the Chromium service worker in order.
+    worker = manifest["background"]["service_worker"]
+    imports = re.findall(r"^\s*importScripts\(([^()]*)\);", read(worker).decode(), re.M)
+    if len(imports) != 1:
+        raise SystemExit("Expected one importScripts list in the background worker.")
+    modules = json.loads("[" + imports[0] + "]")
+    if not all(name in files for name in modules):
+        raise SystemExit("The background script list contains a missing module.")
+    manifest["background"] = {"scripts": [*FIREFOX_SCRIPTS, *modules, worker]}
+    del manifest["minimum_chrome_version"]
+    manifest["browser_specific_settings"] = {"gecko": {
+        "id": "netwarden@data-shield.eu",
+        "strict_min_version": "153.0",
+        "data_collection_permissions": {"required": ["none"], "optional": ["authenticationInfo"]},
+    }}
+    for group in manifest["content_scripts"]:
+        if group.get("world", "ISOLATED") == "ISOLATED" and group.get("js"):
+            group["js"].insert(0, FIREFOX_SCRIPTS[0])
+    files["manifest.json"] = json_bytes(manifest)
+
+    for page in ("popup.html", "options.html", "warning.html"):
+        html = read(page)
+        first = re.search(rb"^([ \t]*)<script\b", html, re.M)
+        if not first:
+            raise SystemExit(f"Missing script entry point in {page}")
+        scripts = FIREFOX_SCRIPTS[:1] if page == "warning.html" else FIREFOX_SCRIPTS
+        prefix = b"".join(first[1] + f'<script defer src="{name}"></script>\n'.encode() for name in scripts)
+        files[page] = html[:first.start()] + prefix + html[first.start():]
+
+    # Gecko distinguishes beacon, responsive image and several other request types.
+    resource_types = {
+        "image": ["image", "imageset"], "ping": ["ping", "beacon"],
+        "webtransport": [], "webbundle": [],
+        "other": ["other", "xslt", "xml_dtd", "web_manifest", "speculative", "json"],
+    }
+    for resource in manifest["declarative_net_request"]["rule_resources"]:
+        path = resource["path"]
+        rules = json.loads(read(path))
+        for rule in rules:
+            for key in ("resourceTypes", "excludedResourceTypes"):
+                if key in rule["condition"]:
+                    types = rule["condition"][key]
+                    rule["condition"][key] = list(dict.fromkeys(t for name in types for t in resource_types.get(name, [name])))
+        files[path] = json_bytes(rules)
+    return files
+
+
 def write_archive(stream, files, entries):
     with ZipFile(stream, "w") as archive:
         for name, path in sorted(files.items()):
             entry = ZipInfo(name)
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
-            archive.writestr(entry, source_bytes(path, entries[path]), compress_type=ZIP_DEFLATED, compresslevel=9)
+            data = path if isinstance(path, bytes) else source_bytes(path, entries[path])
+            archive.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
 
 
 def package(destination, files, entries):
@@ -119,13 +184,19 @@ def package(destination, files, entries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", help="Build from a specific Git tree instead of local tracked inputs.")
+    parser.add_argument("--firefox", action="store_true", help="Build the desktop Firefox package for AMO.")
     args = parser.parse_args()
-    entries = inventory(args.revision or os.environ.get("GITHUB_SHA"))
+    entries = inventory(args.revision or os.environ.get("GITHUB_SHA"), firefox=args.firefox)
     extension, artwork = archives(entries)
-    manifest = extension["manifest.json"]
-    version = json.loads(source_bytes(manifest, entries[manifest]))["version"]
+    path = extension["manifest.json"]
+    manifest = json.loads(source_bytes(path, entries[path]))
+    version = manifest["version"]
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version):
         raise SystemExit("Invalid extension release version.")
+    if args.firefox:
+        firefox = firefox_archive(extension, entries, manifest)
+        package(ROOT / "dist" / f"netwarden-{version}-firefox.zip", firefox, entries)
+        return
     package(ROOT / "dist" / f"netwarden-{version}.zip", extension, entries)
     package(ROOT / "dist" / "netwarden-watchcat-kit.zip", artwork, entries)
 

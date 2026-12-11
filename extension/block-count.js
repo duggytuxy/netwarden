@@ -121,7 +121,7 @@ globalThis.NetwardenBlockCount = (() => {
   // startup or installation, so waking for navigation never restyles other tabs.
   async function initializeToolbar() {
     await Promise.all([
-      chrome.declarativeNetRequest.setExtensionActionOptions({displayActionCountAsBadgeText: false}),
+      chrome.declarativeNetRequest.setExtensionActionOptions?.({displayActionCountAsBadgeText: false}),
       chrome.action.setBadgeBackgroundColor({color: "#155343"}),
       chrome.action.setBadgeTextColor({color: "#FFFFFF"})
     ]);

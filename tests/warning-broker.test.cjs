@@ -7,8 +7,9 @@ const {readFileSync} = require("node:fs");
 const path = require("node:path");
 const {webcrypto} = require("node:crypto");
 
-function setup() {
-  const origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+function setup(firefox = false) {
+  const origin = firefox ? "moz-extension://a18a027a-6892-4de0-ac2e-6cc3260bc90a" :
+    "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
   const start = "https://reader.test/mail?source=private";
   const dest = "https://paypal.com.login.test/account?code=private#section";
   const source = {topLevelWebDocument: true, incognito: false, tabId: 7, documentId: "first", webUrl: start};
@@ -24,7 +25,7 @@ function setup() {
     };
   };
   const chrome = {
-    runtime: {id: origin.slice(19), getURL: path => origin + "/" + path},
+    runtime: {id: firefox ? "netwarden@example.test" : new URL(origin).hostname, getURL: path => origin + "/" + path},
     alarms: {create: async () => {}, clear: async () => {}},
     tabs: {get: async () => ({...tab}), update: async (_id, {url}) => { tab.url = url; }},
     scripting: {executeScript: async () => [{frameId: 0, documentId: "first", result: tab.url}]},
@@ -39,7 +40,7 @@ function setup() {
     },
     webRequest: {onHeadersReceived: event(), onCompleted: event(), onErrorOccurred: event()}
   };
-  const feeds = [], context = vm.createContext({chrome, URL, crypto: webcrypto, Date: {now: () => now},
+  const feeds = [], context = vm.createContext({chrome, URL, NetwardenFirefox: firefox, crypto: webcrypto, Date: {now: () => now},
     setTimeout: (fn, delay) => { const id = ++seq; timers.set(id, {fn, delay}); return id; },
     clearTimeout: id => timers.delete(id), NetwardenImportStore: {read: async () => feeds}});
   for (const file of ["policy", "threats", "list-sources", "request-matcher", "warning-broker"]) {
@@ -132,6 +133,23 @@ test("unused and orphaned visit permits are removed without touching ordinary ru
   w.rules.set(100, {id: 100});
   await w.broker.clearOrphans();
   assert.deepEqual([...w.rules.keys()], [100]);
+});
+
+test("Firefox keeps a visit permit bound to the committed tab and the internal extension hostname", async () => {
+  const w = setup(true);
+  w.tab.status = "loading";
+  assert.equal((await w.open()).ok, false);
+  w.tab.status = "complete";
+  assert.equal((await w.open()).ok, true);
+  w.tab.status = "loading";
+  assert.equal((await w.page("continueWarning")).ok, false);
+  assert.equal(w.rules.size, 0);
+  w.tab.status = "complete";
+  assert.equal((await w.page("continueWarning")).ok, true);
+  const [rule] = w.rules.values();
+  assert.deepEqual(rule.condition.initiatorDomains, [new URL(w.origin).hostname]);
+  assert.deepEqual(rule.condition.tabIds, [7]);
+  assert.equal(w.broker.retryFailed({tabId: 7, type: "main_frame", method: "GET", url: w.dest, initiator: w.origin}), true);
 });
 
 test("manual changes, private browsing, stale documents, credentials and expiry fail closed", async () => {

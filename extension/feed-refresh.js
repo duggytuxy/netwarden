@@ -231,7 +231,7 @@ globalThis.NetwardenFeedRefresh = (() => {
       try {
         await schedule(entries);
         if ((await Promise.all(jobs)).some(Boolean)) {
-          await chrome.storage.local.set({listRefreshRevision: crypto.randomUUID()});
+          await (globalThis.NetwardenPrivateStorage || chrome.storage.local).set({listRefreshRevision: crypto.randomUUID()});
         }
       } finally {
         await schedule();

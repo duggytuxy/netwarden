@@ -52,6 +52,35 @@ jobs:
           sudo locale-gen fr_FR.UTF-8
           node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs tests/chromium-contracts.mjs
 
+  firefox:
+    name: Verify the Firefox package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the Firefox package
+        run: python3 scripts/package.py --firefox
+      - name: Install Firefox ESR for testing
+        working-directory: ${{ runner.temp }}
+        env:
+          FIREFOX_VERSION: '153.9.0esr'
+          FIREFOX_SHA256: 59d3245692ab4522bac50a8fe06d55e5783f95fe0bae9416bc93b113d3d8bc99
+        run: |
+          curl --proto '=https' --fail --silent --show-error --retry 3 \
+            "https://archive.mozilla.org/pub/firefox/releases/$FIREFOX_VERSION/linux-x86_64/en-US/firefox-$FIREFOX_VERSION.tar.xz" \
+            --output firefox.tar.xz
+          echo "$FIREFOX_SHA256  firefox.tar.xz" | sha256sum --check
+          tar xf firefox.tar.xz
+          ./firefox/firefox --version
+      - name: Verify filtering in a fresh Firefox profile
+        env:
+          FIREFOX: ${{ runner.temp }}/firefox/firefox
+        run: python3 tests/firefox.py --firefox "$FIREFOX" --package dist/netwarden-0.1.18-firefox.zip
+
   plumber:
     name: Verify workflow security
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'

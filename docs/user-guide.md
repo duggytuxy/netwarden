@@ -8,9 +8,19 @@ On a fresh installation, protection starts **off** and **Blocklist only** is sel
 
 Selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
 
-**Browser language** uses the first supported language from Chromium's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
+**Browser language** uses the first supported language from the browser's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
 ![NETwarden popup in light and dark themes](../branding/watchcat/interface-preview.png)
+
+## Desktop Firefox
+
+The Firefox package requires desktop Firefox 153 or later. Open the Extensions menu, pin NETwarden, and choose **Enable** in its popup to begin filtering. Fresh installations select **Blocklist only**. Give the extension access to the sites you want it to protect. Private windows also require Firefox's separate private browsing permission.
+
+Firefox applies network rules directly. Intercepted same-tab links can show NETwarden's warning with the matching evidence. Firefox uses the same error for several kinds of cancelled navigation. For an ambiguous cancellation, the browser handles the result and NETwarden omits it from blocked-host history and the request counter. The counter can therefore show fewer blocks than the network filter enforces.
+
+In External links and All links modes, Firefox registers a numeric IP initiator after the page guard starts. An early script navigation on a newly opened IP address can precede this step.
+
+Import local text files as snapshots. To refresh one, select the updated file again. The exact built-in HTTPS list presets can refresh automatically. For other HTTPS list addresses, Firefox prompts for the optional authentication information permission because the address can contain an access token. Removing that permission in Firefox stops subsequent custom downloads. Existing imported rules continue to filter.
 
 ## Choose what to block
 

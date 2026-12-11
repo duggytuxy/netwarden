@@ -9,7 +9,7 @@ const test = require("node:test");
 
 const project = path.resolve(__dirname, "..");
 
-function fixture(t) {
+function fixture(t, firefox = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "netwarden-packaging-"));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const env = {...process.env};
@@ -24,6 +24,15 @@ function fixture(t) {
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(project, "extension/manifest.json"), "utf8"));
   manifest.version = "1.2.3";
+  if (firefox) {
+    manifest.content_scripts.push({world: "MAIN", matches: ["https://publisher.test/*"], js: ["player.js"]});
+    for (const name of ["firefox-api.js", "firefox-storage.js"]) write("firefox/" + name, "// Firefox fixture\n");
+    for (const name of ["first.js", "second.js", "player.js"]) write("extension/" + name, "// Module fixture\n");
+    write("extension/background.js", 'if (typeof importScripts === "function") {\n  importScripts("second.js", "first.js");\n}\n');
+    for (const page of ["options.html", "popup.html", "warning.html"]) {
+      write("extension/" + page, '<head>\n  <script defer src="first.js"></script>\n</head>\n');
+    }
+  }
   write("extension/manifest.json", JSON.stringify(manifest));
   write("SECURITY.md", "## Supported versions\n[1.2.3](https://github.com/duggytuxy/netwarden/releases/tag/v1.2.3)\n");
   write("branding/watchcat/avatar.png", "artwork fixture");
@@ -57,6 +66,44 @@ test("complete ZIPs match their selected revision, including artwork and archive
   f.verify(["--tag", "v1.2.3"]);
   f.python(["-c", "import zipfile\nwith zipfile.ZipFile('dist/netwarden-watchcat-kit.zip', 'a') as z: z.comment = b'fixture'"]);
   assert.match(f.verify(["--tag", "v1.2.3"], 1).stderr, /artwork|watchcat/);
+});
+
+test("Firefox packages preserve script order, content isolation and supported network rule types", t => {
+  const f = fixture(t, true);
+  const archive = "dist/netwarden-1.2.3-firefox.zip";
+  const read = (file, zip = archive) => f.python(["-c",
+    "import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))", zip, file]).stdout;
+  f.build("--firefox", "--revision", "HEAD");
+  assert.deepEqual(fs.readdirSync(path.join(f.root, "dist")), [path.basename(archive)]);
+  const manifest = JSON.parse(read("manifest.json"));
+  const api = "firefox-api.js", storage = "firefox-storage.js";
+  assert.deepEqual(manifest.background, {scripts: [api, storage, "second.js", "first.js", "background.js"]});
+  assert.equal(manifest.minimum_chrome_version, undefined);
+  assert.equal(manifest.browser_specific_settings.gecko.id, "netwarden@data-shield.eu");
+  assert.deepEqual(manifest.browser_specific_settings.gecko.data_collection_permissions,
+    {required: ["none"], optional: ["authenticationInfo"]});
+  assert.deepEqual(manifest.permissions, f.manifest.permissions);
+  assert.deepEqual(manifest.host_permissions, f.manifest.host_permissions);
+  assert.deepEqual(manifest.content_scripts[0].js, [api, ...f.manifest.content_scripts[0].js]);
+  assert.deepEqual(manifest.content_scripts[1], f.manifest.content_scripts[1]);
+  for (const page of ["options.html", "popup.html", "warning.html"]) {
+    const scripts = [...read(page).matchAll(/<script defer src="([^"]+)"/g)].map(match => match[1]);
+    assert.deepEqual(scripts, page === "warning.html" ? [api, "first.js"] : [api, storage, "first.js"]);
+  }
+  const rules = JSON.parse(read("legacy-ad-rules.json"));
+  const types = rules.find(rule => rule.id === 50).condition.resourceTypes;
+  assert.ok(types.includes("imageset") && types.includes("beacon") && types.includes("web_manifest"));
+  assert.ok(!types.includes("webtransport") && !types.includes("webbundle"));
+
+  const first = fs.readFileSync(path.join(f.root, archive));
+  f.write("firefox/" + storage, "// Pending Firefox changes\n");
+  f.build("--firefox", "--revision", "HEAD");
+  assert.deepEqual(fs.readFileSync(path.join(f.root, archive)), first);
+  f.build("--firefox");
+  assert.equal(read(storage), "// Pending Firefox changes\n");
+  f.build();
+  assert.deepEqual(JSON.parse(read("manifest.json", "dist/netwarden-1.2.3.zip")), f.manifest);
+  f.python(["-c", "import zipfile; assert 'firefox-api.js' not in zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist()"]);
 });
 
 test("release policy verifies every content script, browser settings and portable archive paths", t => {

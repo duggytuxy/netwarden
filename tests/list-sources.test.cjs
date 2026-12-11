@@ -6,12 +6,40 @@ const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
-function sources(fetch) {
+function sources(fetch, platform = {}) {
   const script = readFileSync(path.join(__dirname, "../extension/list-sources.js"), "utf8");
-  const ctx = vm.createContext({ URL, fetch, TextDecoder, AbortSignal });
+  const ctx = vm.createContext({ URL, fetch, TextDecoder, AbortSignal, ...platform });
   vm.runInContext(script, ctx);
   return ctx.NetwardenListSources;
 }
+
+test("Firefox checks current consent before every custom feed request", async () => {
+  const calls = [];
+  let allowed = false;
+  const permissions = {
+    async request(request) {
+      assert.deepEqual(Array.from(request.data_collection), ["authenticationInfo"]);
+      return allowed;
+    },
+    async getAll() { return {data_collection: allowed ? ["authenticationInfo"] : []}; }
+  };
+  const lists = sources(async address => {
+    calls.push(address);
+    return new Response("blocked.test\n");
+  }, {NetwardenFirefox: true, browser: {permissions}});
+  const address = lists.presets.hagezi + "?access=fixture";
+  assert.equal(lists.needsDataConsent(address), true);
+  assert.equal(lists.needsDataConsent(lists.presets.hagezi), false);
+  assert.equal(await lists.requestDataConsent(), false);
+  await assert.rejects(lists.fetchUpdate(address), /customSubscriptionConsent/);
+  allowed = true;
+  assert.equal(await lists.requestDataConsent(), true);
+  await lists.fetchUpdate(address);
+  allowed = false;
+  await assert.rejects(lists.fetchUpdate(address, {etag: '"cached"'}), /customSubscriptionConsent/);
+  await lists.fetchUpdate(lists.presets.hagezi);
+  assert.deepEqual(calls, [address, lists.presets.hagezi]);
+});
 
 test("remote imports accept only explicit HTTPS sources and send no credentials", async () => {
   const calls = [];

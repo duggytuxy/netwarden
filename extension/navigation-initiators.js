@@ -103,8 +103,13 @@ zuerich zw`;
     if (!knownRoots) {
       knownRoots = new Set(rootNames.split(/\s+/));
       for (const name of ["alt", "example", "invalid", "local", "localhost", "onion", "test"]) knownRoots.add(name);
-      // Chromium matches an IPv4 initiator by its last decimal octet.
-      for (let octet = 0; octet < 256; octet++) knownRoots.add(String(octet));
+      if (globalThis.NetwardenFirefox) {
+        // Gecko keeps a terminal DNS dot in the native domain comparison.
+        for (const name of [...knownRoots]) knownRoots.add(name + ".");
+      } else {
+        // Chromium matches an IPv4 initiator by its last decimal octet.
+        for (let octet = 0; octet < 256; octet++) knownRoots.add(String(octet));
+      }
     }
     return knownRoots;
   }

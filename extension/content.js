@@ -212,7 +212,7 @@
   }
 
   function discoverRoot(host) {
-    const root = chrome.dom?.openOrClosedShadowRoot?.(host) || host.shadowRoot;
+    const root = chrome.dom?.openOrClosedShadowRoot?.(host) || host.openOrClosedShadowRoot || host.shadowRoot;
     if (!root || scannedRoots.has(root)) return;
     scannedRoots.add(root);
     observeShadow(root);
@@ -320,7 +320,7 @@
     if (path[0] instanceof HTMLElement) {
       let root;
       try {
-        root = chrome.dom?.openOrClosedShadowRoot?.(path[0]);
+        root = chrome.dom?.openOrClosedShadowRoot?.(path[0]) ?? path[0].openOrClosedShadowRoot;
       } catch (error) {
         if (error?.message?.includes("Extension context invalidated")) {
           retireDocument();

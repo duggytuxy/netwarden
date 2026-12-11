@@ -1,9 +1,15 @@
 "use strict";
 
 globalThis.NetwardenProtectionRules = (() => {
+  // Gecko reports responsive images, beacons and several other HTTP
+  // subresources under their own DNR types.
+  const imageTypes = globalThis.NetwardenFirefox ? ["image", "imageset"] : ["image"];
+  const pingTypes = globalThis.NetwardenFirefox ? ["ping", "beacon"] : ["ping"];
+  const otherTypes = globalThis.NetwardenFirefox ?
+    ["other", "xslt", "xml_dtd", "web_manifest", "speculative", "json"] : ["webtransport", "webbundle", "other"];
   const resourceTypes = [
-    "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest",
-    "ping", "csp_report", "media", "webtransport", "webbundle", "other"
+    "sub_frame", "stylesheet", "script", ...imageTypes, "font", "object", "xmlhttprequest",
+    ...pingTypes, "csp_report", "media", ...otherTypes
   ];
   // Dedicated advertising delivery, measurement, and analytics endpoints.
   // Lists imported by the user supplement this small, offline starting set.
@@ -52,7 +58,7 @@ globalThis.NetwardenProtectionRules = (() => {
         // compiled regex budget without using another dynamic rule.
         id: 51, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["facebook.com", "youtube.com", "youtube-nocookie.com"],
-          resourceTypes: ["sub_frame", "image", "xmlhttprequest", "ping"], isUrlFilterCaseSensitive: true,
+          resourceTypes: ["sub_frame", ...imageTypes, "xmlhttprequest", ...pingTypes], isUrlFilterCaseSensitive: true,
           excludedRequestDomains: ["m.youtube-nocookie.com"],
           regexFilter: "^https?://([^/]*k[.][a-z]+/[tT][rR]([^a-zA-Z0-9_.%-]|$)|" +
             "((www|m)[.])?[b-z-]+([.][a-z0-9:]+/youtubei/v1/log_event|" +
@@ -91,13 +97,13 @@ globalThis.NetwardenProtectionRules = (() => {
         // Conversion tags also send events directly, without their loader script.
         id: 60, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com"],
-          resourceTypes: ["sub_frame", "image", "ping", "script", "xmlhttprequest"],
+          resourceTypes: ["sub_frame", ...imageTypes, ...pingTypes, "script", "xmlhttprequest"],
           regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
             "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
       }, {
         // Quality reports share a path with other player calls. Match the named streaming statistics event.
         id: 61, priority: 2, action: { type: "block" },
-        condition: { requestDomains: ["youtube.com", "youtube-nocookie.com"], resourceTypes: ["sub_frame", "image", "ping", "xmlhttprequest"],
+        condition: { requestDomains: ["youtube.com", "youtube-nocookie.com"], resourceTypes: ["sub_frame", ...imageTypes, ...pingTypes, "xmlhttprequest"],
           regexFilter: "^https?://[^/?#]+/((ytcs/(adview|adinteraction)|pcs/activeview|ptracking)/?([?]|$)|" +
             "api/stats/qoe[?]([^#]*&)?event=streamingstats(&|$))",
           isUrlFilterCaseSensitive: true }

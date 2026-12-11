@@ -17,7 +17,9 @@ npm run lint
 npm test
 ```
 
-To try a change in the browser, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `extension` directory. After editing a script, reload NETwarden on the extensions page and refresh the page you are testing. The browser suite uses Chromium and OpenSSL. [Browser test instructions](docs/development.md#test-and-package)
+In Chrome or Chromium 119 or later, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `extension` directory. After an edit, reload NETwarden and refresh the page under test.
+
+In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.1.18-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
 ## Code style
 
@@ -31,17 +33,19 @@ Describe the behavior you expected, what happened, the browser and extension ver
 
 1. Discuss changes to permission scope, stored data or filtering behavior during design. Explain which page or browser action the change should cover and how it affects ordinary navigation.
 2. Keep the patch focused. Write code, comments and documentation in English. When changing user-visible text, update the English source and every supported locale. Keep scripts and assets local to the extension. [Supported interface languages](README.md#interface-languages)
-3. Run the unit suite and the Chromium integration suite. Cover the specific behavior that could regress. For filtering changes, include an ordinary link, widget or layout that should continue to work. For appearance changes, check light, dark and system-following modes. Include the browser version and test results with your patch. [Test instructions](docs/development.md#test-and-package)
+3. Run the unit suite and the integration tests for the browsers your change affects. Exercise shared filtering changes in both Chromium and Firefox. Cover the specific behavior that could regress. For filtering changes, include an ordinary link, widget or layout that should continue to work. For appearance changes, check light, dark and system-following modes. Include the browser version and test results with your patch. [Test instructions](docs/development.md#test-and-package)
 4. Describe the user-visible impact and any new permissions in the pull request. Include screenshots for interface changes with all personal browsing data removed. During review, check message sender validation, domain matching, data handling and behavior when protection is off.
 
 Use GitHub Issues for bugs and feature requests. Submit changes through a pull request. [Issues](https://github.com/duggytuxy/netwarden/issues) · [Pull requests](https://github.com/duggytuxy/netwarden/pulls)
 
-Sign your commits with a key registered to your GitHub account. The default branch requires the **Verify extension** check. It runs the unit tests, checks the release package and runs the browser tests with Chrome for Testing. [GitHub commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
+Sign your commits with a key registered to your GitHub account. The default branch requires the **Verify extension** check. It runs the unit tests, checks the Chromium release package and runs the Chromium suite with Chrome for Testing. The **Verify the Firefox package** job builds the Firefox archive and tests it in a fresh Firefox ESR profile. [GitHub commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
 
 ## Release versions
 
 NETwarden uses three numbers in the order `MAJOR.MINOR.PATCH`. Increment the major number for incompatible changes, the minor number for backwards-compatible features and the patch number for backwards-compatible fixes. Reset the lower numbers to zero when incrementing a higher number. The initial `0.x.y` series is in active development. [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
-For version `0.1.18`, the extension manifest uses `0.1.18`, the OpenPGP-signed Git tag is `v0.1.18`, and the downloads are `netwarden-0.1.18.zip` and `netwarden-0.1.18.crx`. Before tagging, run `python3 scripts/package.py` and `python3 .github/scripts/verify-package.py --tag v0.1.18` with the intended version. Publish the detached package signatures and signed checksums with the immutable release.
+The original Chromium release uses manifest version `0.1.18` and the OpenPGP-signed Git tag `v0.1.18`. Its downloads are `netwarden-0.1.18.zip` and `netwarden-0.1.18.crx`. For a new Chromium release, run `python3 scripts/package.py` and check the candidate with `python3 .github/scripts/verify-package.py --tag vX.Y.Z`, substituting its manifest version for `X.Y.Z`. Publish the detached package signatures and signed checksums with the immutable release.
+
+The desktop Firefox port also uses manifest version `0.1.18`. Build `netwarden-0.1.18-firefox.zip` from the revision containing the port and use it for the addons.mozilla.org submission. Mozilla signs the Firefox distribution package. [Release verification](docs/verify-releases.md)
 
 By contributing, you agree to license your contribution under the project's [MIT License](LICENSE).
