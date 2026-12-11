@@ -7,6 +7,7 @@ globalThis.NetwardenLanguageNames = {
 
 globalThis.NetwardenInterfaceMessages = {
   en: {
+    customSubscriptionConsent: "The list server receives the full custom URL, including any access token, on import and hourly updates. Allow authentication information in Firefox to enable these downloads.",
     installedVersion: "Version {version}",
     githubRepository: "GitHub repository",
     donatePaypal: "Donate via PayPal",
@@ -139,6 +140,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Check your domain rules and try again."
   },
   fr: {
+    customSubscriptionConsent: "Lors de l’importation et des mises à jour horaires, le serveur de la liste reçoit l’URL personnalisée complète, y compris tout jeton d’accès. Autorisez l’envoi des informations d’authentification dans Firefox pour activer ces téléchargements.",
     installedVersion: "Version {version}",
     githubRepository: "Dépôt GitHub",
     donatePaypal: "Faire un don via PayPal",
@@ -271,6 +273,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Vérifiez vos règles par domaine et réessayez."
   },
   it: {
+    customSubscriptionConsent: "All’importazione e a ogni aggiornamento orario, il server della lista riceve l’URL personalizzato completo, inclusi eventuali token di accesso. Consenti l’invio delle informazioni di autenticazione in Firefox per attivare questi download.",
     installedVersion: "Versione {version}",
     githubRepository: "Repository GitHub",
     donatePaypal: "Dona tramite PayPal",
@@ -403,6 +406,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Controlla le regole per dominio e riprova."
   },
   es: {
+    customSubscriptionConsent: "Al importar la lista y actualizarla cada hora, el servidor recibe la URL personalizada completa, incluido cualquier token de acceso. Permite el envío de información de autenticación en Firefox para activar estas descargas.",
     installedVersion: "Versión {version}",
     githubRepository: "Repositorio de GitHub",
     donatePaypal: "Donar con PayPal",
@@ -535,6 +539,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Revisa las reglas por dominio y vuelve a intentarlo."
   },
   pl: {
+    customSubscriptionConsent: "Podczas importu i aktualizacji co godzinę serwer listy otrzymuje pełny niestandardowy adres URL wraz z ewentualnym tokenem dostępu. Aby włączyć pobieranie, zezwól w Firefoksie na przesyłanie danych uwierzytelniających.",
     installedVersion: "Wersja {version}",
     githubRepository: "Repozytorium na GitHubie",
     donatePaypal: "Wesprzyj przez PayPal",
@@ -667,6 +672,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Sprawdź reguły dla domen i spróbuj ponownie."
   },
   de: {
+    customSubscriptionConsent: "Beim Import und bei stündlichen Aktualisierungen erhält der Listenserver die vollständige benutzerdefinierte URL einschließlich eines eventuell enthaltenen Zugriffstokens. Erlauben Sie in Firefox die Übermittlung von Authentifizierungsinformationen, um diese Downloads zu aktivieren.",
     installedVersion: "Version {version}",
     githubRepository: "GitHub-Repository",
     donatePaypal: "Über PayPal spenden",
@@ -799,6 +805,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Prüfen Sie Ihre Domainregeln und versuchen Sie es erneut."
   },
   nl: {
+    customSubscriptionConsent: "Bij het importeren en bij elk uur dat de lijst wordt bijgewerkt, ontvangt de lijstserver de volledige aangepaste URL, inclusief een eventueel toegangstoken. Geef Firefox toestemming om authenticatiegegevens te versturen voor deze downloads.",
     installedVersion: "Versie {version}",
     githubRepository: "GitHub-repository",
     donatePaypal: "Doneren via PayPal",
@@ -931,6 +938,7 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Controleer je domeinregels en probeer het opnieuw."
   },
   pt: {
+    customSubscriptionConsent: "Na importação e nas atualizações de hora a hora, o servidor da lista recebe o URL personalizado completo, incluindo qualquer token de acesso. Para ativar estas transferências, permita o envio de informações de autenticação no Firefox.",
     installedVersion: "Versão {version}",
     githubRepository: "Repositório no GitHub",
     donatePaypal: "Fazer um donativo via PayPal",

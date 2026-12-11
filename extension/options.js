@@ -146,7 +146,7 @@
     updateDirtyState();
   });
   form.addEventListener("submit", submit);
-  chrome.storage.onChanged.addListener((changes, area) => {
+  (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area === "local" && changes.settings?.newValue && stored && !busy) {
       display(changes.settings.newValue, true);
     }

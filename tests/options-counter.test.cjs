@@ -40,6 +40,41 @@ function elements() {
   };
 }
 
+test("restoring Firefox custom feeds requests consent on the resume click and respects denial", async () => {
+  for (const [decision, grant, expected] of [["resume", true, "resume"], ["resume", false, undefined],
+    ["offline", false, "offline"], ["cancel", false, undefined]]) {
+    const document = elements();
+    const find = id => document.getElementById(id);
+    const resume = new EventTarget();
+    find("backup-review").querySelector = () => resume;
+    find("backup-file").files = [new Blob(["backup"])];
+    let active = false, prompts = 0, committed;
+    const context = vm.createContext({document, crypto: {randomUUID: () => "token"}, NetwardenI18n: {t: (_l, k) => k},
+      NetwardenSettingsBackup: {maxBytes: 100}, NetwardenImportStore: {stageTransfer() {}, takeTransfer: async () => {}},
+      NetwardenListSources: {async requestDataConsent() { assert.ok(active); prompts++; return grant; }},
+      NetwardenUI: {async chooseInDialog() {
+        active = true;
+        if (decision === "resume") resume.dispatchEvent(new Event("click"));
+        active = false;
+        return decision;
+      }},
+      chrome: {extension: {inIncognitoContext: false}, tabs: {getCurrent: async () => ({incognito: false})},
+        runtime: {async sendMessage(message) {
+          if (!message.approval) return {error: "reviewSubscriptions", approval: "reviewed", origins: [], customSubscription: true};
+          committed = message.decision;
+          return {ok: true};
+        }}}
+    });
+    load(context, "options-backup.js");
+    await context.NetwardenBackupPanel.start(() => {});
+    await find("restore-backup").listeners.click();
+    assert.equal(prompts, Number(decision === "resume"));
+    assert.equal(committed, expected);
+    assert.equal(find("backup-consent-help").hidden, false);
+    if (decision === "resume" && !grant) assert.equal(find("backup-status").textContent, "customSubscriptionConsent");
+  }
+});
+
 test("popup counter follows the current tab and window, including delayed replies and the display cap", async () => {
   const document = elements();
   const onActivated = event(), onChanged = event();

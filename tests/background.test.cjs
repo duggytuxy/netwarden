@@ -32,7 +32,7 @@ function event() {
   };
 }
 
-function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = false) {
+function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = false, firefoxOrigin) {
   const onChanged = event();
   const failures = { rules: false, local: false };
   const counts = { rules: 0, builds: 0, session: 0, payloadReads: 0 };
@@ -111,7 +111,8 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
     data[key] = next;
   }
   const chrome = {
-    runtime: { id, getURL: path => extensionOrigin + "/" + path, onMessage: event(), onInstalled: event(), onStartup: event() },
+    runtime: { id: firefoxOrigin ? "netwarden@example.test" : id, getURL: path => (firefoxOrigin || extensionOrigin) + "/" + path,
+      onMessage: event(), onInstalled: event(), onStartup: event() },
     tabs: { create: async props => { data.openedTab = props.url; }, sendMessage: async () => {}, onCreated: event(), onRemoved: event(), onUpdated: event(), query: async () => [] },
     scripting: {
       async getRegisteredContentScripts() { return structuredClone(data.playerScripts || []); },
@@ -137,6 +138,12 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
     NetwardenImportStore: listStore, NetwardenProtectionRules: {
       build() { counts.builds++; return []; }, resourceTypes: ["image", "script", "xmlhttprequest"]
     } });
+  if (firefoxOrigin) {
+    context.NetwardenFirefox = true;
+    context.NetwardenPrivateStorage = area("local");
+    delete chrome.storage.local.setAccessLevel;
+    delete chrome.declarativeNetRequest.setExtensionActionOptions;
+  }
   context.importScripts = (...names) => {
     for (const name of names) {
       if (name !== "import-store.js" && (name !== "protection-rules.js" || realBuiltins)) {
@@ -633,6 +640,36 @@ const removeList = name => ({ type: "removeList", name });
 const catalog = { type: "getLists" };
 const fixture = ["||deny.test^", "@@||except.deny.test^", "||also.except.deny.test^",
   "https://url.test/Path?query=1", "https://except.deny.test/excluded", "||unsupported.test^$script"].join("\n");
+
+test("Firefox authenticates its UUID origin and builds network rules for its resource types and HTTP methods", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const {chrome, send, data} = worker(undefined, true, origin);
+  const sender = {id: chrome.runtime.id, url: origin + "/options.html", origin, frameId: 0};
+  assert.equal((await send(sender, get)).settings.mode, "listed");
+  assert.equal((await send(sender, importList("Feed", fixture))).ok, true);
+  for (const invalid of [{...sender, id}, {...sender, origin: extensionOrigin}, {...sender, url: extensionOrigin + "/options.html"},
+    {...sender, frameId: 1}, {...sender, url: origin + "/content.js"}]) {
+    assert.equal((await send(invalid, catalog)).error, "notAllowed");
+  }
+  assert.equal((await send(sender, patch({enabled: true, mode: "listed", blockResources: true, blockWebSockets: true}))).ok, true);
+  const domainRule = data.rules.find(rule => rule.id >= 100 && rule.condition.requestDomains);
+  assert.equal(domainRule.condition.requestMethods, undefined);
+  for (const type of ["beacon", "imageset", "websocket", "json"]) assert.ok(domainRule.condition.resourceTypes.includes(type));
+  for (const type of ["webtransport", "webbundle"]) assert.ok(!domainRule.condition.resourceTypes.includes(type));
+  const marker = new RegExp(data.rules.find(rule => rule.id === 4).condition.regexFilter);
+  for (const scheme of ["http", "https", "ws", "wss"]) assert.equal(marker.test(scheme + "://example.test/"), false);
+  assert.equal(marker.test("moz-extension://example/"), true);
+  assert.equal((await send(sender, patch({mode: "external"}))).ok, true);
+  const webpage = {...localPage("192.0.2.2"), id: chrome.runtime.id, documentId: "example-document"};
+  assert.equal((await send(webpage, get)).ok, true);
+  const domains = data.sessionRules.find(rule => rule.id === 1).condition.initiatorDomains;
+  assert.ok(domains.every(host => new URL("http://" + host).hostname === host));
+  assert.ok(domains.includes("com.") && domains.includes("192.0.2.2"));
+  chrome.webRequest.onErrorOccurred.emit({error: "NS_ERROR_ABORT", tabId: 2, type: "main_frame",
+    url: "https://deny.test/", method: "GET", frameId: 0});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await send(sender, {type: "getAutoBlocks"})).entries, []);
+});
 
 test("list operations are restricted to options and report summaries without exposing feed contents", async () => {
   const { send, data } = worker();

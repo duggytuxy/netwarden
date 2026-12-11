@@ -72,6 +72,17 @@ globalThis.NetwardenListSources = (() => {
     return result;
   }
 
+  function needsDataConsent(address) {
+    // Custom paths and queries can contain access tokens. Compare the entire
+    // normalized URL so only the exact bundled preset endpoints are exempt.
+    return globalThis.NetwardenFirefox === true && !Object.values(presets).includes(address);
+  }
+
+  function requestDataConsent() {
+    // Call directly from the user's click or submit event to preserve activation.
+    return browser.permissions.request({data_collection: ["authenticationInfo"]});
+  }
+
   async function fetchUpdate(input, validators = {}) {
     const address = normalizeUrl(input);
     const previous = safeValidators(validators?.etag, validators?.lastModified);
@@ -79,6 +90,11 @@ globalThis.NetwardenListSources = (() => {
     if (previous.etag) headers["If-None-Match"] = previous.etag;
     if (previous.lastModified) headers["If-Modified-Since"] = previous.lastModified;
     let response;
+    if (needsDataConsent(address)) {
+      // Check every download, including restored and scheduled subscriptions.
+      const permissions = await browser.permissions.getAll();
+      if (!permissions.data_collection?.includes("authenticationInfo")) throw new Error("customSubscriptionConsent");
+    }
     try {
       response = await fetch(address, {
         credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", mode: "cors",
@@ -108,5 +124,5 @@ globalThis.NetwardenListSources = (() => {
     return readText(file.stream(), file.size, signal);
   }
 
-  return Object.freeze({ presets, normalizeUrl, fetchUpdate, readUrl, readFile });
+  return Object.freeze({ presets, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
 })();

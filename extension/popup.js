@@ -70,7 +70,7 @@
   document.getElementById("open-settings").addEventListener("click", () =>
     chrome.runtime.openOptionsPage().catch(showError)
   );
-  chrome.storage.onChanged.addListener((changes, area) => {
+  (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area === "local" && changes.settings && !busy) void refresh();
   });
   void refresh();

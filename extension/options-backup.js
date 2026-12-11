@@ -6,7 +6,7 @@ globalThis.NetwardenBackupPanel = (() => {
   const save = document.getElementById("export-backup");
   const restore = document.getElementById("restore-backup");
   const status = document.getElementById("backup-status");
-  const errors = new Set(["invalidBackup", "backupTooLarge", "backupChanged", "ruleLimit", "storageError"]);
+  const errors = new Set(["invalidBackup", "backupTooLarge", "backupChanged", "ruleLimit", "storageError", "customSubscriptionConsent"]);
   let language = "auto", message = "", busy = false, allowed = false;
 
   function render() {
@@ -15,6 +15,24 @@ globalThis.NetwardenBackupPanel = (() => {
     document.getElementById("backup-name").textContent = file.files[0]?.name || "";
     status.dataset.error = String(errors.has(message));
     status.textContent = message ? NetwardenI18n.t(language, message) : "";
+  }
+
+  async function reviewSubscriptions(customSubscription) {
+    const dialog = document.getElementById("backup-review");
+    document.getElementById("backup-consent-help").hidden = !customSubscription;
+    if (!customSubscription) return NetwardenUI.chooseInDialog(dialog);
+    // The dialog close event runs after the activation that authorizes a Firefox permission request.
+    const resume = dialog.querySelector('button[value="resume"]');
+    let consent;
+    const request = () => { consent = NetwardenListSources.requestDataConsent().catch(() => false); };
+    resume.addEventListener("click", request);
+    try {
+      const decision = await NetwardenUI.chooseInDialog(dialog);
+      if (decision === "resume" && !await consent) throw new Error("customSubscriptionConsent");
+      return decision;
+    } finally {
+      resume.removeEventListener("click", request);
+    }
   }
 
   async function transfer(isRestore, restored) {
@@ -38,7 +56,7 @@ globalThis.NetwardenBackupPanel = (() => {
           item.textContent = origin;
           return item;
         }));
-        const decision = await NetwardenUI.chooseInDialog(document.getElementById("backup-review"));
+        const decision = await reviewSubscriptions(result.customSubscription === true);
         if (decision !== "offline" && decision !== "resume") { message = ""; return; }
         result = await chrome.runtime.sendMessage({...request, approval: result.approval, decision});
       }

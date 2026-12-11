@@ -12,7 +12,7 @@ globalThis.NetwardenListsPanel = (() => {
   const status = document.getElementById("import-status");
   const errors = new Set([
     "chooseFileError", "invalidUrl", "tooLarge", "downloadFailed", "invalidList",
-    "emptyList", "ruleLimit", "storageError", "fileAccessError", "regularWindowRequired"
+    "emptyList", "ruleLimit", "storageError", "fileAccessError", "regularWindowRequired", "customSubscriptionConsent"
   ]);
   let subscriptionsAllowed;
   let language = "auto";
@@ -43,6 +43,7 @@ globalThis.NetwardenListsPanel = (() => {
     const preset = NetwardenListSources.presets[source.value];
     document.getElementById("file-field").hidden = source.value !== "file";
     document.getElementById("url-field").hidden = source.value !== "url";
+    document.getElementById("custom-consent-help").hidden = globalThis.NetwardenFirefox !== true;
     document.getElementById("preset-field").hidden = !preset;
     document.getElementById("threats-help").hidden = source.value !== "threats";
     document.getElementById("preset-url").textContent = preset || "";
@@ -212,6 +213,9 @@ globalThis.NetwardenListsPanel = (() => {
     if (!subscriptionsAllowed) throw new Error("regularWindowRequired");
     const address = NetwardenListSources.presets[source.value] || url.value.trim();
     const location = new URL(NetwardenListSources.normalizeUrl(address));
+    if (NetwardenListSources.needsDataConsent(location.href) && !await NetwardenListSources.requestDataConsent()) {
+      throw new Error("customSubscriptionConsent");
+    }
     const name = await sourceName(location.host + location.pathname);
     const importToken = await beginImport(name, location.href);
     const download = await chrome.runtime.sendMessage({type: "downloadSubscription", url: location.href});
@@ -244,7 +248,7 @@ globalThis.NetwardenListsPanel = (() => {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void run(() => request({ type: "getLists" }));
   });
-  chrome.storage.onChanged.addListener((changes, area) => {
+  (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area === "local" && Object.hasOwn(changes, "listRefreshRevision") && !document.hidden) {
       void run(() => request({type: "getLists"}));
     }

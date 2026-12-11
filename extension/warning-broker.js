@@ -3,6 +3,8 @@
 globalThis.NetwardenWarnings = (() => {
   const storageKey = "navigationWarnings";
   const alarmName = "expireNavigationWarnings";
+  const extensionBase = new URL(chrome.runtime.getURL(""));
+  const extensionOrigin = extensionBase.protocol + "//" + extensionBase.host;
   const lifetime = 5 * 60 * 1000;
   const limit = 64;
   // Imported rules start at 100. Only concurrent, user-approved visits occupy these slots.
@@ -123,6 +125,10 @@ globalThis.NetwardenWarnings = (() => {
     return tab?.pendingUrl || tab?.url;
   }
 
+  function navigating(tab) {
+    return !!tab.pendingUrl || (globalThis.NetwardenFirefox && tab.status !== "complete");
+  }
+
   async function open(tabId, url, expected, current, fromLink, valid = () => true) {
     const found = await evidence(url, current);
     if (!found.length) return {ok: false, error: "notAllowed"};
@@ -138,7 +144,7 @@ globalThis.NetwardenWarnings = (() => {
       // A match alone cannot authorize replacing a tab. Verify the current
       // navigation again after asynchronous catalog and storage reads.
       const tab = await chrome.tabs.get(tabId);
-      if (!valid() || tab.incognito !== false || tab.pendingUrl || tab.url !== expected) throw new Error("Obsolete navigation");
+      if (!valid() || tab.incognito !== false || navigating(tab) || tab.url !== expected) throw new Error("Obsolete navigation");
       await chrome.tabs.update(tabId, {url: warningUrl(token)});
     } catch {
       if (previous) items[tabId] = previous;
@@ -201,7 +207,7 @@ globalThis.NetwardenWarnings = (() => {
     }
     if (source.incognito) {
       const tab = await chrome.tabs.get(source.tabId);
-      if (!valid() || !tab.incognito || tab.pendingUrl || tab.url !== source.webUrl) return {ok: false, error: "notAllowed"};
+      if (!valid() || !tab.incognito || navigating(tab) || tab.url !== source.webUrl) return {ok: false, error: "notAllowed"};
       await chrome.tabs.update(source.tabId, {url: warningUrl("private")});
       return {ok: true};
     }
@@ -229,7 +235,7 @@ globalThis.NetwardenWarnings = (() => {
       for (const event of events) event.addListener(ended, filter);
       await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [], addRules: [{
         id, priority: 3, action: {type: "allow"}, condition: {...condition, isUrlFilterCaseSensitive: true,
-          initiatorDomains: [chrome.runtime.id], tabIds: [tabId], resourceTypes: ["main_frame"], requestMethods: ["get"]}
+          initiatorDomains: [extensionBase.hostname], tabIds: [tabId], resourceTypes: ["main_frame"], requestMethods: ["get"]}
       }]});
     } catch (error) {
       for (const event of events) event.removeListener(ended);
@@ -245,7 +251,8 @@ globalThis.NetwardenWarnings = (() => {
     if (!source.warning) return {ok: false, error: "notAllowed"};
     const {tabId, warning} = source;
     const tab = await chrome.tabs.get(tabId);
-    if (tab.incognito !== false || observedAddress(tab) !== warningUrl(warning)) return {ok: false, error: "notAllowed"};
+    if (tab.incognito !== false || observedAddress(tab) !== warningUrl(warning) ||
+        (type !== "getWarning" && navigating(tab))) return {ok: false, error: "notAllowed"};
     const items = await entries();
     const record = items[tabId];
     const valid = record?.token === warning && record.expires > Date.now();
@@ -267,7 +274,8 @@ globalThis.NetwardenWarnings = (() => {
       evidence: record.evidence.map(({sourceId, ...row}) => row),
       canContinue, canGoBack, language: current.settings.language, theme: current.settings.theme};
     if (type !== "continueWarning" || !canContinue) return {ok: false, error: "notAllowed"};
-    if (observedAddress(await chrome.tabs.get(tabId)) !== warningUrl(warning)) return {ok: false, error: "notAllowed"};
+    const activeTab = await chrome.tabs.get(tabId);
+    if (navigating(activeTab) || observedAddress(activeTab) !== warningUrl(warning)) return {ok: false, error: "notAllowed"};
     if (record.expires <= Date.now()) return {ok: false, error: "warningExpired"};
     if (!await issue(tabId, target, enqueue)) return {ok: false, error: "notAllowed"};
     try {
@@ -296,7 +304,7 @@ globalThis.NetwardenWarnings = (() => {
   function retryFailed(request) {
     const permit = permits.get(request.tabId);
     return permit && request.type === "main_frame" && request.method === "GET" &&
-      request.initiator === "chrome-extension://" + chrome.runtime.id && request.url.split("#", 1)[0] === permit.networkUrl;
+      request.initiator === extensionOrigin && request.url.split("#", 1)[0] === permit.networkUrl;
   }
 
   async function revokeAll() {

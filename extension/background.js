@@ -1,7 +1,9 @@
 "use strict";
 
-importScripts("threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-store.js", "import-rules.js", "protection-rules.js",
-  "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js", "warning-broker.js", "navigation-initiators.js");
+if (typeof importScripts === "function") {
+  importScripts("threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-store.js", "import-rules.js", "protection-rules.js",
+    "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js", "warning-broker.js", "navigation-initiators.js");
+}
 
 const policy = globalThis.NetwardenPolicy;
 const navigation = globalThis.NetwardenNavigationInitiators;
@@ -10,6 +12,10 @@ const store = globalThis.NetwardenImportStore;
 const badges = globalThis.NetwardenBlockCount;
 const automaticBlocks = globalThis.NetwardenAutoBlocks;
 const warnings = globalThis.NetwardenWarnings;
+const extensionBase = new URL(chrome.runtime.getURL(""));
+const extensionOrigin = extensionBase.protocol + "//" + extensionBase.host;
+const localStore = globalThis.NetwardenPrivateStorage || chrome.storage.local;
+const storageChanges = globalThis.NetwardenStorageChanges || chrome.storage.onChanged;
 // Only initiator rules depend on the browsing session. The warning broker owns its permits.
 const sessionCoreIds = [1, 7];
 const durableCoreIds = [2, 3, 4, 5, 6, 8, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
@@ -97,7 +103,10 @@ function rulesFor(settings, initiators, catalog) {
     // both scopes of the current and adjacent versions of an interrupted edit.
     const priority = 10 + 2 * catalog.version + Number(settings.blockResources) + (settings.blockWebSockets ? 4 : 0);
     rules.push({ id: 4, priority, action: { type: "allow" },
-      condition: settings.blockWebSockets ? { resourceTypes: httpTypes, excludedRequestMethods: NetwardenImportRules.methods } :
+      // Firefox treats "other" as a literal HTTP method. Match the scheme to
+      // keep custom methods protected and leave other protocols alone.
+      condition: globalThis.NetwardenFirefox ? {resourceTypes: httpTypes, regexFilter: "^(?!https?://|wss?://)"} :
+        settings.blockWebSockets ? { resourceTypes: httpTypes, excludedRequestMethods: NetwardenImportRules.methods } :
         { resourceTypes: navigationOnly, regexFilter: "^https?://$" } });
 
   }
@@ -146,14 +155,14 @@ function feedCapacity(settings, legacyBackup = false) {
 
 function scopedFeeds(rules, settings) {
   if (!settings.enabled) return [];
-  if (!settings.blockResources && !settings.blockWebSockets) return rules;
+  if (!globalThis.NetwardenFirefox && !settings.blockResources && !settings.blockWebSockets) return rules;
   const httpTypes = settings.blockResources ? allResources : navigationOnly;
   const domainTypes = settings.blockWebSockets && [...httpTypes, "websocket"];
   return rules.map(rule => {
     const condition = { ...rule.condition, resourceTypes: httpTypes };
-    if (domainTypes && NetwardenImportRules.coversDomain(rule.condition)) {
+    if ((domainTypes || globalThis.NetwardenFirefox) && NetwardenImportRules.coversDomain(rule.condition)) {
       delete condition.requestMethods;
-      condition.resourceTypes = domainTypes;
+      if (domainTypes) condition.resourceTypes = domainTypes;
     }
     return { ...rule, condition };
   });
@@ -246,18 +255,20 @@ async function load() {
   await trustedStorage;
   if (state) return state;
   const [local, session, durable, transient, catalog] = await Promise.all([
-    chrome.storage.local.get(["settings", "autoBlocks"]),
+    localStore.get(["settings", "autoBlocks"]),
     chrome.storage.session.get(["navigationInitiators", "initiators"]),
     dnr.getDynamicRules({ruleIds: durableCoreIds}),
     dnr.getSessionRules({ruleIds: [...sessionCoreIds, ...durableCoreIds]}),
     store.snapshot()
   ]);
   const stored = catalog.rollback ?? local.settings;
-  const initializeSettings = freshInstallPending && stored === undefined;
+  // Firefox has no earlier release with implicit preferences. Its first
+  // popup or content message can arrive before runtime.onInstalled.
+  const initializeSettings = (freshInstallPending || globalThis.NetwardenFirefox) && stored === undefined;
   const settings = initializeSettings ? policy.defaults() : policy.normalizeSettings(stored);
   const migrated = NetwardenFeedRefresh.migrateCatalog(catalog.entries);
   if (migrated.length) await store.updateEntries(migrated);
-  if (initializeSettings || catalog.rollback) await chrome.storage.local.set({ settings });
+  if (initializeSettings || catalog.rollback) await localStore.set({ settings });
   freshInstallPending = false;
   const initiators = await navigation.restore(settings, session.navigationInitiators);
   const rules = rulesFor(settings, initiators, catalog);
@@ -303,16 +314,15 @@ function sourceOf(sender) {
   if (sender.id !== chrome.runtime.id) return;
   try {
     const url = new URL(sender.url);
-    if (url.protocol === "chrome-extension:") {
-      if (url.pathname === "/warning.html" && url.host === chrome.runtime.id &&
-          sender.origin === "chrome-extension://" + chrome.runtime.id && sender.frameId === 0 &&
+    if (url.protocol === extensionBase.protocol) {
+      if (url.host !== extensionBase.host || sender.origin !== extensionOrigin) return;
+      if (url.pathname === "/warning.html" && sender.frameId === 0 &&
           Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 && !url.search &&
           /^#[a-f0-9-]{36}$/.test(url.hash)) {
         return {extensionPage: true, warning: url.hash.slice(1), tabId: sender.tab.id};
       }
       const options = url.pathname === "/options.html", popup = url.pathname === "/popup.html";
-      if ((!options && !popup) || url.host !== chrome.runtime.id || sender.origin !== "chrome-extension://" + chrome.runtime.id ||
-          (sender.frameId !== undefined && sender.frameId !== 0)) return;
+      if ((!options && !popup) || (sender.frameId !== undefined && sender.frameId !== 0)) return;
       return { extensionPage: true, options, popup, documentId: sender.documentId, tabId: sender.tab?.id,
         incognito: sender.tab?.incognito === true || chrome.extension?.inIncognitoContext === true };
     }
@@ -328,7 +338,15 @@ function sourceOf(sender) {
     const host = origin.hostname.replace(/\.+$/, "");
     const suffix = host.split(".").at(-1);
     // A single label shaped like an extension ID must never cover extension pages.
-    const initiator = /^[a-p]{32}$/.test(suffix) ? null : suffix;
+    const extensionHost = /^[a-p]{32}$/.test(suffix) || (globalThis.NetwardenFirefox &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(suffix));
+    let initiator = extensionHost ? null : suffix;
+    if (initiator && globalThis.NetwardenFirefox) {
+      // Gecko rejects partial IPv4 addresses in DNR and keeps a terminal
+      // DNS dot when matching initiator domains.
+      if (/^[0-9.]+$/.test(host)) initiator = host;
+      else if (origin.hostname.endsWith(".")) initiator += ".";
+    }
     const topLevelWebDocument = sender.frameId === 0 && webDocument;
     const mail = topLevelWebDocument && policy.isWebmail(url);
     const playerDocument = topLevelWebDocument && url.protocol === "https:" && !url.port &&
@@ -371,7 +389,7 @@ async function update(current, patch, source) {
     }
     if (settingsChanged) {
       await syncYouTubePlayer(settings);
-      await chrome.storage.local.set({ settings });
+      await localStore.set({ settings });
     }
   } catch (error) {
     state = undefined;
@@ -612,7 +630,9 @@ async function restoreBackup(current, message, prepared) {
       const approval = crypto.randomUUID();
       await store.stageTransfer(token, {file, approval, addresses});
       const origins = [...new Set(addresses.map(url => new URL(url).origin))].sort();
-      return {ok: false, error: "reviewSubscriptions", approval, origins};
+      const review = {ok: false, error: "reviewSubscriptions", approval, origins};
+      if (globalThis.NetwardenFirefox) review.customSubscription = addresses.some(url => NetwardenListSources.needsDataConsent(url));
+      return review;
     }
     if (decision === "offline") {
       for (const entries of pending.values()) for (const entry of entries) NetwardenSettingsBackup.offline(entry);
@@ -631,7 +651,7 @@ async function restoreBackup(current, message, prepared) {
     await warnings.revokeAll();
     await applyRules(current.rules, rules, oldIds, newFeeds);
     await syncYouTubePlayer(settings);
-    await chrome.storage.local.set({settings});
+    await localStore.set({settings});
     await store.replaceAll(sources, catalog.version);
   } catch (error) {
     state = undefined;
@@ -784,7 +804,7 @@ async function downloadSubscription(address, validators) {
     // Limit this short-lived exception to a background GET to the requested HTTPS host.
     // Web pages always have a nonnegative tab ID.
     await dnr.updateSessionRules({removeRuleIds: [id], addRules: [{id, priority: 10, action: {type: "allow"},
-      condition: {tabIds: [-1], initiatorDomains: [chrome.runtime.id], requestDomains: [new URL(address).hostname],
+      condition: {tabIds: [-1], initiatorDomains: [extensionBase.hostname], requestDomains: [new URL(address).hostname],
         urlFilter: "|https://", resourceTypes: ["xmlhttprequest"], requestMethods: ["get"]}}]});
     return await NetwardenListSources.fetchUpdate(address, validators);
   } finally {
@@ -793,7 +813,7 @@ async function downloadSubscription(address, validators) {
   }
 }
 
-const trustedStorage = chrome.storage.local.setAccessLevel({accessLevel: "TRUSTED_CONTEXTS"});
+const trustedStorage = globalThis.NetwardenPrivateStorage || chrome.storage.local.setAccessLevel({accessLevel: "TRUSTED_CONTEXTS"});
 serialized(async () => {
   await trustedStorage;
   await warnings.clearOrphans();
@@ -837,7 +857,7 @@ async function drainObservations() {
   } finally { drainingObservations = false; }
 }
 
-chrome.webRequest.onErrorOccurred.addListener(request => {
+function observeNetworkBlock(request) {
   const {tabId, type, url} = request;
   if (request.error !== "net::ERR_BLOCKED_BY_CLIENT" || !Number.isInteger(tabId) || tabId < 0 ||
       state?.settings.enabled === false || warnings.retryFailed(request) || url.length > 16384) return;
@@ -860,7 +880,13 @@ chrome.webRequest.onErrorOccurred.addListener(request => {
   }
   pendingObservations.set(key, {request, settings: state?.settings, catalog: state?.catalog, count: 1});
   void drainObservations();
-}, {urls: ["http://*/*", "https://*/*"]});
+}
+
+// Firefox DNR and ordinary user cancellations both emit NS_ERROR_ABORT.
+// Only report the page guard's verified blocks there.
+if (!globalThis.NetwardenFirefox) {
+  chrome.webRequest.onErrorOccurred.addListener(observeNetworkBlock, {urls: ["http://*/*", "https://*/*"]});
+}
 
 async function updatePrivateTab(change) {
   if (!state) {
@@ -928,7 +954,8 @@ async function reloadPopupDocument(target, originalDocument, enabled) {
   const documentId = await originalDocument;
   if (!documentId || await visiblePopupDocument(target, documentId) !== documentId) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowId: target.windowId });
-  if (tab?.id === target.tabId && !tab.pendingUrl && tab.url === target.url && state?.settings.enabled === enabled) {
+  if (tab?.id === target.tabId && !tab.pendingUrl && (!globalThis.NetwardenFirefox || tab.status === "complete") &&
+      tab.url === target.url && state?.settings.enabled === enabled) {
     await chrome.tabs.reload(target.tabId);
   }
 }
@@ -1066,7 +1093,7 @@ chrome.runtime.onStartup.addListener(() => {
   void store.clearTransfer().catch(() => {});
   reconcile();
 });
-chrome.storage.onChanged.addListener((changes, area) => {
+storageChanges.addListener((changes, area) => {
   if (area !== "local" || !changes.settings) return;
   const settings = policy.normalizeSettings(changes.settings.newValue);
   latestSettingsNotification = settings;
@@ -1078,7 +1105,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }).catch(() => {});
   // Includes preferences changed in another extension context, such as split incognito.
   serialized(async () => {
-    const { settings } = await chrome.storage.local.get("settings");
+    const { settings } = await localStore.get("settings");
     if (state && JSON.stringify(state.settings) === JSON.stringify(policy.normalizeSettings(settings))) return;
     state = undefined;
     await load();

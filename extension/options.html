@@ -213,6 +213,7 @@
             <div id="url-field" hidden>
               <label class="field-label" for="list-url" data-i18n="sourceUrl">HTTPS address</label>
               <input id="list-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.org/list.txt" dir="ltr">
+              <p id="custom-consent-help" class="section-help" hidden data-i18n="customSubscriptionConsent">The list server receives the full custom URL, including any access token, on import and hourly updates. Allow authentication information in Firefox to enable these downloads.</p>
             </div>
             <div id="preset-field" hidden>
               <span class="field-label" data-i18n="sourceUrl">HTTPS address</span>
@@ -250,6 +251,7 @@
       <dialog id="backup-review" class="panel source-review" aria-labelledby="review-title" aria-describedby="review-help">
         <h2 id="review-title" data-i18n="backupReview">Review new subscriptions</h2>
         <p id="review-help" class="section-help" data-i18n="backupReviewHelp">This backup adds or changes subscriptions on the servers below. Choose whether NETwarden may contact them for hourly updates.</p>
+        <p id="backup-consent-help" class="section-help" hidden data-i18n="customSubscriptionConsent">The list server receives the full custom URL, including any access token, on import and hourly updates. Allow authentication information in Firefox to enable these downloads.</p>
         <ul id="backup-origins" dir="ltr"></ul>
         <form method="dialog" class="backup-actions">
           <button type="submit" class="button" value="offline" data-i18n="backupOffline" autofocus>Restore with new sources offline</button>

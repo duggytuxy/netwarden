@@ -84,7 +84,7 @@ globalThis.NetwardenAutoBlocks = (() => {
     writes.autoBlocks = {format: 2, catalogVersion: state.catalogVersion, revision: state.revision, sequence: state.sequence};
     if (state.navigationPaused) writes.autoBlocks.navigationPaused = true;
     try {
-      await chrome.storage.local.set(writes);
+      await (globalThis.NetwardenPrivateStorage || chrome.storage.local).set(writes);
     } catch (error) {
       // Read the previous committed state before accepting the next observation.
       state = undefined;
@@ -93,7 +93,7 @@ globalThis.NetwardenAutoBlocks = (() => {
   }
 
   async function load(version, now) {
-    const data = await chrome.storage.local.get(null);
+    const data = await (globalThis.NetwardenPrivateStorage || chrome.storage.local).get(null);
     const meta = data.autoBlocks;
     const saved = data.autoNavigation;
     const revision = Math.max(0, ...[meta?.revision, saved?.version].filter(Number.isSafeInteger));
