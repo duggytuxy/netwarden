@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const scripts = ["locale-data.js", "i18n.js", "block-count.js"].map(file =>
+const scripts = ["browser-api.js", "locale-data.js", "i18n.js", "block-count.js"].map(file =>
   readFileSync(path.join(__dirname, "../extension", file), "utf8"));
 
 async function create(stored = {}) {
@@ -14,6 +14,7 @@ async function create(stored = {}) {
   const titles = new Map();
   const writes = {badge: 0, title: 0};
   const attempts = [];
+  const badgeOptions = [];
   let nextTimer = 0;
   let failures = 0;
   const chrome = {
@@ -35,7 +36,7 @@ async function create(stored = {}) {
       }
     }},
     declarativeNetRequest: {
-      async setExtensionActionOptions() {}
+      async setExtensionActionOptions(options) { badgeOptions.push({...options}); }
     },
     tabs: {async query() { return [{id: 1}, {id: 2}]; }},
     action: {
@@ -66,9 +67,15 @@ async function create(stored = {}) {
     return delay;
   }
   const caption = (language, n) => "NETwarden\n" + ctx.NetwardenPageMessages[language].blockedTab + " (" + n + ")";
-  return {api, stored, timers, attempts, paints, titles, writes, fire, caption, fail(n) { failures = n; },
+  return {api, badgeOptions, stored, timers, attempts, paints, titles, writes, fire, caption, fail(n) { failures = n; },
     increment: tabId => api.increment(tabId, work => work())};
 }
+
+test("Chromium startup disables the native count so the toolbar displays the extension count", async () => {
+  const f = await create();
+  await f.api.initializeToolbar();
+  assert.deepEqual(f.badgeOptions, [{displayActionCountAsBadgeText: false}]);
+});
 
 test("a failed batched session write still paints each tab and a retry saves the latest count", async () => {
   const f = await create();

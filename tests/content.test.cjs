@@ -6,7 +6,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-const files = ["threats", "policy", "locale-data", "i18n", "cosmetic", "content"].map((name) =>
+const files = ["browser-api", "threats", "policy", "locale-data", "i18n", "cosmetic", "content"].map((name) =>
   readFileSync(path.join(__dirname, "..", "extension", name + ".js"), "utf8"));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
