@@ -1,4 +1,4 @@
-"""Record the outcome of the optional Plumber Agent export for this revision."""
+"""Record the outcome of the Plumber Agent export for this revision."""
 
 import json
 import os
@@ -17,7 +17,6 @@ if payload.get("headCommitSha") != sha:
 
 receipt = {"httpStatus": status, "commit": sha, "ref": os.environ["GITHUB_REF"],
            "accepted": transfer == 0 and 200 <= status < 300}
-reply = {}
 if transfer:
     receipt["error"] = "response_too_large" if transfer == 63 else "transport_error"
 elif not receipt["accepted"]:
@@ -26,7 +25,7 @@ elif not receipt["accepted"]:
     try:
         reply = json.loads(body)
     except (ValueError, UnicodeError):
-        pass
+        reply = {}
     if isinstance(reply, dict):
         for field in ("error", "detail", "message", "reason"):
             value = reply.get(field)
@@ -42,18 +41,5 @@ elif not receipt["accepted"]:
 if receipt["accepted"]:
     print(f"Plumber Agent accepted the release revision (HTTP {status}).")
 else:
-    detail = receipt.get("detail", "") or receipt.get("message", "")
     print("Agent response:", json.dumps({k: receipt.get(k) for k in ("httpStatus", "error", "detail", "message", "reason")}))
-    known_sha_limitation = (status == 400 and len(sha) == 64 and
-                            (detail.casefold() == "the report names no commit sha" or
-                             re.search(r"(?i)(?:sha.{0,80}(?:40 hex|40.char)|(?:40 hex|40.char).{0,80}sha)", detail)))
-    # The hosted Agent also returns a bare ref_refused for verified SHA-256
-    # pushes in getplumber/plumber#672. Keep the rejection in the receipt.
-    known_ref_refusal = (status == 400 and re.fullmatch(r"[a-f0-9]{64}", sha)
-                         and os.environ["GITHUB_REF"] == "refs/heads/main"
-                         and os.environ["GITHUB_EVENT_NAME"] == "push"
-                         and reply == {"error": "ref_refused"})
-    if not (known_sha_limitation or known_ref_refusal):
-        raise SystemExit("Plumber Agent rejected the export. See agent-delivery.json.")
-    print("::warning::Plumber Agent rejected this SHA-256 revision. See agent-delivery.json "
-          "and https://github.com/getplumber/plumber/issues/672.")
+    raise SystemExit("Plumber Agent rejected the export. See agent-delivery.json.")

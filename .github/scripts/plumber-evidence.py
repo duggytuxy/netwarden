@@ -42,7 +42,7 @@ lines = [
     "The full analyzer output, findings, controls and collection limitations are in `report.json`. "
     "The pipeline inventory is in `pipeline.json` and `cyclonedx.json`. "
     "Machine-readable findings are in `findings.sarif`. "
-    "The optional Agent export sends `agent-payload.json` with the full verified Git revision. "
+    "The Agent export sends `agent-payload.json` with the full verified Git revision. "
     "Its HTTP status, acceptance or rejection and any diagnostic are in `agent-delivery.json`.", "",
     "## Controls", "",
     "| Control | Collection | Reported issues |", "| --- | --- | ---: |",
