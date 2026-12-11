@@ -13,7 +13,7 @@ NETwarden is an open-source mini firewall for desktop Chrome, Chromium and Firef
 
 <p>
   <a href="https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm"><img src="branding/chrome-web-store.png" alt="Install NETwarden from the Chrome Web Store" height="46"></a>
-  <a href="#desktop-firefox"><img src="branding/firefox-add-ons.png" alt="NETwarden for Firefox Add-ons" height="46"></a>
+  <a href="https://addons.mozilla.org/firefox/addon/netwarden/"><img src="branding/firefox-add-ons.png" alt="NETwarden on Firefox Add-ons" height="46"></a>
 </p>
 
 When Google removed the original uBlock Origin from the Chrome Web Store as part of the Manifest V2 phase-out, I decided to build my own little tool. I wanted to stop a suspicious link before it took me out of my inbox. [Chrome's Manifest V2 timeline](https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline) · [uBlock Origin](https://github.com/gorhill/uBlock)
@@ -101,7 +101,9 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Desktop Firefox
 
-The Firefox edition of NETwarden 0.1.18 uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test the Firefox ZIP locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+NETwarden 0.1.18 has been submitted to Firefox Add-ons and is awaiting Mozilla review. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Companion GitHub release for Firefox](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18-firefox)
+
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test the Firefox ZIP locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
