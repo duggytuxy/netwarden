@@ -138,7 +138,43 @@
                 <input type="checkbox" role="switch" name="restrictBaseUri" id="restrictBaseUri" aria-labelledby="base-uri-switch-label" aria-describedby="base-uri-switch-help">
                 <span><strong id="base-uri-switch-label" data-i18n="restrictBaseUri">Prevent relative link hijacking</strong><small id="base-uri-switch-help" data-i18n="restrictBaseUriHelp">Stop pages from using another site as the base for relative links and form actions. Reload open pages to apply changes.</small></span>
               </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="protectDomains" id="protectDomains" aria-labelledby="domains-switch-label" aria-describedby="domains-switch-help">
+                <span><strong id="domains-switch-label" data-i18n="protectDomains">Block domain imitations</strong><small id="domains-switch-help" data-i18n="protectDomainsHelp">Check links and forms for imitations of known domains and the domains you add below.</small></span>
+              </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="guardPasswordDestination" id="guardPasswordDestination" aria-labelledby="destination-switch-label" aria-describedby="destination-switch-help">
+                <span><strong id="destination-switch-label" data-i18n="guardPasswordDestination">Check password destinations</strong><small id="destination-switch-help" data-i18n="guardPasswordDestinationHelp">Stop submission if the protocol, host or port changes after you focus a password field. This check never reads field values.</small></span>
+              </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="restrictScriptSources" id="restrictScriptSources" aria-labelledby="scripts-switch-label" aria-describedby="scripts-switch-help">
+                <span><strong id="scripts-switch-label" data-i18n="restrictScriptSources">Limit script sources</strong><small id="scripts-switch-help" data-i18n="restrictScriptSourcesHelp">Restrict external scripts on the sites listed below. Missing sources can break a site. Reload after changes.</small></span>
+              </label>
             </div>
+            <div class="domain-fields protection-fields">
+              <div>
+                <label for="protectedDomains" class="field-label" data-i18n="protectedDomains">Additional protected domains</label>
+                <p class="section-help" id="protectedDomains-help" data-i18n="protectedDomainsHelp">Enter up to 32 domains, one per line, without URLs or wildcards. This does not add them to the allowlist.</p>
+                <textarea id="protectedDomains" name="protectedDomains" rows="3" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="bank.example" aria-describedby="protectedDomains-help protectedDomains-error"></textarea>
+                <p id="protectedDomains-error" class="field-error" aria-live="polite"></p>
+              </div>
+              <div>
+                <label for="scriptProfiles" class="field-label" data-i18n="scriptProfiles">Script sources by site</label>
+                <p class="section-help" id="scriptProfiles-help" data-i18n="scriptProfilesHelp">One site per line, followed by up to 32 extra sources separated by spaces. Each site allows its own scripts. All entries include subdomains. Up to 16 sites without overlap.</p>
+                <textarea id="scriptProfiles" name="scriptProfiles" rows="3" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="shop.example cdn.example static.example" aria-describedby="scriptProfiles-help scriptProfiles-error"></textarea>
+                <p id="scriptProfiles-error" class="field-error" aria-live="polite"></p>
+              </div>
+            </div>
+            <details class="script-inspector" id="script-inspector" hidden>
+              <summary data-i18n="inspectSources">Inspect script sources in an open tab</summary>
+              <label for="inspect-site" class="field-label" data-i18n="inspectSite">Exact domain open in a single regular tab</label>
+              <div class="inspection-controls">
+                <input type="text" id="inspect-site" form="inspect-form" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="shop.example" aria-describedby="inspect-status">
+                <button type="submit" class="secondary-button" id="inspect-button" form="inspect-form" data-i18n="inspectButton">Inspect</button>
+              </div>
+              <p class="section-help" id="inspect-status" role="status" aria-live="polite"></p>
+              <textarea readonly hidden id="inspect-suggestion" form="inspect-form" rows="2" dir="ltr" spellcheck="false" autocomplete="off" data-i18n-label="inspectSuggestion" aria-describedby="inspect-status"></textarea>
+            </details>
           </section>
           <section class="panel domains-panel" aria-labelledby="rules-title">
             <h2 id="rules-title" data-i18n="rulesTitle">Domain rules</h2>
@@ -165,6 +201,8 @@
         </div>
       </fieldset>
     </form>
+    <!-- Enter in the source inspector must never submit unsaved settings. -->
+    <form id="inspect-form" hidden></form>
     <section class="panel auto-blocks-panel" aria-labelledby="auto-blocks-title">
       <div class="auto-blocks-heading">
         <h2 id="auto-blocks-title" data-i18n="autoBlocksTitle">Automatic blocklist</h2>

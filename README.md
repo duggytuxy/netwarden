@@ -20,7 +20,9 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-**NETwarden 0.1.20 adds site pauses and Firefox for Android support.** Pause one website from the extension popup while keeping other sites protected. The popup identifies the affected hostname, and settings show your saved pauses under **Allowed domains**. Upgrading keeps your existing settings and adds no browser permissions. [How site pauses work](docs/user-guide.md#pause-one-site) · [Chrome and Firefox downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.20)
+**NETwarden 0.1.21 adds three optional protections.** Check links for imitations of domains you trust, stop password forms that switch recipients after focus, and limit which sites can supply scripts. All three start off. Your settings, site pauses and lists stay in place. No new browser permissions are required.
+
+[Set up the new protections](docs/user-guide.md#optional-domain-form-and-script-protections) · [Pause a site](docs/user-guide.md#pause-one-site) · [Chrome and Firefox downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.21)
 
 ## Features at a glance
 
@@ -31,8 +33,8 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Site pauses** | Select **Disable** on an accessible web page to pause that hostname and its subdomains. Only the selected tab reloads. Other sites stay protected and manual blocks still apply. Use **Enable** to resume or manage up to 256 entries under **Allowed sites on pause**. |
 | **Three navigation modes** | Choose **Blocklist only** (the default on a fresh installation) to read an article and follow its sources with your rules active, **External links** to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. Updates keep your existing mode. |
 | **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. Page-generated events that do not navigate receive no filtering verdict. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, the browser also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
-| **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over automatic rules and the navigation mode. Blocked domains and matching imported rules also apply to direct address-bar visits. Enabled manual, imported and built-in network rules protect the first requests from restored tabs after a browser restart. |
-| **Additional protections** | Six switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering and relative link protection start off. |
+| **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Blocked domains and matching imported rules also apply to direct address-bar visits. Enabled manual, imported and built-in network rules protect the first requests from restored tabs after a browser restart. |
+| **Additional protections** | Nine switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering, relative link protection, domain imitation checks, password destination checks and script source limits start off. |
 | **Unsafe password forms** | Optionally stop a standard form from sending a password over HTTP or putting it in the URL through GET, even on HTTPS. NETwarden honors the submit button's destination and method and checks no field values. |
 | **WebSocket connections** | Optionally apply manual and imported domain rules to new WS and WSS connections. Unlisted destinations remain available for chat, live updates and other real-time features. The switch works independently of ad and tracker request blocking. |
 | **Relative link protection** | Prevent a page or embedded frame from using another host as the base for relative links, form actions and resources. The browser enforces the policy when the document loads. |
@@ -54,7 +56,10 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **List updates and status** | NETwarden checks subscriptions about hourly, even with filtering off. Chromium also checks linked files. On Firefox, reselect a local file to refresh it. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and source removal. |
 | **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is turned off globally. |
 | **Automatic blocklist** | On Chromium, inspect up to 5,000 automatically blocked hostnames with the reason and expiry. Entries expire 24 hours after their first block. Browse or clear the cache in settings. Private browsing is excluded from this history. |
-| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. Backups with site pauses require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Domain imitations** | Block selected visual imitations and embedded protected names on links and forms. A simple spelling similarity is advisory. Add up to 32 protected domains. |
+| **Password destinations** | Check for a changed form recipient after password focus, including changes between HTTPS origins, without reading field values. |
+| **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. Backups with the new defenses or profiles require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | On installation or update, NETwarden restores its link guard without reloading accessible pages, so an unsent draft and its selection stay in place. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
@@ -104,7 +109,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.1.20-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.1.21-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
@@ -114,7 +119,7 @@ On an Android 14 emulator with Firefox 158.0.2, a site pause let a test request 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.1.20.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.1.21.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -125,12 +130,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. The example uses 0.1.20. Replace both the path and the version with those of the signed CRX you downloaded.
+3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. The example uses 0.1.21. Replace both the path and the version with those of the signed CRX you downloaded.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.20.crx",
-     "external_version": "0.1.20"
+     "external_crx": "/absolute/path/to/netwarden-0.1.21.crx",
+     "external_version": "0.1.21"
    }
    ```
 

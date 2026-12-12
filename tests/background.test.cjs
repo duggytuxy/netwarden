@@ -1126,6 +1126,10 @@ test("the base URI guard and its blocked-child rule fit a full catalog including
     allowlist: ["trusted.test"], blocklist: ["child.trusted.test"]}))).ok, true);
   assert.equal((await send(options, {type: "exportBackup", token})).ok, true);
   const legacy = data.transfer.blob;
+  const before = structuredClone(data.rules);
+  assert.equal((await send(options, patch({restrictScriptSources: true, scriptProfiles: ["shop.test"]}))).error, "ruleLimit");
+  assert.deepEqual((await send(options, get)).settings.scriptProfiles, []);
+  assert.deepEqual(data.rules, before);
   assert.equal((await send(options, patch({pausedSites: ["site.test"]}))).error, "ruleLimit");
   assert.deepEqual((await send(options, get)).settings.pausedSites, []);
   assert.equal((await send(options, patch({restrictBaseUri: true}))).ok, true);
@@ -1249,7 +1253,9 @@ test("backups restore saved settings and effective rules per source without tran
   const text = await exported.text();
   assert.doesNotMatch(text, /private-history|badge\.4|fingerprint|ruleId/);
   const records = text.trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false, pausedSites: []}, saved);
+  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
+    protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
+    restrictScriptSources: false, scriptProfiles: [], pausedSites: []}, saved);
   assert.deepEqual(records[1].exceptions, ["safe.filter.test"]);
   const old = await send(popup, patch({enabled: false, language: "it", theme: "light"}));
   await send(options, removeList("First"));
@@ -1680,4 +1686,67 @@ test("the options page stays responsive while a manual list is being prepared", 
   } finally { resume.resolve(); }
   assert.equal((await imported).lists[0].blocked, 2);
   assert.equal((await w.send(popup, get)).settings.theme, "light");
+});
+
+test("script profiles survive restarts and respect native precedence without broad allow rules", async () => {
+  const w = worker(undefined, true);
+  const settings = {enabled: true, mode: "all", protectedDomains: ["bank.test"], scriptProfiles: ["shop.test cdn.test", "other.test"],
+    restrictScriptSources: true, pausedSites: ["pause.test"], allowlist: ["trusted.test"], blocklist: ["manual.test"]};
+  assert.ok((await w.send(options, patch(settings))).ok);
+  const rule = id => w.data.rules.find(item => item.id === id);
+  assert.deepEqual(rule(10).condition, {initiatorDomains: ["shop.test"], excludedRequestDomains: ["shop.test", "cdn.test"],
+    resourceTypes: ["script"], regexFilter: "^https?://"});
+  assert.equal(rule(11).action.type, "block");
+  assert.ok(rule(3).priority > rule(5).priority && rule(5).priority > rule(10).priority && rule(10).priority > rule(2).priority);
+  const next = worker(w.data, true);
+  assert.deepEqual((await next.send(website, get)).settings.scriptProfiles, []);
+  assert.deepEqual((await next.send(website, get)).settings.protectedDomains, []);
+  assert.ok((await next.send(options, patch({protectDomains: true}))).ok);
+  assert.deepEqual((await next.send(website, get)).settings.protectedDomains, ["bank.test"]);
+  assert.deepEqual((await next.send(localPage("pause.test"), get)).settings.protectedDomains, []);
+  assert.deepEqual((await next.send(options, get)).settings.scriptProfiles, settings.scriptProfiles);
+  assert.ok(rule(10) && rule(11));
+  next.failures.local = true;
+  assert.equal((await next.send(options, patch({restrictScriptSources: false}))).ok, false);
+  assert.ok(rule(10) && rule(11));
+  assert.ok((await next.send(options, patch({scriptProfiles: ["other.test"]}))).ok);
+  assert.ok(!rule(11));
+  assert.deepEqual(rule(10).condition.initiatorDomains, ["other.test"]);
+  assert.ok((await next.send(options, patch({enabled: false}))).ok);
+  assert.ok(!rule(10));
+});
+
+test("script source preview requires the settings page and one matching public tab", async () => {
+  const {chrome, send, data} = worker();
+  const sender = {...options, tab: {id: 1, incognito: false}};
+  const request = {type: "inspectScriptSources", site: "shop.test"};
+  const tab = {id: 3, url: "https://shop.test/", incognito: false};
+  let tabs = [tab], injections = 0;
+  chrome.tabs.query = async () => tabs;
+  let result = ["cdn.test"], frameId = 0;
+  chrome.scripting.executeScript = async ({target, world}) => {
+    injections++;
+    assert.equal(target.tabId, 3);
+    assert.equal(world, "ISOLATED");
+    return [{frameId, result}];
+  };
+  for (const source of [popup, website, options, {...options, tab: {id: 1, incognito: true}}]) {
+    assert.equal((await send(source, request)).ok, false);
+  }
+  assert.equal((await send(sender, {...request, site: "*.test"})).ok, false);
+  for (const items of [[], [tab, {...tab, id: 4}], [{...tab, incognito: true}], [{...tab, url: "https://else.test/"}],
+    [{...tab, frozen: true}], [{...tab, discarded: true}], [tab, {...tab, id: 4, discarded: true}],
+    [tab, {...tab, id: 4, frozen: true}]]) {
+    tabs = items;
+    assert.equal((await send(sender, request)).ok, false);
+  }
+  assert.equal(injections, 0);
+  tabs = [tab];
+  assert.deepEqual(await send(sender, request), {ok: true, sources: result});
+  frameId = 1;
+  assert.equal((await send(sender, request)).ok, false);
+  frameId = 0;
+  result = ["https://cdn.test/?token=hidden"];
+  assert.equal((await send(sender, request)).ok, false);
+  assert.equal(data.local.settings, undefined);
 });

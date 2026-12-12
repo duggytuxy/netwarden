@@ -14,7 +14,7 @@ body:
     attributes:
       label: Extension, browser and operating system
       description: For Firefox for Android, give the Firefox and Android versions and specify emulator or physical device. Omit serial numbers.
-      placeholder: NETwarden 0.1.20, Chromium 158, Fedora 45
+      placeholder: NETwarden 0.1.21, Chromium 158, Fedora 45
     validations:
       required: true
   - type: dropdown

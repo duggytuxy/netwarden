@@ -8,12 +8,20 @@
   const status = document.getElementById("save-status");
   const loadStatus = document.getElementById("load-status");
   const chip = document.getElementById("state-chip");
-  const toggles = ["webmailPrompt", "blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords", "blockWebSockets", "restrictBaseUri"];
-  const lists = ["allowlist", "blocklist", "pausedSites"];
+  const inspector = document.getElementById("script-inspector");
+  const inspectSite = document.getElementById("inspect-site");
+  const inspectButton = document.getElementById("inspect-button");
+  const inspectStatus = document.getElementById("inspect-status");
+  const suggestion = document.getElementById("inspect-suggestion");
+  const toggles = ["webmailPrompt", "blockResources", "blockDeceptive", "cosmeticFiltering",
+    "blockUnsafePasswords", "blockWebSockets", "restrictBaseUri", "protectDomains",
+    "guardPasswordDestination", "restrictScriptSources"];
+  const lists = ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles"];
   const fields = ["mode", ...lists, "language", "theme", ...toggles];
   let originalSites;
   let stored;
   let busy = false;
+  let inspectMessage = "";
 
   function language() {
     return form.elements.language.value;
@@ -29,6 +37,7 @@
     NetwardenListsPanel.localize(language());
     NetwardenAutoBlocksPanel.localize(language());
     NetwardenBackupPanel.localize(language());
+    inspectStatus.textContent = inspectMessage ? translate(inspectMessage) : "";
     document.title = translate("settingsTitle") + " | NETwarden";
     for (const option of form.elements.language.options) {
       if (option.value !== "auto") option.textContent = NetwardenLanguageNames[option.value];
@@ -89,18 +98,29 @@
 
   function listValue(key) {
     const hosts = new Set();
+    const profiles = [];
+    const limit = key === "protectedDomains" ? NetwardenPolicy.maxProtectedDomains : 256;
     const lines = form.elements[key].value.split(/\r?\n/);
     let error = "";
     for (const [index, raw] of lines.entries()) {
       if (!raw.trim()) continue;
-      const host = NetwardenPolicy.normalizeHost(raw.trim());
+      if (key === "scriptProfiles") {
+        // Validate the prefix so overlapping sites point to the conflicting line.
+        profiles.push(raw.trim());
+        if (!NetwardenPolicy.validPatch({scriptProfiles: profiles})) {
+          error = translate("invalidProfile", {line: index + 1});
+          break;
+        }
+        continue;
+      }
+      const host = key === "protectedDomains" ? NetwardenPolicy.profileHost(raw) : NetwardenPolicy.normalizeHost(raw.trim());
       if (!host) {
         error = translate("invalidHost", { line: index + 1 });
         break;
       }
       hosts.add(host);
-      if (hosts.size > 256) {
-        error = translate("listLimit", { limit: 256 });
+      if (hosts.size > limit) {
+        error = translate("listLimit", {limit});
         break;
       }
     }
@@ -109,7 +129,57 @@
       document.getElementById(key + "-error").textContent = error;
       return null;
     }
-    return [...hosts];
+    return key === "scriptProfiles" ? profiles : [...hosts];
+  }
+
+  function showInspection(message = "", line = "") {
+    inspectMessage = message;
+    inspectStatus.textContent = message ? translate(message) : "";
+    inspectStatus.dataset.error = String(message === "inspectFailed" || message === "inspectInvalid");
+    suggestion.value = line;
+    suggestion.hidden = !line;
+  }
+
+  async function inspect(event) {
+    event.preventDefault();
+    if (busy || inspector.hidden || inspectButton.disabled) return;
+    const site = NetwardenPolicy.profileHost(inspectSite.value);
+    if (!site) {
+      showInspection("inspectInvalid");
+      inspectSite.focus();
+      return;
+    }
+    inspectButton.disabled = true;
+    showInspection("loading");
+    try {
+      const reply = await chrome.runtime.sendMessage({type: "inspectScriptSources", site});
+      if (!inspectMessage) return;
+      const sources = reply?.sources;
+      if (reply?.ok !== true || !Array.isArray(sources) || sources.length > NetwardenPolicy.maxScriptSources ||
+          ![...sources].every(host => typeof host === "string" && NetwardenPolicy.profileHost(host) === host)) {
+        showInspection("inspectFailed");
+        return;
+      }
+      // Page-controlled names stay in a read-only preview, outside the settings patch.
+      const line = [site, ...sources].join(" ");
+      if (NetwardenPolicy.validPatch({scriptProfiles: [line]})) showInspection("inspectReview", line);
+      else showInspection("inspectFailed");
+    } catch {
+      if (inspectMessage) showInspection("inspectFailed");
+    } finally {
+      inspectButton.disabled = false;
+    }
+  }
+
+  async function startInspector() {
+    try {
+      const tab = await chrome.tabs.getCurrent();
+      if (tab?.incognito !== false || chrome.extension.inIncognitoContext) return;
+    } catch {
+      return;
+    }
+    document.getElementById("inspect-form").addEventListener("submit", inspect);
+    inspector.hidden = false;
   }
 
   async function submit(event) {
@@ -153,6 +223,11 @@
   }
 
   form.addEventListener("input", event => {
+    if (event.target === inspectSite) {
+      // Invalidate any result, including one still in flight.
+      showInspection();
+      return;
+    }
     if (!stored) return;
     clearErrors();
     if (event.target === form.elements.language) localize();
@@ -170,6 +245,7 @@
     display(result.settings);
     NetwardenListsPanel.restored(result);
   });
+  startInspector();
   localize();
   ui.send({ type: "getSettings" }).then((settings) => display(settings)).catch(() => {
     loadStatus.textContent = translate("loadError");

@@ -18,7 +18,8 @@ const localStore = globalThis.NetwardenPrivateStorage || chrome.storage.local;
 const storageChanges = globalThis.NetwardenStorageChanges || chrome.storage.onChanged;
 // Only initiator rules depend on the browsing session. The warning broker owns its permits.
 const sessionCoreIds = [1, 7];
-const durableCoreIds = [2, 3, 4, 5, 6, 8, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
+const scriptRuleIds = Array.from({length: policy.maxScriptProfiles}, (_, i) => 10 + i);
+const durableCoreIds = [2, 3, 4, 5, 6, 8, ...scriptRuleIds, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
 const subresources = NetwardenProtectionRules.resourceTypes;
 const allResources = ["main_frame", ...subresources];
 const navigationOnly = ["main_frame"];
@@ -91,8 +92,7 @@ function serialized(work) {
 
 // Match the top-level site, never a tracker destination in another tab.
 // Keep the manual block rule above this exception, even on a paused site.
-function siteDomains(settings) {
-  const hosts = settings.pausedSites;
+function siteDomains(settings, hosts = settings.pausedSites) {
   if (!globalThis.NetwardenFirefox) return hosts;
   return hosts.flatMap(host => host.includes(":") || /^[0-9.]+$/.test(host) ? [host] : [host, host + "."]);
 }
@@ -100,8 +100,13 @@ function siteDomains(settings) {
 function documentSettings(settings, address) {
   if (settings.enabled && settings.pausedSites?.length && /^https?:\/\//.test(address)) {
     let url;
-    try { url = new URL(address); } catch { return settings; }
-    if (policy.pausedSite(settings, url.hostname)) return {...settings, enabled: false, webmailPrompt: false};
+    try { url = new URL(address); } catch { /* No valid site to pause. */ }
+    if (url && policy.pausedSite(settings, url.hostname)) settings = {...settings, enabled: false, webmailPrompt: false};
+  }
+  // Native script rules and dormant domain lists have no role inside page frames.
+  const redact = !settings.enabled || !settings.protectDomains;
+  if (settings.scriptProfiles.length || (redact && settings.protectedDomains.length)) {
+    return {...settings, scriptProfiles: [], protectedDomains: redact ? [] : settings.protectedDomains};
   }
   return settings;
 }
@@ -112,6 +117,16 @@ function rulesFor(settings, initiators, catalog) {
   const resourceTypes = settings.blockWebSockets ? [...httpTypes, "websocket"] : httpTypes;
   const regexFilter = settings.blockWebSockets ? "^(https?|wss?)://" : "^https?://";
   const rules = NetwardenProtectionRules.build(settings);
+  // Stronger than a generic allow, weaker than a site pause or manual block.
+  // An approved source never authorizes other requests or cancels an imported block.
+  if (settings.restrictScriptSources) {
+    for (const [index, profile] of settings.scriptProfiles.entries()) {
+      const hosts = profile.split(" ");
+      rules.push({id: scriptRuleIds[index], priority: 4, action: {type: "block"},
+        condition: {resourceTypes: ["script"], regexFilter: "^https?://",
+          initiatorDomains: siteDomains(settings, [hosts[0]]), excludedRequestDomains: siteDomains(settings, hosts)}});
+    }
+  }
   const automatic = catalog.entries.length > 0 || rules.length > 0;
   if (automatic || settings.blocklist.length || settings.allowlist.length) {
     // Imported domain rules cannot specify HTTP methods when they cover WebSockets.
@@ -130,7 +145,7 @@ function rulesFor(settings, initiators, catalog) {
   const paused = siteDomains(settings);
   navigation.addRules(rules, settings.mode, initiators, paused, settings.allowlist);
   if (paused.length) {
-    rules.push({id: 5, priority: 4, action: {type: "allowAllRequests"},
+    rules.push({id: 5, priority: 5, action: {type: "allowAllRequests"},
       condition: {requestDomains: paused, regexFilter: "^https?://", resourceTypes: ["main_frame"]}});
   }
   if ((automatic || settings.mode !== "listed") && settings.allowlist.length) {
@@ -138,7 +153,7 @@ function rulesFor(settings, initiators, catalog) {
       condition: { requestDomains: settings.allowlist, regexFilter, resourceTypes } });
   }
   if (settings.blocklist.length) {
-    rules.push({ id: 3, priority: 6, action: { type: "block" },
+    rules.push({ id: 3, priority: 7, action: { type: "block" },
       condition: { requestDomains: settings.blocklist, regexFilter, resourceTypes } });
   }
   if (settings.restrictBaseUri) {
@@ -165,13 +180,16 @@ function sharedQuota() {
   return !dnr.MAX_NUMBER_OF_DYNAMIC_RULES && !!dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES;
 }
 
+function profileSlots(settings) {
+  return (settings.pausedSites?.length ? 1 : 0) + (settings.restrictScriptSources ? settings.scriptProfiles.length : 0);
+}
+
 function feedCapacity(settings, legacyBackup = false) {
   const builtins = NetwardenProtectionRules.build({...policy.defaults(), enabled: true});
   const capacity = Math.min(dnr.MAX_NUMBER_OF_DYNAMIC_RULES || dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES || 5000, 5000);
-  const reserved = settings.pausedSites?.length ? 6 : 5;
+  const reserved = 5 + profileSlots(settings);
   // Public 0.1.17 backups may contain every entry admitted with its original settings.
   if (legacyBackup) return capacity - builtins.length - reserved;
-  // Reserve the additional site rule only while the profile has pauses.
   if (!sharedQuota()) return capacity - builtins.length - reserved;
   const dynamicBuiltins = builtins.filter(rule => !legacyAdIds.has(rule.id));
   return capacity - dynamicBuiltins.length - reserved - sessionCoreIds.length - warnings.permitIds.length - downloadSlots.length;
@@ -384,9 +402,9 @@ function sourceOf(sender) {
 
 async function update(current, patch, source) {
   const settings = patch ? policy.normalizeSettings({ ...current.settings, ...patch }) : current.settings;
-  // An older full catalog must still round-trip. Refuse the new exception
-  // before making any changes if it would consume a reserved rule slot.
-  if (settings.pausedSites.length && !current.settings.pausedSites.length &&
+  // Refuse new native slots before changing a full catalog. Previously admitted
+  // lists must stay intact even if the remaining quota has since decreased.
+  if (profileSlots(settings) > profileSlots(current.settings) &&
       current.catalog.entries.reduce((count, entry) => count + entry.ids.length, 0) > feedCapacity(settings)) {
     throw new Error("ruleLimit");
   }
@@ -724,6 +742,45 @@ function notifyFormRoots(enabled) {
   Object.defineProperty(proto, marker, {value: {descriptor, wrapped}, configurable: true});
 }
 
+// Executed on demand in the top frame's isolated world. Never return paths,
+// query strings, page text or code. A script tag is a hint, not proof of trust.
+function sampleScriptHosts(site, limit) {
+  if (window !== window.top || !/^https?:$/.test(location.protocol) ||
+      location.hostname.replace(/\.$/, "") !== site) return null;
+  const scripts = Object.getOwnPropertyDescriptor(Document.prototype, "scripts").get.call(document);
+  if (scripts.length > 512) return null;
+  const hosts = new Set();
+  for (const script of scripts) {
+    if (!(script instanceof HTMLScriptElement)) continue;
+    const src = script.src;
+    if (!src || typeof src !== "string") continue;
+    if (src.length > 16384) return null;
+    let url;
+    try { url = new URL(src); } catch { continue; }
+    if (!/^https?:$/.test(url.protocol)) continue;
+    const host = url.hostname.replace(/\.$/, "");
+    if (host === site || host.endsWith("." + site)) continue;
+    hosts.add(host);
+    if (hosts.size > limit) return null;
+  }
+  return [...hosts];
+}
+
+async function inspectScriptSources(site) {
+  const tabs = await chrome.tabs.query({url: ["http://" + site + "/*", "https://" + site + "/*"]});
+  const eligible = tabs.filter(tab => tab.incognito === false && Number.isInteger(tab.id) &&
+    tab.id >= 0 && tab.url && new URL(tab.url).hostname === site);
+  // A sleeping duplicate still makes the choice ambiguous. Never wake one to inspect it.
+  if (eligible.length !== 1 || eligible[0].frozen || eligible[0].discarded) return {ok: false};
+  const [frame] = await chrome.scripting.executeScript({target: {tabId: eligible[0].id}, world: "ISOLATED",
+    func: sampleScriptHosts, args: [site, policy.maxScriptSources]});
+  const sources = frame?.result;
+  if (frame?.frameId !== 0 || !Array.isArray(sources) || sources.length > policy.maxScriptSources ||
+      !sources.every(host => typeof host === "string" && policy.profileHost(host) === host &&
+        host !== site && !host.endsWith("." + site))) return {ok: false};
+  return {ok: true, sources};
+}
+
 async function handle(message, source, prepared) {
   const current = await load();
   if (source.warning) return warnings.page(message, source, current, serialized);
@@ -788,7 +845,7 @@ async function handle(message, source, prepared) {
       return { ok: true };
     }
     case "getSettings": {
-      const effective = documentSettings(current.settings, source.siteUrl);
+      const effective = source.extensionPage ? current.settings : documentSettings(current.settings, source.siteUrl);
       if (!source.extensionPage && source.documentId && (current.settings.blockUnsafePasswords || message.hadPasswordGuard)) {
         void chrome.scripting.executeScript({target: {tabId: source.tabId, documentIds: [source.documentId]}, world: "MAIN",
           func: notifyFormRoots, args: [effective.enabled && effective.blockUnsafePasswords],
@@ -1078,6 +1135,16 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!source || !message || typeof message !== "object") {
     reply({ ok: false, error: "notAllowed" });
     return false;
+  }
+  if (message.type === "inspectScriptSources") {
+    const site = policy.profileHost(message.site);
+    if (!source.options || source.incognito || sender.tab?.incognito !== false || !site || site !== message.site) {
+      reply({ok: false, error: "notAllowed"});
+      return false;
+    }
+    // A sleeping tab must never hold up a settings update or a navigation.
+    inspectScriptSources(site).then(reply, () => reply({ok: false}));
+    return true;
   }
   if (message.type === "setSiteProtection") {
     if (!source.popup || sender.tab || source.incognito || typeof message.enabled !== "boolean") {

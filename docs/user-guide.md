@@ -2,9 +2,9 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.1.20 source, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.1.21 source, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the 0.1.20 extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
+On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
 
 ### Pause one site
 
@@ -14,7 +14,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.1.20 with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
+![NETwarden 0.1.21 with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -34,7 +34,7 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.1.20 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.1.21 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
@@ -56,7 +56,7 @@ Open **Firewall settings → Filter mode**. The modes are listed from least to m
 | **External links** | Read webmail and open messages while preventing an accidental click from taking you elsewhere. | Blocks links that change the scheme, hostname or port. For example, going from `mail.example.com` to `accounts.example.com` changes the origin. |
 | **All links** | Read an article without accidentally following a link, even to another page on the same site. | Blocks external and same-origin links, including links to a section of the current page. |
 
-Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over automatic network rules and the navigation mode. Use hostnames without a scheme, port, path or wildcard.
+Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Use hostnames without a scheme, port, path or wildcard.
 
 ## Navigation warnings
 
@@ -68,7 +68,7 @@ Enter one hostname per line under **Allowed domains** or **Blocked domains**, up
 
 ## Additional protections
 
-**Additional protections** has six on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
+**Additional protections** has nine on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
 
 The following three protections are on by default and take effect when the firewall is enabled.
 
@@ -76,13 +76,23 @@ The following three protections are on by default and take effect when the firew
 - **Block misleading links** checks for a username or password embedded in an HTTP or HTTPS address. In `https://accounts.example@shop.test/`, the destination host is `shop.test`. Legitimate services can also use this syntax. For a trusted destination, allow the specific hostname or turn off this check. It also detects an official domain embedded in another hostname and lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton domains formed by replacing one or two Latin letters with selected Greek or Cyrillic characters. These hostname checks also cover direct address-bar visits. Ordinary internationalized names are supported. New phishing sites can use ordinary-looking URLs. To block domains reported by a threat feed, import the optional **HaGeZi Threat Intelligence mini** preset.
 - **Hide ad spaces** collapses recognizable AdSense, Google Publisher Tag, AMP and Ezoic placements, including ones inserted after the page loads. On IT-Connect, it removes empty Ezoic placements below the menu and inside articles. On supported video sites it hides recognized inline ads even after the original placeholder is replaced, and pauses their autoplay videos. An allowlist entry for the document host or turning off **Hide ad spaces** restores the original layout. Unmarked placeholders can still appear.
 
-The following three protections are off by default.
+The following six protections are off by default.
 
 - **Block unsafe password forms** stops a standard HTML form from sending a named, enabled password field over HTTP or including it in a GET URL, even on HTTPS. The check uses the destination and method of the button you submit with. A regular HTTPS POST can proceed. To make an exception, add the receiving hostname to **Allowed domains**. A manual block still takes priority. The guard checks the native submission and checks the transport again when the browser assembles the form data. If the destination or method has become unsafe, it removes named password fields from that data. Site scripts can still read fields, change the destination later or send their own requests.
 - **Filter WebSocket connections** applies manual domain rules and eligible imported domain rules, including their exceptions, when a site opens a WS or WSS connection. Unlisted hosts remain available, including chat and live updates. An exact HTTP or HTTPS URL in a list keeps its original scope. Changing the switch affects new connections. The extension does not inspect messages or close connections already open. Chromium enforces these blocks without reporting them to NETwarden's tab counter or automatic blocklist.
 - **Prevent relative link hijacking** adds a Content Security Policy (`base-uri 'self'`) to HTTP and HTTPS document responses, including embedded frames. With the switch on, Chromium ignores a `<base href>` that points to another host. A same-host upgrade from HTTP to HTTPS can also satisfy Chromium’s CSP rules. For example, a relative form action on a sign-in page still resolves on that page's origin. The site's own policies also apply. If a site relies on an external base, you can turn the switch off or add the document hostname to **Allowed domains**. Reload the page after changing the setting. Documents served entirely by a site's service worker can bypass network rules.
 
-If a legitimate widget stops loading, allow the hostname serving the blocked resource. Allowing the page's own hostname still leaves requests to other destinations subject to their rules.
+### Optional domain, form and script protections
+
+NETwarden 0.1.21 adds three independent settings. They start off on both new and existing installations. Save changes and reload open pages.
+
+- **Block domain imitations** checks user interactions with links and forms against built-in names and up to 32 additional DNS names, one per line. A protected name embedded before a different domain or a recognized internationalized lookalike can stop the action. Selected spelling changes and mismatched plain link labels naming a protected domain trigger advice. This check covers selected character substitutions and ordinary user interactions. It cannot verify every spelling, redirect, typed address or scripted navigation. An allowed destination can bypass the extra check.
+- **Check password destinations** remembers the form origin and existing submit button overrides when a password field first receives focus. It checks the protocol, hostname and effective port on ordinary form submission. An unchanged origin can use a different path. NETwarden remembers overrides for the first 128 controls in the browser's form collection. Image submitters, later controls and newly added buttons fall back to the original form destination. A legitimate alternate recipient on those buttons may be blocked. Explicitly allowed destinations are exempt. A legitimate sign-in flow that changes providers after focus may need review. Direct JavaScript requests, submissions without a focus event and some late form changes can escape this check. Keep the separate unsafe password protection enabled to cover insecure transport.
+- **Limit script sources** applies to web script requests initiated by a configured document, including a frame with that hostname. Use one profile per line. For example, `shop.example cdn.example` admits scripts from the shop and that CDN. Each entry includes its subdomains, regardless of port. A site alone admits only its own domain tree. Use specific hostnames, never a public suffix or shared hosting parent. Configure up to 16 non-overlapping sites and 32 extra sources per site. Unlisted sites keep their usual rules. A site pause takes precedence. A generic allow cannot add a script source. Approving a source cannot cancel a separate block.
+
+**Inspect script sources in an open tab** samples script tags from one regular tab matching the exact hostname. The preview is untrusted. Check each name independently before manually copying a profile. Pages with more than 512 script tags or 32 additional sources may not produce a preview. This sample can miss dynamically loaded scripts. The network rule cannot detect harmful inline code, code on an approved host or requests initiated by an unrelated frame. A missing source can break sign-in or playback. Review the profile and reload.
+
+For other protections, if a legitimate widget stops loading, check the hostname serving the blocked resource. Allowing the page's own hostname still leaves requests to other destinations subject to their rules.
 
 ## LinkedIn profiles
 
@@ -157,7 +167,7 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
-Updating from 0.1.19 to 0.1.20 keeps your global protection state, filter mode, domain rules, subscriptions and imported lists. Your site pause list starts empty. Previously allowed destinations remain destination exceptions.
+Updating from 0.1.20 to 0.1.21 keeps your global protection state, filter mode, domain rules, subscriptions and imported lists. Your saved site pauses are retained. Previously allowed destinations remain destination exceptions.
 
 When you update from 0.1.14 to 0.1.15 in the same installation, NETwarden keeps your filter mode and the current on/off state. If you never changed any settings in 0.1.14, you keep its **External links** default.
 
@@ -173,7 +183,7 @@ The Chrome Web Store installation, the GitHub release CRX and an unpacked copy n
 
 In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
 
-A backup containing paused sites uses format 5 and requires NETwarden 0.1.20 or later. A backup with no pauses still uses the earliest compatible format. Restoring a backup in formats 1 through 4 clears any saved pauses.
+A backup containing the new settings or profiles uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. A backup with no pauses still uses the earliest compatible format. Restoring a backup in formats 1 through 4 clears any saved pauses.
 
 Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 

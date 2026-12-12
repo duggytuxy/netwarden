@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.1.20 for Chrome and Chromium and 0.1.18 through 0.1.20 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.1.21 for Chrome and Chromium and 0.1.18 through 0.1.21 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 
@@ -9,6 +9,10 @@ On websites where you grant access, NETwarden uses page addresses, link destinat
 You can optionally block unsafe password forms. The check uses the form destination, submission method and presence of an enabled, named password field. It does not read field values. A separate option applies domain rules to new WebSocket connections inside the browser. NETwarden does not read WebSocket messages. Both settings start off.
 
 In version 0.1.13, you can also restrict a document's base URL to its own origin. The browser enforces this optional policy locally when loading the document. NETwarden does not collect link destinations or form values for this protection.
+
+Starting with 0.1.21, the optional domain and script protections store only your configured rules locally and include them in your backups. The script preview runs only on request in one matching regular tab. It inspects script tag addresses in the top document and returns hostnames for manual review. It does not save observations or send them to a server. A page can supply misleading script tags. Check each hostname before adding it.
+
+The optional password destination check remembers origins in memory for the lifetime of the form. It does not read field values. The optional domain check compares destination hostnames and short, plain link labels locally when you interact with a link. As with other content filters, a page may notice a blocked action or a warning.
 
 When you switch protection from the extension popup, NETwarden uses the current tab, window, document identifier and address to reload the page you selected. These checks take place in memory. Starting with 0.1.20, pausing a site in a regular window saves its hostname locally until you remove it. Site pauses are included in exported settings. Their entries contain no paths, query strings or page contents.
 

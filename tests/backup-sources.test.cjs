@@ -41,7 +41,8 @@ test("only saved site pauses require version five and all three full hostname li
     const file = await backup.create(expected, [{summary}], async () => rules);
     const header = JSON.parse((await file.text()).split("\n")[0]);
     assert.equal(header.version, 5);
-    assert.deepEqual(header.settings, expected);
+    assert.deepEqual({...settings, ...header.settings}, expected);
+    assert.ok(!Object.hasOwn(header.settings, "scriptProfiles"));
     const restored = await backup.decode(file, capacity);
     assert.deepEqual(structuredClone(restored.settings), expected);
     assert.deepEqual(structuredClone(restored.sources[0].entry.summary), summary);
@@ -165,4 +166,34 @@ test("incomplete or structurally invalid backup records fail cleanly", async () 
     await assert.rejects(backup.decode(file, capacity), /invalidBackup/);
   }
   await assert.rejects(backup.decode(new Blob([JSON.stringify(header), "\n{"]), capacity));
+});
+
+test("version six preserves optional defenses and inactive profiles, rejects ambiguous scope", async () => {
+  for (const extra of [{protectDomains: true}, {guardPasswordDestination: true}, {restrictScriptSources: true},
+    {protectedDomains: ["bank.test"]}, {scriptProfiles: ["shop.test cdn.test"]},
+    {pausedSites: ["pause.test"], protectedDomains: ["bank.test"], guardPasswordDestination: true,
+      protectDomains: true, restrictScriptSources: true, scriptProfiles: ["shop.test cdn.test"]}]) {
+    const expected = {...settings, ...extra};
+    const file = await backup.create(expected, [], async () => []);
+    const header = JSON.parse(await file.text());
+    assert.equal(header.version, 6);
+    assert.deepEqual(header.settings, expected);
+    assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings), expected);
+    for (const patch of [{pausedSites: ["pause.TEST"]}, {guardPasswordDestination: 1}, {protectedDomains: ["bank.TEST"]},
+      {scriptProfiles: ["shop.test  cdn.test"]}, {scriptProfiles: ["shop.test", "sub.shop.test"]},
+      {scriptProfiles: ["shop.test *"]}, {scriptProfiles: undefined}]) {
+      const row = {...header, settings: {...expected, ...patch}};
+      await assert.rejects(backup.decode(new Blob([JSON.stringify(row)]), capacity), /invalidBackup/);
+    }
+  }
+});
+
+test("the header guard accepts every list at capacity in the same backup", async () => {
+  const hosts = (size, prefix) => Array.from({length: size}, (_, i) => prefix + i + ".test");
+  const expected = {...settings, pausedSites: hosts(256, "paused"), allowlist: hosts(256, "allow"),
+    blocklist: hosts(256, "block"), protectedDomains: hosts(32, "protected"),
+    scriptProfiles: hosts(16, "shop").map(site => [site, ...hosts(32, "cdn")].join(" "))};
+  assert.ok(context.NetwardenPolicy.validPatch(expected));
+  const file = await backup.create(expected, [], async () => []);
+  assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings), expected);
 });

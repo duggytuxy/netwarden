@@ -106,6 +106,21 @@ async function localServer(temp) {
       res.end(feed);
       return;
     }
+    if (req.url.startsWith("/source-check.js")) {
+      res.writeHead(200, {"content-type": "text/javascript", "cache-control": "no-store"});
+      res.end("window.executed.push(new URL(document.currentScript.src).hostname)");
+      return;
+    }
+    if (req.url === "/script-profile") {
+      res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+      res.end(`<!doctype html><title>Local script profile</title><form name="scripts"></form>
+        <script>window.executed = []</script>
+        <script src="/source-check.js"></script>
+        <script src="https://safe.destination.test/source-check.js?sample=1"></script>
+        <script src="https://destination.test/source-check.js"></script>
+        <script>window.fixtureReady = true</script>`);
+      return;
+    }
     if (req.url === "/layout") {
       res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
       res.end(`<!doctype html><title>Layout fixture</title><article id="story">Keep this story.</article>
@@ -502,12 +517,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const entry = await until("options tab", async () => (await targets())
         .find(x => x.type === "page" && x.url === extensionUrl + "/options.html"));
       const options = await browser.page(entry.targetId);
-      await until("settings form", () => options.evaluate("document.querySelector('form')?.hidden === false"));
+      await until("settings form", () => options.evaluate("document.querySelector('#settings-form')?.hidden === false"));
       await options.evaluate(`(() => {
         const select = document.querySelector('option[value="fr"]').parentElement;
         select.value = 'fr';
         select.dispatchEvent(new Event('change', {bubbles:true}));
-        document.querySelector('form').requestSubmit();
+        document.querySelector('#settings-form').requestSubmit();
       })()`);
       await until("persisted French UI", async () => (await settings()).settings.language === "fr");
       const reopened = await open(extensionUrl + "/popup.html");
@@ -569,7 +584,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
 
     await t.test("accessible protection switches persist independently with keyboard and pointer input", async () => {
       const expected = {blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
-        blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false};
+        blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
+        protectDomains: false, guardPasswordDestination: false, restrictScriptSources: false};
       const ids = Object.keys(expected);
       const readSwitches = () => options.evaluate(
         JSON.stringify(ids) + ".map(id => document.getElementById(id).checked)");
@@ -728,6 +744,43 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       () => testPasswordForms(open, set, site, settings));
     await t.test("document and frame base URI policies preserve relative links, forms and server restrictions",
       () => testBaseUri(open, set, settings, site));
+    await t.test("native script profiles isolate sites and source inspection cannot silently add exceptions", async () => {
+      const before = (await settings()).settings;
+      const inspect = () => options.evaluate(
+        "chrome.runtime.sendMessage({type:'inspectScriptSources',site:'first-load.example'})");
+      const check = async (host, expected, preview = false) => {
+        const tab = await open("https://" + host + "/script-profile");
+        try {
+          await until("script fixture completion", () => tab.evaluate("!!window.fixtureReady"));
+          assert.deepEqual(await tab.evaluate("window.executed"), expected);
+          if (!preview) return;
+          assert.deepEqual(await inspect(), {ok: true, sources: ["safe.destination.test", "destination.test"]});
+          await tab.evaluate('for (let i=0; i<513; i++) document.body.append(document.createElement("script"))');
+          assert.equal((await inspect()).ok, false);
+          assert.deepEqual((await settings()).settings.scriptProfiles, [host + " safe.destination.test"]);
+        } finally {
+          await tab.close();
+        }
+      };
+      const host = "first-load.example";
+      const full = [host, "safe.destination.test", "destination.test"];
+      try {
+        await set({enabled: true, mode: "listed", blockResources: true, allowlist: ["destination.test"],
+          restrictScriptSources: true, scriptProfiles: [host + " safe.destination.test"], blocklist: [], pausedSites: []});
+        const initial = count("/source-check.js");
+        await check(host, full.slice(0, 2), true);
+        assert.equal(count("/source-check.js"), initial);
+        await check("first-click.org", ["first-click.org", ...full.slice(1)]);
+        await set({blocklist: ["safe.destination.test"]});
+        await check(host, [host]);
+        await set({blocklist: [], pausedSites: [host]});
+        await check(host, full);
+        await set({pausedSites: [], restrictScriptSources: false});
+        await check(host, full);
+      } finally {
+        await set(before);
+      }
+    });
     await t.test("native WebSocket filtering applies domain rules and preserves ordinary connections",
       () => testWebSocketFiltering(options, set, open, sockets));
     await t.test("a background list download holds one scoped exception until its response completes", async () => {
