@@ -2,11 +2,9 @@
 
 ## Supported versions
 
-Local release candidate: **0.1.19**.
+NETwarden [0.1.19](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.19) is the supported release for Chrome, Chromium and desktop Firefox. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
-NETwarden [0.1.18](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18) is the current supported public release. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
-
-Users of 0.1.17 and earlier releases should upgrade to receive security fixes.
+Users of 0.1.18 and earlier releases should upgrade to the supported version when it becomes available through their installation channel.
 
 ## Report a vulnerability
 

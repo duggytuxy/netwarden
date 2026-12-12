@@ -2,7 +2,7 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To load the 0.1.18 source release, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To load the 0.1.19 source release, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Enable** in the toolbar popup to apply your blocklists and enabled protections while browsing. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
 

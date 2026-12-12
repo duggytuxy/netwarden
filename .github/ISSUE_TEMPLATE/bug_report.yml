@@ -13,7 +13,7 @@ body:
     id: environment
     attributes:
       label: Extension, browser and operating system
-      placeholder: NETwarden 0.1.18, Chromium 158, Fedora 45
+      placeholder: NETwarden 0.1.19, Chromium 158, Fedora 45
     validations:
       required: true
   - type: dropdown
