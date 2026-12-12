@@ -10,12 +10,39 @@ globalThis.NetwardenListSources = (() => {
     stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
   });
 
-  // Standalone lists exclude the unified base. Only exact URLs identify categories.
-  const categories = Object.freeze({
-    gambling: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts",
-    adult: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts",
-    social: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"
+  // Only packaged, exact HTTPS endpoints can be used by a category switch.
+  const steven = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/";
+  const ut1 = "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/";
+  const shadow = "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/";
+  const hagezi = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/";
+
+  function category(group, publisher, list, url) {
+    return Object.freeze({group, publisher, name: publisher + " " + list, url});
+  }
+
+  const catalog = Object.freeze({
+    gambling: category("content", "StevenBlack", "Gambling", steven + "gambling-only/hosts"),
+    adult: category("content", "StevenBlack", "Porn", steven + "porn-only/hosts"),
+    social: category("content", "StevenBlack", "Social", steven + "social-only/hosts"),
+    gaming: category("content", "UT1", "Games", ut1 + "games/domains"),
+    streaming: category("content", "UT1", "Audio-video", ut1 + "audio-video/domains"),
+    dating: category("content", "UT1", "Dating", ut1 + "dating/domains"),
+
+    phishing: category("threats", "CERT Polska", "Warning List", "https://hole.cert.pl/domains/v2/domains.txt"),
+    malware: category("threats", "ShadowWhisperer", "Malware", shadow + "Malware"),
+    scams: category("threats", "HaGeZi", "Fake", hagezi + "fake-onlydomains.txt"),
+    mining: category("threats", "UT1", "Cryptojacking", ut1 + "cryptojacking/domains"),
+    stalkerware: category("threats", "UT1", "Stalkerware", ut1 + "stalkerware/domains"),
+    popups: category("threats", "HaGeZi", "Popup Ads", hagezi + "popupads-onlydomains.txt"),
+
+    vpn: category("services", "ShadowWhisperer", "Tunnels", shadow + "Tunnels"),
+    remote: category("services", "UT1", "Remote control", ut1 + "remote-control/domains"),
+    files: category("services", "UT1", "File hosting", ut1 + "filehosting/domains"),
+    ai: category("services", "ShadowWhisperer", "AI", shadow + "AI"),
+    shorteners: category("services", "HaGeZi", "URL Shortener", hagezi + "urlshortener-onlydomains.txt"),
+    piracy: category("services", "HaGeZi", "Anti Piracy", hagezi + "anti.piracy-onlydomains.txt")
   });
+  const categories = Object.freeze(Object.fromEntries(Object.entries(catalog).map(([id, entry]) => [id, entry.url])));
   const categoryIds = new Map(Object.entries(categories).map(([id, url]) => [url, id]));
 
   function categoryFor(url) {
@@ -84,10 +111,12 @@ globalThis.NetwardenListSources = (() => {
     return result;
   }
 
-  function needsDataConsent(address) {
-    // Custom paths and queries can contain access tokens. Compare the entire
-    // normalized URL so only the exact bundled preset endpoints are exempt.
-    return globalThis.NetwardenFirefox === true && !categoryFor(address) && !Object.values(presets).includes(address);
+  function needsDataConsent(address, categoryId) {
+    if (globalThis.NetwardenFirefox !== true || Object.values(presets).includes(address)) return false;
+    const id = categoryFor(address);
+    // Preserve the three original public endpoints. A newly listed URL that
+    // was subscribed to manually must still honor withdrawn Firefox consent.
+    return !id || (categoryId !== id && !["gambling", "adult", "social"].includes(id));
   }
 
   function requestDataConsent() {
@@ -95,14 +124,14 @@ globalThis.NetwardenListSources = (() => {
     return browser.permissions.request({data_collection: ["authenticationInfo"]});
   }
 
-  async function fetchUpdate(input, validators = {}) {
+  async function fetchUpdate(input, validators = {}, categoryId) {
     const address = normalizeUrl(input);
     const previous = safeValidators(validators?.etag, validators?.lastModified);
     const headers = {};
     if (previous.etag) headers["If-None-Match"] = previous.etag;
     if (previous.lastModified) headers["If-Modified-Since"] = previous.lastModified;
     let response;
-    if (needsDataConsent(address)) {
+    if (needsDataConsent(address, categoryId)) {
       // Check every download, including restored and scheduled subscriptions.
       const permissions = await browser.permissions.getAll();
       if (!permissions.data_collection?.includes("authenticationInfo")) throw new Error("customSubscriptionConsent");
@@ -136,5 +165,5 @@ globalThis.NetwardenListSources = (() => {
     return readText(file.stream(), file.size, signal);
   }
 
-  return Object.freeze({ presets, categories, categoryFor, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
+  return Object.freeze({ presets, categories, catalog, categoryFor, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
 })();

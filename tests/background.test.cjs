@@ -1823,6 +1823,60 @@ test("dashboard keeps failed, overdue and unknown checks in the denominator", as
 const gamblingUrl = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts";
 const categorySource = {type: "https", url: gamblingUrl, category: "gambling"};
 
+const phishingSource = {type: "https", url: "https://hole.cert.pl/domains/v2/domains.txt", category: "phishing"};
+
+test("Firefox reviews a switch becoming a manual subscription even on a same-profile restore", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const decision of ["offline", "resume"]) {
+    const w = worker(undefined, true, origin);
+    const sender = {id: w.chrome.runtime.id, url: origin + "/options.html", origin, frameId: 0};
+    const send = payload => w.send(sender, payload);
+    const token = webcrypto.randomUUID();
+    for (const source of [categorySource, phishingSource]) {
+      const added = await send({...importList(source.category, "denied.test"), source});
+      assert.equal(added.refresh[source.category].viaCategory, true);
+    }
+    assert.ok((await send({type: "exportBackup", token})).ok);
+    const preview = await send({type: "restoreBackup", token});
+    assert.equal(preview.error, "reviewSubscriptions");
+    assert.equal(preview.customSubscription, true);
+    assert.deepEqual(preview.origins, ["https://hole.cert.pl"]);
+    assert.equal((await send(catalog)).refresh.phishing.viaCategory, true);
+    const restored = await send({type: "restoreBackup", token, decision, approval: preview.approval});
+    assert.ok(restored.ok);
+    const {refresh} = await send(catalog);
+    assert.equal(refresh.phishing.type, decision === "offline" ? "snapshot" : "https");
+    assert.equal(refresh.phishing.viaCategory, false);
+    assert.equal(refresh.gambling.type, "https");
+    assert.equal(refresh.gambling.viaCategory, false);
+    assert.equal(w.data.feeds.get("phishing").rules[0].condition.requestDomains[0], "denied.test");
+  }
+});
+
+test("category refresh preserves the last domain policy on incompatible data and reuses the exact source", async () => {
+  const w = worker();
+  const send = payload => w.send(options, payload);
+  const add = {...importList("topic", "blocked.test"), source: phishingSource};
+  assert.equal((await send({...add, text: "https://path.test/test"})).error, "invalidList");
+  assert.equal((await send({type: "downloadSubscription", url: phishingSource.url, category: "adult"})).error, "invalidList");
+  assert.equal((await send(add)).ok, true);
+  const read = () => w.data.feeds.get("topic");
+  for (const text of ["https://only.test/", "other.test\n@@||safe.other.test^", "other.test\nhttps://only.test/"]) {
+    read().entry.source.lastChecked = 0;
+    let requested;
+    w.useTransport(async (url, validators, category) => {
+      requested = {url, category};
+      return {text, validators: {etag: '"invalid"'}};
+    });
+    await w.refresh();
+    assert.deepEqual(requested, {url: phishingSource.url, category: "phishing"});
+    assert.equal(read().entry.source.status, "error");
+    assert.equal(read().entry.source.validators.etag, undefined);
+    assert.equal(read().rules[0].condition.requestDomains[0], "blocked.test");
+  }
+  assert.equal((await send(importList("custom", "https://path.test/test"))).ok, true);
+});
+
 test("category actions require a regular options page, a known endpoint and the current generation", async () => {
   const w = worker();
   const add = {...importList("topic", "shared.test"), source: categorySource};

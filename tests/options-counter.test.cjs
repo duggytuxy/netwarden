@@ -205,14 +205,14 @@ test("private options allow saved copies and removal while blocking subscription
   find("list-file").files = [{name: "copy.txt"}];
   const calls = [];
   const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
-    NetwardenListSources: {presets: {}, categories: {gambling: "https://list.test/hosts"},
+    NetwardenListSources: {presets: {}, catalog: {gambling: {group: "content", publisher: "Example"}},
       fetchUpdate() { calls.push("https"); }, async readFile() { return "blocked.test"; }},
     showOpenFilePicker() { calls.push("handle"); }});
   for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "options-lists.js"]) load(ctx, script);
   await turn();
   assert.deepEqual(source.options.filter(option => !option.disabled).map(option => option.value), ["file"]);
   assert.equal(find("private-lists-help").hidden, false);
-  const category = find("category-gambling");
+  const category = find("category-content").children[0].children[0];
   assert.equal(category.disabled, true);
   category.checked = true;
   await category.listeners.change();

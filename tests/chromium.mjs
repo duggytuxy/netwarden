@@ -616,7 +616,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const switches = nodes.filter(node => node.role?.value === "switch");
       assert.equal(switches.length, ids.length + categoryFixtures.length);
       const messages = await options.evaluate("NetwardenInterfaceMessages.fr");
-      for (const id of ["categoryGambling", "categoryAdult", "categorySocial"]) {
+      for (const fixture of categoryFixtures) {
+        const id = "category" + fixture.id[0].toUpperCase() + fixture.id.slice(1);
         const node = switches.find(item => item.name.value === messages[id]);
         assert.ok(node, id);
         assert.equal(node.properties.find(prop => prop.name === "checked").value.value, "false");

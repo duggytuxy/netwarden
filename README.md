@@ -20,7 +20,9 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-**NETwarden 0.2.0** adds optional [gambling, adult content and social media subscriptions](docs/user-guide.md#block-by-category) and a [Protection dashboard](docs/user-guide.md#protection-dashboard). Check the rules installed in one profile, list freshness and import capacity. Save a paired PDF and JSON snapshot for an audit. These metrics require no browser history. The [web filtering pilot](docs/web-filter-pilot.md) separates the working features from the proposed enterprise controls and comparison with a proxy.
+**NETwarden 0.2.1 is a local release candidate.** It expands [Block by category](docs/user-guide.md#block-by-category) from 3 to 18 optional domain lists. New filters start off. Upgrading keeps existing subscriptions and requires no additional browser permissions. Review the [sources and coverage](#filter-lists-and-sources) before enabling a category.
+
+**NETwarden 0.2.0** introduced optional [gambling, adult content and social media subscriptions](docs/user-guide.md#block-by-category) and a [Protection dashboard](docs/user-guide.md#protection-dashboard). Check a sample of installed rules, recent list checks and import capacity for one profile. Save a paired PDF and JSON snapshot for an audit. These metrics require no browser history. The [web filtering pilot](docs/web-filter-pilot.md) separates the working features from the proposed enterprise controls and comparison with a proxy.
 
 **Version 0.1.21** added three optional protections. Check links for imitations of domains you trust, stop password forms that switch recipients after focus, and limit which sites can supply scripts. All three start off. Your settings, site pauses and lists stay in place. No new browser permissions are required.
 
@@ -53,7 +55,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Vimeo** | Block known player analytics requests while keeping ordinary player configuration and media delivery accessible under the built-in rules. |
 | **Twitch** | Block known ad delivery and telemetry requests and collapse recognized display ads. The built-in rules keep the GraphQL player API and video playlists accessible. |
 | **Sponsor chapters on Dailymotion, Vimeo and Twitch** | Skip a labeled sponsor chapter once on supported recordings when the player supplies a seekable end confirmed by the following chapter. You can rewind to replay it. Unmarked sponsorships and ads stitched into live streams can still play. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch) |
-| **Filter sources and presets** | Choose from five optional presets and three [category subscriptions](docs/user-guide.md#block-by-category), import a text file or subscribe to your own HTTPS source. Chromium can also link a local file for automatic updates. Firefox asks for additional permission before downloading a custom HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
+| **Filter sources and presets** | Choose from five optional presets and 18 [category subscriptions](docs/user-guide.md#block-by-category), import a text file or subscribe to your own HTTPS source. Chromium can also link a local file for automatic updates. Firefox asks for additional permission before downloading a custom HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within the browser's available rule budget. Unsupported rules are counted as skipped. |
 | **List updates and status** | NETwarden checks subscriptions about hourly, even with filtering off. Chromium also checks linked files. On Firefox, reselect a local file to refresh it. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and removal of ordinary lists. Manage category switches in a regular window. |
 | **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is turned off globally. |
@@ -61,8 +63,8 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Domain imitations** | Block selected visual imitations and embedded protected names on links and forms. A simple spelling similarity is advisory. Add up to 32 protected domains. |
 | **Password destinations** | Check for a changed form recipient after password focus, including changes between HTTPS origins, without reading field values. |
 | **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
-| **Web filtering metrics (0.2.0)** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
-| **Audit exports (0.2.0)** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
+| **Web filtering metrics** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
+| **Audit exports** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
 | **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. Backups with the new defenses or profiles require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | On installation or update, NETwarden restores its link guard without reloading accessible pages, so an unsent draft and its selection stay in place. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
@@ -72,7 +74,9 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 ## Filter lists and sources
 
-For the five general presets, open **Settings → Imported filter lists**, choose a preset and select **Import list**. In 0.2.0, **Settings → Block by category** offers three more switches. Each subscribes immediately to a standalone list without adding the unified base. All eight subscriptions are optional and checked for updates about once an hour. The download links below point to the files NETwarden requests.
+Choose one of five general presets under **Settings → Imported filter lists** and select **Import list**. In the 0.2.1 candidate, **Settings → Block by category** adds 18 independent switches. Enabling one starts a separate HTTPS subscription immediately. NETwarden checks subscribed lists about once an hour, even with filtering off. No list is required.
+
+### General presets
 
 | List | What it covers | Maintainer or origin | Download or local rules |
 | --- | --- | --- | --- |
@@ -81,9 +85,38 @@ For the five general presets, open **Settings → Imported filter lists**, choos
 | AdGuard DNS filter | Advertising and tracking domains, with source-specific exceptions | [AdguardTeam/AdGuardSDNSFilter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | [DNS filter file](https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt) |
 | oisd big | Advertising, tracking, phishing and malware domains | [sjhgvr/oisd](https://github.com/sjhgvr/oisd) · [oisd list descriptions](https://oisd.nl/setup) | [Adblock-format list](https://big.oisd.nl/) |
 | StevenBlack Unified Hosts | The base adware and malware list, without optional content categories | [StevenBlack/hosts](https://github.com/StevenBlack/hosts) | [Unified hosts file](https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts) |
+
+### Category subscriptions
+
+| Category | What it covers | Publisher or mirror | Direct list |
+| --- | --- | --- | --- |
 | Gambling | Gambling and betting domains | [StevenBlack/hosts](https://github.com/StevenBlack/hosts/tree/master/alternates/gambling-only) | [Standalone hosts file](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts) |
 | Adult content | Adult content domains | [StevenBlack/hosts](https://github.com/StevenBlack/hosts/tree/master/alternates/porn-only) | [Standalone hosts file](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts) |
 | Social media | Social networks and related services, including some sign-in services | [StevenBlack/hosts](https://github.com/StevenBlack/hosts/tree/master/alternates/social-only) | [Standalone hosts file](https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts) |
+| Online games | Online games and game distribution platforms | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [games](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/games/domains) |
+| Audio and video streaming | Audio, video and streaming services | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [audio-video](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/audio-video/domains) |
+| Dating | Dating and matchmaking services | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [dating](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/dating/domains) |
+| Phishing | Sites reported for phishing and other online fraud, with a focus on Poland | [CERT Polska](https://cert.pl/lista-ostrzezen/) | [domains](https://hole.cert.pl/domains/v2/domains.txt) |
+| Malware and unwanted software | Malware, unwanted programs, hijackers and some remote support services | [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) | [Malware](https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware) |
+| Scams and fake shops | Reported scams, fake shops and deceptive sites | [HaGeZi](https://github.com/hagezi/dns-blocklists) | [fake](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/fake-onlydomains.txt) |
+| Cryptojacking | Domains associated with mining that uses visitors’ resources | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [cryptojacking](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/cryptojacking/domains) |
+| Stalkerware vendors | Sites offering monitoring or spying software | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [stalkerware](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/stalkerware/domains) |
+| Pop-up ads | Advertising domains associated with pop-ups and pop-unders | [HaGeZi](https://github.com/hagezi/dns-blocklists) | [popupads](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/popupads-onlydomains.txt) |
+| VPN and proxy sites | Web domains of VPN and proxy providers | [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) | [Tunnels](https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tunnels) |
+| Remote access | Remote desktop and support services | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [remote-control](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/remote-control/domains) |
+| File hosting | File and media hosting sites, including legitimate sharing services | [UT1 via olbat](https://github.com/olbat/ut1-blacklists) | [filehosting](https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/filehosting/domains) |
+| AI services | Language models and generative media services | [ShadowWhisperer](https://github.com/ShadowWhisperer/BlockLists) | [AI](https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/AI) |
+| URL shorteners | Short links, including legitimate shared links | [HaGeZi](https://github.com/hagezi/dns-blocklists) | [urlshortener](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/urlshortener-onlydomains.txt) |
+| Piracy sites | Sites classified by the publisher for unauthorized distribution of copyrighted content | [HaGeZi](https://github.com/hagezi/dns-blocklists) | [anti.piracy](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/anti.piracy-onlydomains.txt) |
+
+The table follows the order of the three groups in settings. The lists match domains and subdomains. A match reflects a publisher’s classification. A shared host can affect sign-in, embedded content or support tools. Lists overlap, so removing one may leave a block in place. Blocking provider websites cannot disable a VPN application or inspect its tunnel. A successful download establishes when the browser checked a source. The publisher or mirror may still serve old or inaccurate entries.
+
+**Sources and licensing.** The browser downloads the data separately from the extension. Review the terms of [StevenBlack and its upstream sources](https://github.com/StevenBlack/hosts#sources-of-hosts-data-unified-in-this-variant), [CERT Polska](https://cert.pl/lista-ostrzezen/), [ShadowWhisperer (Unlicense)](https://github.com/ShadowWhisperer/BlockLists/blob/master/LICENSE) and [HaGeZi (GPL-3.0)](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE). [Université Toulouse Capitole](https://dsi.ut-capitole.fr/blacklists/) provides the UT1 classification, maintained by Fabrice Prigent and distributed through [olbat’s mirror](https://github.com/olbat/ut1-blacklists) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Category maintenance varies. Listing these sources implies no endorsement.
+
+### Built-in and user-defined rules
+
+| Source | What it covers | Maintainer or origin | Rules or instructions |
+| --- | --- | --- | --- |
 | Built-in ad and tracker rules | Known ad delivery, conversion and tracking endpoints, including video player analytics | NETwarden, packaged with the extension | [Network rules](extension/protection-rules.js) |
 | Built-in misleading-host rules | Embedded brand domains and selected lookalikes | NETwarden, packaged with the extension | [Hostname checks](extension/threats.js) |
 | Built-in cosmetic and player rules | Recognized display slots, player ad controls and explicitly labeled sponsor chapters on supported video sites | NETwarden, packaged with the extension | [Cosmetic filters and sponsor labels](extension/cosmetic.js) · [YouTube player filters](extension/youtube-player-data.js) |
@@ -116,7 +149,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.0-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.1-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
@@ -126,7 +159,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.0.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.1.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -137,12 +170,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the published 0.2.0 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. For a locally signed build with a disposable key, use the ID printed by the signer.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the published 0.2.0 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. The example below uses a locally signed 0.2.1 candidate. For a disposable test key, use the ID printed by the signer.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.0.crx",
-     "external_version": "0.2.0"
+     "external_crx": "/absolute/path/to/netwarden-0.2.1.crx",
+     "external_version": "0.2.1"
    }
    ```
 

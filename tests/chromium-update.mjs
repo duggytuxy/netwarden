@@ -13,7 +13,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.21.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.0.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -152,8 +152,16 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     const {settings: saved} = await old.send({type: "updateSettings", patch: settings});
     assert.deepEqual(saved, settings);
     for (const list of rules) await old.send({type: "importList", ...list});
-    const {lists} = await old.send({type: "getLists"});
-    assert.deepEqual(lists, rules.map(({name}) => ({name, blocked: 1, exceptions: 1, urls: 1, skipped: 0})));
+    const {lists: initial} = await old.send({type: "getLists"});
+    assert.deepEqual(initial, rules.map(({name}) => ({name, blocked: 1, exceptions: 1, urls: 1, skipped: 0})));
+    const categories = previous.localeCompare("0.2.0", "en", {numeric: true}) >= 0;
+    if (categories) {
+      const url = await old.options.evaluate("NetwardenListSources.categories.gambling");
+      await old.send({type: "importList", name: "Games", text: "policy.test", source: {type: "https", url, category: "gambling"}});
+      await old.send({type: "importList", name: "Manual", text: "manual-feed.test",
+        source: {type: "https", url: "https://hole.cert.pl/domains/v2/domains.txt"}});
+    }
+    const {lists, refresh} = await old.send({type: "getLists"});
     const observations = [
       ["http://deny-feed.test/first", "deny-feed.test", "imported"],
       ["http://path-feed.test/block?i=1", "path-feed.test", "imported"],
@@ -178,7 +186,18 @@ test("a signed Chromium update preserves filter modes, configured protection, im
       protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
       restrictScriptSources: false, scriptProfiles: [], pausedSites: [], ...saved
     });
-    assert.deepEqual((await updated.send({type: "getLists"})).lists, lists);
+    const after = await updated.send({type: "getLists"});
+    assert.deepEqual(after.lists, lists);
+    if (categories) {
+      assert.equal(after.refresh.Games.viaCategory, true);
+      assert.equal(after.refresh.Games.id, refresh.Games.id);
+      assert.equal(after.refresh.Manual.category, "phishing");
+      assert.equal(after.refresh.Manual.id, refresh.Manual.id);
+      assert.equal(after.refresh.Manual.viaCategory, false);
+      await until("original switches and manual subscriptions", () => updated.options.evaluate(
+        "!!document.querySelector('#category-gambling:enabled:checked') && !!document.querySelector('#category-phishing:disabled:checked')"));
+      assert.equal(await updated.options.evaluate("document.querySelectorAll('#category-controls :checked').length"), 2);
+    }
     assert.deepEqual((await updated.send({type: "getAutoBlocks"})).entries, recorded);
     const local = await updated.options.evaluate("chrome.storage.local.get(['autoBlocks','autoNavigation'])");
     assert.equal(local.autoBlocks.format, 2);

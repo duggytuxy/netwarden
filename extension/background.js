@@ -570,6 +570,9 @@ async function changeList(current, message, refreshedSource, prepared) {
       return refreshedSource ? {ok: true} : listResponse(current.catalog);
     }
     if (!parsed) return {ok: false, error: "invalidList"};
+    // Category publishers supply domain blocklists. Never let a format change
+    // silently replace the previous rules with exact URLs or exceptions.
+    if (source.category && (parsed.urls.length || parsed.exceptions.length)) return {ok: false, error: "invalidList"};
     if (!parsed.domains.length && !parsed.urls.length) return { ok: false, error: "emptyList" };
     const occupied = new Set(others.flatMap(entry => entry.ids));
     let capacity = Math.max(old?.ids.length || 0, feedCapacity(current.settings) - occupied.size);
@@ -902,8 +905,11 @@ async function handle(message, source, prepared) {
 const downloadSlots = Array.from({length: 4}, (_, i) => 40 + i);
 const activeDownloads = new Set();
 
-async function downloadSubscription(address, validators) {
+async function downloadSubscription(address, validators, category) {
   address = NetwardenListSources.normalizeUrl(address);
+  if (category !== undefined && category !== NetwardenListSources.categoryFor(address)) {
+    throw new Error("invalidList");
+  }
   const id = downloadSlots.find(slot => !activeDownloads.has(slot));
   if (id === undefined) throw new Error("downloadFailed");
   activeDownloads.add(id);
@@ -913,7 +919,7 @@ async function downloadSubscription(address, validators) {
     await dnr.updateSessionRules({removeRuleIds: [id], addRules: [{id, priority: 10, action: {type: "allow"},
       condition: {tabIds: [-1], initiatorDomains: [extensionBase.hostname], requestDomains: [new URL(address).hostname],
         urlFilter: "|https://", resourceTypes: ["xmlhttprequest"], requestMethods: ["get"]}}]});
-    return await NetwardenListSources.fetchUpdate(address, validators);
+    return await NetwardenListSources.fetchUpdate(address, validators, category);
   } finally {
     try { await dnr.updateSessionRules({removeRuleIds: [id]}); }
     finally { activeDownloads.delete(id); }
@@ -1260,7 +1266,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return false;
     }
     // Start the fetch after orphan cleanup, outside the settings transaction.
-    serialized(() => {}).then(() => downloadSubscription(message.url)).then(
+    serialized(() => {}).then(() => downloadSubscription(message.url, undefined, message.category)).then(
       result => reply({ok: true, ...result}), error => reply({ok: false, error: error.message}));
     return true;
   }

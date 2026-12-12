@@ -11,7 +11,7 @@ const neutral = "preset-control.test";
 
 export const categoryFixtures = Object.entries(NetwardenListSources.categories).map(([id, address]) => {
   const blocked = id + ".category.test";
-  return {id, address, blocked, category: true, domainCount: 1, text: "0.0.0.0 " + blocked + "\n"};
+  return {id, address, blocked, child: "cdn." + blocked, category: true, domainCount: 1, text: "0.0.0.0 " + blocked + "\n"};
 });
 
 function suffixes(host) {
@@ -94,7 +94,7 @@ export async function presetFixtures(directory) {
 }
 
 export function presetHosts(presets) {
-  return [neutral, ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.excepted].filter(Boolean))];
+  return [neutral, ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.child, p.excepted].filter(Boolean))];
 }
 
 export async function testPresetFiltering(preset, site, open, options, selectValue, listRecords) {
@@ -117,6 +117,7 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     assert.deepEqual(await listRecords(), []);
     await until("neutral page for subresource requests", () => probe.evaluate("document.title === 'Local inbox fixture'"));
     await check(preset.blocked, "before", true);
+    if (preset.child) await check(preset.child, "before", true);
     await check(neutral, "before", true);
     const downloads = () => site.hits.filter(hit => hit.host === source.host && hit.path === source.pathname).length;
     assert.equal(downloads(), 0, "Opening settings must not fetch an optional preset");
@@ -133,12 +134,14 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     assert.equal(record.name, source.host + source.pathname);
     assert.equal(record.blocked, preset.domainCount);
     await check(preset.blocked, "installed", false);
+    if (preset.child) await check(preset.child, "installed", false);
     await check(neutral, "installed", true);
     if (preset.excepted) await check(preset.excepted, "exception", true);
     await options.click(preset.category ? "#category-" + preset.id : "#imported-lists button");
     await until("removal of " + preset.id, () => options.evaluate(
       "document.querySelectorAll('#imported-lists li').length === 0 && !document.getElementById('import-editor').disabled"), 60000);
     await check(preset.blocked, "removed", true);
+    if (preset.child) await check(preset.child, "removed", true);
     await check(neutral, "removed", true);
   } finally {
     await probe.close();

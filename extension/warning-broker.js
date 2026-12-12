@@ -13,7 +13,6 @@ globalThis.NetwardenWarnings = (() => {
   const nativeErrors = new Map();
   const presetNames = {hagezi: "HaGeZi Multi PRO", adguard: "AdGuard DNS filter",
     threats: "HaGeZi Threat Intelligence mini", oisd: "oisd big", stevenblack: "StevenBlack Unified Hosts"};
-  const categoryNames = {gambling: "StevenBlack Gambling", adult: "StevenBlack Porn", social: "StevenBlack Social"};
   let records;
 
   function warningUrl(token) {
@@ -28,7 +27,7 @@ globalThis.NetwardenWarnings = (() => {
         if (address === source.url) return presetNames[id];
       }
       const category = NetwardenListSources.categoryFor(source.url);
-      if (category) return categoryNames[category];
+      if (category) return NetwardenListSources.catalog[category].name;
       // Subscription paths and queries can contain private identifiers.
       try { return new URL(source.url).hostname; } catch { return undefined; }
     }

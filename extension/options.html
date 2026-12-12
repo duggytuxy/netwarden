@@ -233,37 +233,22 @@
     </section>
     <section class="panel lists-panel category-panel" aria-labelledby="categories-title">
       <h2 id="categories-title" data-i18n="categoriesTitle">Block by category</h2>
-      <p class="section-help" id="categories-help" data-i18n="categoriesHelp">Each switch subscribes to a separate StevenBlack list on GitHub immediately. NETwarden checks it hourly. Turn it off to remove that subscription.</p>
-      <div class="protection-grid" id="category-controls">
-        <label class="protection-option">
-          <input type="checkbox" role="switch" id="category-gambling" aria-labelledby="category-gambling-title"
-            aria-describedby="category-gambling-status categories-help" disabled>
-          <span>
-            <strong id="category-gambling-title" data-i18n="categoryGambling">Gambling</strong>
-            <small id="category-gambling-status"></small>
-          </span>
-        </label>
-        <label class="protection-option">
-          <input type="checkbox" role="switch" id="category-adult" aria-labelledby="category-adult-title"
-            aria-describedby="category-adult-status categories-help" disabled>
-          <span>
-            <strong id="category-adult-title" data-i18n="categoryAdult">Adult content</strong>
-            <small id="category-adult-status"></small>
-          </span>
-        </label>
-        <label class="protection-option">
-          <input type="checkbox" role="switch" id="category-social" aria-labelledby="category-social-title"
-            aria-describedby="category-social-status categories-help categories-scope" disabled>
-          <span>
-            <strong id="category-social-title" data-i18n="categorySocial">Social media</strong>
-            <small id="category-social-status"></small>
-          </span>
-        </label>
+      <p class="section-help" id="categories-help" data-i18n="categoriesHelp">Each switch downloads one list immediately and checks it hourly, even with the firewall off. The provider sees the selected list. Turn off the switch to unsubscribe.</p>
+      <div id="category-controls">
+        <h3 id="category-content-title" data-i18n="categoriesContent">Content and entertainment</h3>
+        <div class="protection-grid" id="category-content" role="group" aria-labelledby="category-content-title"></div>
+        <h3 id="category-threats-title" data-i18n="categoriesThreats">Threats and unwanted ads</h3>
+        <div class="protection-grid" id="category-threats" role="group" aria-labelledby="category-threats-title"></div>
+        <h3 id="category-services-title" data-i18n="categoriesServices">Sites and online services</h3>
+        <div class="protection-grid" id="category-services" role="group" aria-labelledby="category-services-title"></div>
       </div>
       <p class="section-help category-scope">
-        <span id="categories-scope" data-i18n="categoriesScope">When the firewall is on, lists cover domains and subdomains, subject to your exceptions. Other lists may still block a site after removal. Blocking social media can disrupt sign-in on other sites.</span>
-        <a href="https://github.com/StevenBlack/hosts/tree/master/alternates" target="_blank" rel="noopener noreferrer">StevenBlack/hosts</a>
-        · <a href="https://github.com/StevenBlack/hosts/blob/master/license.txt" target="_blank" rel="noopener noreferrer">MIT</a>
+        <span id="categories-scope" data-i18n="categoriesScope">With protection on, filters cover listed domains and subdomains in your browser. Exceptions apply. Lists can overlap and disrupt sign-in or support. They cannot block installed apps or VPN tunnels.</span>
+        <a href="https://github.com/StevenBlack/hosts/tree/master/alternates" target="_blank" rel="noopener noreferrer">StevenBlack</a>
+        · <a href="https://github.com/olbat/ut1-blacklists" target="_blank" rel="noopener noreferrer">UT1 (olbat)</a>
+        · <a href="https://cert.pl/lista-ostrzezen/" target="_blank" rel="noopener noreferrer">CERT Polska</a>
+        · <a href="https://github.com/ShadowWhisperer/BlockLists" target="_blank" rel="noopener noreferrer">ShadowWhisperer</a>
+        · <a href="https://github.com/hagezi/dns-blocklists" target="_blank" rel="noopener noreferrer">HaGeZi</a>
       </p>
       <p id="category-status" class="save-status" role="status" aria-live="polite"></p>
     </section>

@@ -2,7 +2,7 @@
 
 ## Verify a local build
 
-To verify a local Chromium build of NETwarden 0.2.0, run `python3 scripts/package.py` followed by `python3 .github/scripts/verify-package.py` from the checkout root. The verifier rebuilds the Chromium extension ZIP and WatchCat artwork ZIP from tracked inputs and compares the complete archives. In CI or with `--tag`, it uses the selected Git commit. Use the same Python and compression library for this reproducibility check. Build the Firefox ZIP separately with `python3 scripts/package.py --firefox`. The package files are `dist/netwarden-0.2.0.zip` and `dist/netwarden-0.2.0-firefox.zip`. A local test ZIP has no release signature. If you also build `netwarden-0.2.0.crx` with a disposable signing key, follow the [local CRX test instructions](development.md#test-and-package).
+To verify a local Chromium build of the NETwarden 0.2.1 candidate, run `python3 scripts/package.py` followed by `python3 .github/scripts/verify-package.py` from the checkout root. The verifier rebuilds the Chromium extension ZIP and WatchCat artwork ZIP from tracked inputs and compares the complete archives. In CI or with `--tag`, it uses the selected Git commit. Use the same Python and compression library for this reproducibility check. Build the Firefox ZIP separately with `python3 scripts/package.py --firefox`. The package files are `dist/netwarden-0.2.1.zip` and `dist/netwarden-0.2.1-firefox.zip`. A local test ZIP has no release signature. If you also build `netwarden-0.2.1.crx` with a disposable signing key, follow the [local CRX test instructions](development.md#test-and-package).
 
 ## Verify the GitHub downloads
 
@@ -28,10 +28,10 @@ Continue with installation once GnuPG reports a good signature for both the pack
 
 ## Firefox build for desktop and Android
 
-The [0.2.0 release](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.0) includes one Firefox submission ZIP for both platforms alongside the Chromium packages. To inspect the local 0.2.0 build with `unzip` and `jq`, run the following command from the checkout root.
+The [0.2.0 release](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.0) includes one Firefox submission ZIP for both platforms alongside the Chromium packages. To inspect the local 0.2.1 candidate with `unzip` and `jq`, run the following command from the checkout root.
 
 ```sh
-unzip -p dist/netwarden-0.2.0-firefox.zip manifest.json | jq '.browser_specific_settings'
+unzip -p dist/netwarden-0.2.1-firefox.zip manifest.json | jq '.browser_specific_settings'
 ```
 
 Check that `gecko.id` is `netwarden@data-shield.eu` and that both `gecko.strict_min_version` and `gecko_android.strict_min_version` are `153.0`. Both platforms use the same permissions. These manifest checks establish the intended targets. They do not verify a package signature or Mozilla approval.
