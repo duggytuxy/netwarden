@@ -155,7 +155,9 @@ The Firefox edition uses the same link rules, offline filter lists and eight int
 
 Use Firefox for Android 153 or later. Check [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/netwarden/) for the latest Mozilla-signed version available on Android. Desktop and Android share the same Firefox ZIP, add-on ID and permissions. The GitHub ZIP is for development and temporary testing.
 
-In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause let a test request through on one site while it remained blocked in another tab. The same test also confirmed local list import and backup restoration. [Test the Android build](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
+On an Android 14 emulator with Firefox 162.0, the 0.2.1 candidate downloaded all 18 [category lists](#category-subscriptions) over HTTPS from their publishers. All switches started off. Restoring the backup offline preserved every imported domain. The lists are optional and can change between updates. [Repeat the Android checks](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
+
+In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause let a test request through on one site while it remained blocked in another tab. The same test also confirmed local list import and backup restoration.
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 

@@ -34,7 +34,7 @@ The PDF contains the SHA-256 digest of the matching JSON. Both files are unsigne
 
 ## Category subscriptions in 0.2.1
 
-Each of the 18 [optional categories](README.md#category-subscriptions) uses a fixed HTTPS source. The provider can infer the selected category. Its entries are untrusted data. A successful HTTPS check establishes neither the age of the underlying classification nor the safety of the destination. Review the publisher, mirror and scope before rollout. Test shared services, federated sign-in and support tools for false positives. A browser domain filter cannot enforce device-wide restrictions on VPN applications.
+Each of the 18 [optional categories](README.md#category-subscriptions) uses a fixed HTTPS source. The provider can infer the selected category. Its entries are untrusted data. Category switches accept domain lists. If a refresh includes recognized exceptions or exact URL rules, NETwarden rejects that update and keeps the last working rules. A successful HTTPS check establishes neither the age of the underlying classification nor the safety of the destination. Review the publisher, mirror and scope before rollout. Test shared services, federated sign-in and support tools for false positives. A browser domain filter cannot enforce device-wide restrictions on VPN applications.
 
 A matching URL alone does not authorize a switch to remove a manually added or restored subscription. Check ownership, exact address and current source identity before changing an existing subscription. Keep offline snapshots offline. The 15 new addresses remain subject to Firefox’s custom-source permission when entered manually or restored for updates. Switching them on from the category controls requires no new browser permission.
 

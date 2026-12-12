@@ -69,6 +69,7 @@ class Fixture(BaseHTTPRequestHandler):
           <a id=listed href="http://{BLOCKED}:{port}/link">Listed link</a>
           <a id=external href="http://{CONTROL}:{port}/external">External link</a>
           <a id=internal href="/internal">Internal link</a>
+          <div id=guard-probe data-ad-slot="fixture"></div>
           <a id=misleading href="http://{MISLEADING}:{port}/warning">Built-in warning fixture</a>
           <form action="/unsafe" method=get target=fixture_result><input name=fixture type=password>
           <button id=submit>Submit fixture</button></form><iframe name=fixture_result></iframe>""".encode()
@@ -445,12 +446,20 @@ def exercise(browser, server, origin, screenshots, downloads):
     assert seen[CONTROL, "/socket"] == 1 and seen[BLOCKED, "/socket"] == 0
     print("Verified native HTTP, responsive image, beacon, WebSocket, form, base URI and click protections", flush=True)
 
+    def click_warning_link():
+        # Wait for the current document and its content script settings before each single click.
+        browser.wait("location.href === " + json.dumps(source) + " && document.readyState === 'complete' && "
+                     "document.querySelector('#guard-probe') && "
+                     "getComputedStyle(document.querySelector('#guard-probe')).display === 'none'",
+                     "active page guard on the warning fixture")
+        browser.click("#misleading")
+
     options()
     result = browser.message({"type": "importList", "name": "Local fixture", "text": url(CONTROL, "/imported")})
     assert result["ok"] and result["lists"][0]["urls"] == 1, result
     browser.navigate(source)
     assert not fetch(CONTROL, "/imported") and seen[CONTROL, "/imported"] == 0
-    browser.click("#misleading")
+    click_warning_link()
     browser.wait("location.pathname === '/warning.html' && document.querySelector('#warning-continue')?.hidden === false",
                  "built-in deceptive-link warning")
     assert browser.script("return document.querySelector('#warning-host').textContent") == MISLEADING
@@ -460,7 +469,7 @@ def exercise(browser, server, origin, screenshots, downloads):
                  "single-visit authorization")
     assert seen[MISLEADING, "/warning"] == 1
     browser.navigate(source)
-    browser.click("#misleading")
+    click_warning_link()
     browser.wait("location.pathname === '/warning.html'", "second warning for same address")
     assert seen[MISLEADING, "/warning"] == 1
     browser.wait("document.querySelector('#warning-back') && !document.querySelector('.warning-footer').hidden",
