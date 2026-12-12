@@ -54,6 +54,15 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.write(bytes([0x88, 0]))
             self.close_connection = True
             return
+        if self.path.startswith("/source-check.js"):
+            body = b"window.executed.push(new URL(document.currentScript.src).hostname)"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         port = self.server.server_port
         body = f"""<!doctype html><meta charset=utf-8><title>Local NETwarden fixture</title>
           <a id=listed href="http://{BLOCKED}:{port}/link">Listed link</a>
@@ -221,6 +230,58 @@ def exercise(browser, server, origin, screenshots):
     rules = browser.promise("browser.declarativeNetRequest.getDynamicRules().then(rules => rules.map(r => r.id))")
     assert 3 in rules and 6 in rules
     print("Verified clean installation, UI permissions, private settings and rule registration", flush=True)
+
+    # Keep the original settings tab clean for the independent badge assertions below.
+    original_tab = browser.call("WebDriver:GetWindowHandle")
+    check_tab = browser.call("WebDriver:NewWindow", {"type": "tab"})["handle"]
+    browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
+    options()
+    original = browser.message({"type": "getSettings"})["settings"]
+    assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
+    browser.set_options({"restrictScriptSources": True, "scriptProfiles": [SOURCE + " " + SECOND],
+                         "protectDomains": True, "protectedDomains": ["bank.test"], "guardPasswordDestination": True,
+                         "blockUnsafePasswords": False, "allowlist": [CONTROL]})
+
+    def run_scripts(host, expected):
+        browser.navigate(url(host, "/script-profile"))
+        executed = browser.promise("""
+          (async () => {
+            window.executed = [];
+            for (const src of arguments[0]) {
+              await new Promise(resolve => {
+                const script = document.createElement('script');
+                script.src = src;
+                script.onload = script.onerror = resolve;
+                document.body.append(script);
+              });
+            }
+            return window.executed;
+          })()""", [url(domain, "/source-check.js") for domain in [SOURCE, SECOND, CONTROL, BLOCKED]])
+        assert executed == expected, executed
+
+    run_scripts(SOURCE, [SOURCE, SECOND])
+    assert not server.receipts[CONTROL, "/source-check.js"]
+    browser.script("""
+      document.getElementById("external").href = "http://bank.test.other.test/";
+      const form = document.querySelector("form");
+      form.method = "post";
+      form.action = "https://login.example/form";
+    """)
+    browser.click("input[type=password]")
+    browser.script("document.querySelector('form').action = 'https://other.example/changed'")
+    browser.click("#submit")
+    browser.wait("document.querySelector('[data-netwarden-notice=passwordDestination]')", "changed HTTPS origin")
+    browser.click("#external")
+    browser.wait("document.querySelector('[data-netwarden-notice=domainBlocked]')", "protected domain")
+    run_scripts(SECOND, [SOURCE, SECOND, CONTROL])
+    options()
+    browser.set_options({"pausedSites": [SOURCE]})
+    run_scripts(SOURCE, [SOURCE, SECOND, CONTROL])
+    options()
+    browser.set_options(original)
+    browser.call("WebDriver:CloseWindow")
+    browser.call("WebDriver:SwitchToWindow", {"handle": original_tab})
+    print("Verified domain checks, password recipients and native script profiles on Firefox", flush=True)
 
     tab_id = browser.promise("browser.tabs.getCurrent().then(tab => tab.id)")
 
@@ -460,6 +521,7 @@ def exercise(browser, server, origin, screenshots):
     private, = set(browser.call("WebDriver:GetWindowHandles")) - previous
     browser.call("WebDriver:SwitchToWindow", {"handle": private})
     browser.wait("document.querySelector('#settings-form')?.hidden === false", "private options")
+    assert browser.message({"type": "inspectScriptSources", "site": SOURCE}).get("error") == "notAllowed"
     private_report = browser.message({"type": "getAutoBlocks"})
     assert private_report["ok"] and not private_report["entries"]
     assert browser.message({"type": "getLists"})["subscriptionsAllowed"] is False

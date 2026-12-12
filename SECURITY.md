@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.1.20](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.20) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.21](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.21) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -23,6 +23,16 @@ An explicit protection switch in the extension popup can reload one accessible H
 With network protection enabled, the worker also registers a packaged script in the page world on eligible top-level YouTube HTTPS pages. It removes recognized ad arrays from playable video metadata. Player data stays in the page. The script has no extension messaging bridge, and the worker binds each update to a verified Chromium document ID and passes that document a single enablement flag. Disabling protection or allowing the host restores the page hooks for subsequent player responses.
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
+
+## Optional protections in 0.1.21
+
+All three controls start off. They require no additional permissions. The [user guide](docs/user-guide.md#optional-domain-form-and-script-protections) explains setup and limitations.
+
+- The domain guard compares user-activated links and forms against protected names locally. It blocks selected embedded names and visual imitations. Spelling similarities and mismatched labels are advisory. A protected name is separate from the destination allowlist.
+- The password destination guard records origins at first password focus without reading values. It checks ordinary form submissions and can remove a named password field during a late change. It cannot stop arbitrary page scripts from sending data.
+- Script profiles restrict HTTP(S) script requests by initiating document hostname. Approved domains include subdomains. A generic allow cannot expand a profile, and adding a source does not cancel other blocks. This cannot verify code from an approved origin. The optional inspector samples untrusted script tags in one matching regular tab. It never saves an observed domain automatically.
+
+Backups that include these options or profiles use format 6. Review domain and script rules before trusting a backup. Restoring an older format leaves these protections off.
 
 ## Site pauses in 0.1.20
 
@@ -54,7 +64,7 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.1.20 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.1.21 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
 

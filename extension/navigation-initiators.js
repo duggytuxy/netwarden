@@ -283,7 +283,7 @@ zuerich zw`;
     const rule = baseRule(mode, regular);
     // A protected page still obeys its link mode when going to a paused
     // destination. Only explicit destination exceptions bypass that mode.
-    const priority = pausedSites.length ? 5 : 1;
+    const priority = pausedSites.length ? 6 : 1;
     if (pausedSites.length) {
       base.excludedInitiatorDomains = pausedSites;
       if (allowed.length) base.excludedRequestDomains = allowed;

@@ -79,3 +79,92 @@ test("native lookalike rules cover typed navigations and retain manual, scheme a
   assert.equal(await report("https://google.com.fixture.test@safe.test/"), 52);
   assert.equal(await report("ftp://" + mixed + "/"), null);
 });
+
+const risk = NetwardenThreats.domainRisk;
+
+test("interaction checks require complete embedded names followed by at least two labels", () => {
+  const domains = ["Example.Test.", "secure.example.co.uk"];
+  for (const host of ["example.test.other.test", "login.EXAMPLE.TEST.a.b.test."]) {
+    assert.deepEqual(risk(host, domains), {kind: "embeddedBrand", reference: "example.test", block: true});
+  }
+  assert.deepEqual(risk("secure.example.co.uk.other.test", domains),
+    {kind: "embeddedBrand", reference: "secure.example.co.uk", block: true});
+  assert.deepEqual(risk("login.google.com.other.test", domains),
+    {kind: "embeddedBrand", reference: "google.com", block: true});
+  assert.deepEqual(risk("example.test.other.test", [...domains, "other.test"]),
+    {kind: "embeddedBrand", reference: "example.test", block: true});
+  assert.deepEqual(risk("google.com.example.test", domains),
+    {kind: "embeddedBrand", reference: "google.com", block: true});
+  for (const host of ["example.test", "shop.example.test.", "example.test.au", "google.com.au",
+    "notexample.test.other.test", "example.testing.other.test", "example.co.uk.other.test",
+    "example.test.docs.microsoft.com", "google.com.docs.microsoft.com", "example.test.docs.example.test"]) {
+    assert.equal(risk(host, domains), null, host);
+  }
+});
+
+test("interaction checks recognize selected IDN collisions without expanding native rules", () => {
+  const domains = ["example.test", "secure.example.co.uk", "dev-box.test"];
+  const full = "\u0430\u0440\u0440\u04cf\u0435.com";
+  const encoded = new URL("https://" + full).hostname;
+  for (const host of [full, encoded, "mail." + encoded + "."]) {
+    assert.deepEqual(risk(host, domains), {kind: "lookalike", reference: "apple.com", block: true});
+  }
+  assert.deepEqual(risk(encoded, [encoded]), {kind: "lookalike", reference: "apple.com", block: true});
+  for (const [host, reference] of [
+    ["ex\u0430mple.test", "example.test"], ["mail.\u0435\u0445\u0430m\u03c1l\u0435.test.", "example.test"],
+    ["se\u0441ure.ex\u0430mple.co.uk", "secure.example.co.uk"], ["\u0501e\u03bd-box.test", "dev-box.test"],
+    [mixed, "google.com"], [doubleMixed, "google.com"], [doubleProton, "proton.me"]
+  ]) {
+    assert.deepEqual(risk(host, domains), {kind: "lookalike", reference, block: true}, host);
+  }
+  assert.equal(NetwardenThreats.isLookalike(encoded), false);
+  assert.equal(NetwardenThreats.rules([], 2).find(rule => rule.id === 57).condition.requestDomains.includes(encoded), false);
+  for (const host of ["bücher.test", "δοκιμή.test", "café.com", "ex\u0430mple.org", "ex\u0430mple.test.other",
+    "ex\u0430mplé.test", "my-ex\u0430mple.test", "ex\u0430mples.test", "ex\u0430mple.testable", "example.\u0442est",
+    "ex\u0430mple.test.example.test", "xn--invalid-.test"]) {
+    assert.equal(risk(host, domains), null, host);
+  }
+});
+
+test("displayed domain mismatches are advisory and cannot downgrade a hostname block", () => {
+  const domains = ["example.test"];
+  for (const host of ["example.test.other", "notexample.test", "other.test", "192.0.2.1", "[2001:db8::1]"]) {
+    assert.deepEqual(risk(host, domains, "Login.EXAMPLE.TEST."), {kind: "mismatch", reference: "example.test", block: false});
+  }
+  assert.deepEqual(risk("other.test", [], "accounts.google.com"), {kind: "mismatch", reference: "google.com", block: false});
+  assert.deepEqual(risk("ex\u0430mple.test", domains, "google.com"), {kind: "lookalike", reference: "example.test", block: true});
+  assert.deepEqual(risk("example.test.a.b", domains, "google.com"), {kind: "embeddedBrand", reference: "example.test", block: true});
+  assert.equal(risk("www.example.test", domains, "login.example.test"), null);
+  for (const displayed of ["other.test", "notexample.test", "example.test.other", "example.test@other.test",
+    "https://example.test/", "example.test/path", null, 123]) {
+    assert.equal(risk("unrelated.test", domains, displayed), null, displayed);
+  }
+});
+
+test("typos are advisory and restricted to specific edits on an exact suffix", () => {
+  const domains = ["example.test", "shop.test", "secure.co.uk"];
+  for (const [host, reference] of [
+    ["exampel.test", "example.test"], ["www.exxample.test", "example.test"], ["EXAMPLEE.TEST.", "example.test"],
+    ["gogle.com", "google.com"], ["g00gle.com", "google.com"], ["paypa1.com", "paypal.com"],
+    ["login.secuer.co.uk", "secure.co.uk"]
+  ]) {
+    assert.deepEqual(risk(host, domains), {kind: "typo", reference, block: false}, host);
+  }
+  for (const host of ["example.test", "exampel.org", "exampel.test.other", "exempla.test", "examples.test",
+    "ex-am-ple.test", "samples.test", "shpo.test", "googles.com", "goggle.com", "secuer.uk"]) {
+    assert.equal(risk(host, domains), null, host);
+  }
+});
+
+test("interaction checks bound the reference list and ignore invalid host inputs", () => {
+  const domains = Array.from({length: 32}, (_, i) => "company" + i + ".test");
+  domains.push("extra.test");
+  assert.deepEqual(risk("company31.test.other.test", domains),
+    {kind: "embeddedBrand", reference: "company31.test", block: true});
+  assert.equal(risk("extra.test.other.test", domains), null);
+  assert.equal(risk("example.test.other.test", ["example.test/path", "test", {}, null]), null);
+  assert.equal(risk("example.test.other.test", "example.test"), null);
+  for (const host of [null, {}, 123, "example.test@other.test", "https://example.test", "x".repeat(1025), "x".repeat(64) + ".test"]) {
+    assert.equal(risk(host, domains, "google.com"), null);
+  }
+});

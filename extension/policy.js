@@ -5,6 +5,9 @@
   const languages = ["auto", "en", "fr", "it", "es", "pl", "de", "nl", "pt"];
   const themes = ["auto", "light", "dark"];
   const maxListSize = 256;
+  const maxProtectedDomains = 32;
+  const maxScriptProfiles = 16;
+  const maxScriptSources = 32;
   const canonicalDNS = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
   function defaults() {
@@ -12,7 +15,9 @@
       enabled: false, mode: "listed", allowlist: [], blocklist: [], pausedSites: [],
       webmailPrompt: true, language: "auto", theme: "auto",
       blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
-      blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false
+      blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
+      protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
+      restrictScriptSources: false, scriptProfiles: []
     };
   }
 
@@ -44,6 +49,43 @@
     return [...new Set(list.slice(0, maxListSize).map(normalizeHost).filter(Boolean))];
   }
 
+  // Profile entries are DNS names, never IP literals, generic TLDs, ports or URL patterns.
+  function profileHost(input) {
+    if (typeof input !== "string" || input.length > 1024 || /[\p{C}]/u.test(input)) return null;
+    const host = normalizeHost(input);
+    return host && host.includes(".") && !host.includes(":") && !/^[0-9.]+$/.test(host) ? host : null;
+  }
+
+  function protectedHosts(list) {
+    if (!Array.isArray(list) || list.length > maxProtectedDomains) return null;
+    const hosts = new Set();
+    for (const raw of list) {
+      const host = profileHost(raw);
+      if (!host || hosts.has(host)) return null;
+      hosts.add(host);
+    }
+    return [...hosts];
+  }
+
+  // Reject ambiguous overlapping policies instead of silently combining their permissions.
+  function scriptProfiles(list) {
+    if (!Array.isArray(list) || list.length > maxScriptProfiles) return null;
+    const profiles = [], sites = [];
+    for (const line of list) {
+      if (typeof line !== "string" || line.length > (maxScriptSources + 1) * 254 ||
+          /[\r\n]/.test(line)) return null;
+      const fields = line.trim().split(/[ \t]+/, maxScriptSources + 2);
+      if (fields.length > maxScriptSources + 1) return null;
+      const hosts = fields.map(profileHost);
+      if (hosts.includes(null) || new Set(hosts).size !== hosts.length) return null;
+      const site = hosts[0];
+      if (sites.some(other => other === site || site.endsWith("." + other) || other.endsWith("." + site))) return null;
+      sites.push(site);
+      profiles.push(hosts.join(" "));
+    }
+    return profiles;
+  }
+
   function normalizeSettings(raw = {}) {
     raw = raw || {};
     return {
@@ -61,7 +103,12 @@
       cosmeticFiltering: raw.cosmeticFiltering !== false,
       blockUnsafePasswords: raw.blockUnsafePasswords === true,
       blockWebSockets: raw.blockWebSockets === true,
-      restrictBaseUri: raw.restrictBaseUri === true
+      restrictBaseUri: raw.restrictBaseUri === true,
+      protectDomains: raw.protectDomains === true,
+      protectedDomains: protectedHosts(raw.protectedDomains) ?? [],
+      guardPasswordDestination: raw.guardPasswordDestination === true,
+      restrictScriptSources: raw.restrictScriptSources === true,
+      scriptProfiles: scriptProfiles(raw.scriptProfiles) ?? []
     };
   }
 
@@ -78,7 +125,12 @@
         case "blockUnsafePasswords":
         case "blockWebSockets":
         case "restrictBaseUri":
+        case "protectDomains":
+        case "guardPasswordDestination":
+        case "restrictScriptSources":
         case "webmailPrompt": return typeof value === "boolean";
+        case "protectedDomains": return protectedHosts(value) !== null;
+        case "scriptProfiles": return scriptProfiles(value) !== null;
         case "mode": return modes.includes(value);
         case "language": return languages.includes(value);
         case "theme": return themes.includes(value);
@@ -185,6 +237,7 @@
   }
 
   globalThis.NetwardenPolicy = Object.freeze({
+    maxProtectedDomains, maxScriptProfiles, maxScriptSources, profileHost,
     defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, pausedSite, evaluate, isWebmail, isLinkedInAdUrl
   });
 })();

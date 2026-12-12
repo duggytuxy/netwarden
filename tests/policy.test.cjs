@@ -15,7 +15,9 @@ test("new profiles start in standby with a webmail invitation", () => {
   assert.deepEqual(defaults(), {
     enabled: false, mode: "listed", allowlist: [], blocklist: [], pausedSites: [], webmailPrompt: true, language: "auto", theme: "auto",
     blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
-    blockWebSockets: false, restrictBaseUri: false
+    blockWebSockets: false, restrictBaseUri: false,
+    protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
+    restrictScriptSources: false, scriptProfiles: []
   });
   assert.notEqual(defaults().blocklist, defaults().blocklist);
   assert.notEqual(defaults().pausedSites, defaults().pausedSites);
@@ -175,4 +177,32 @@ test("LinkedIn sponsored endpoint matching respects URL boundaries, manual rules
     "https://www.linkedin.com/jobs?next=/li/tscp/sct", "https://unused.linkedin.com/li/tscp/sct"]) {
     assert.equal(reason(url), "unlisted");
   }
+});
+
+test("optional defenses and script profiles have canonical, bounded and unambiguous scopes", () => {
+  const legacy = normalizeSettings({enabled: true, mode: "all"});
+  for (const key of ["protectDomains", "restrictScriptSources", "guardPasswordDestination"]) {
+    assert.equal(legacy[key], false);
+    assert.ok(!validPatch({[key]: 1}));
+    assert.ok(validPatch({[key]: true}));
+  }
+  assert.deepEqual(legacy.protectedDomains, []);
+  assert.deepEqual(legacy.scriptProfiles, []);
+  const input = {protectedDomains: ["STORE.Test."], scriptProfiles: ["Shop.TEST  b\u00fccher.example", "other.test"]};
+  assert.ok(validPatch(input));
+  assert.deepEqual(normalizeSettings(input).protectedDomains, ["store.test"]);
+  assert.deepEqual(normalizeSettings(input).scriptProfiles, ["shop.test xn--bcher-kva.example", "other.test"]);
+  for (const value of ["", "test", "127.0.0.1", "[::1]", "https://shop.test/", "site.test:443", "x.test\u200b",
+    "site.test\ncdn.test", "*.test", "site.test/path", null]) {
+    assert.ok(!validPatch({protectedDomains: [value]}));
+    assert.ok(!validPatch({scriptProfiles: [value]}));
+  }
+  const sources = Array.from({length: 32}, (_, i) => i + ".example");
+  const sites = sources.slice(0, 16);
+  assert.ok(validPatch({protectedDomains: sources, scriptProfiles: sites}));
+  assert.ok(!validPatch({protectedDomains: [...sources, "extra.test"]}));
+  assert.ok(validPatch({scriptProfiles: [["shop.test", ...sources].join(" ")]}));
+  for (const scriptProfiles of [null, [...sites, "extra.test"], ["shop.test","Shop.test."],
+    ["a.shop.test", "SHOP.test"], ["shop.test", "x.shop.test"], ["store.test store.test"],
+    [["shop.test", ...sources, "extra.test"].join(" ")]]) assert.ok(!validPatch({scriptProfiles}));
 });

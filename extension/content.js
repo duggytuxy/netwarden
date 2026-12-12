@@ -12,6 +12,7 @@
   const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get;
   const observedRoots = new WeakSet();
   const submitting = new WeakMap();
+  let recipients = new WeakMap();
   let shadowDiscovery;
   let scannedRoots;
   let observedDocumentRoot = document.documentElement;
@@ -85,32 +86,108 @@
     return false;
   }
 
-  function blockedDestination(raw, base, nativeControl, submittedMethod) {
-    if (raw === null) return;
-    let target;
-    try {
-      target = new URL(raw, base);
-    } catch { /* Let the policy handle an invalid destination. */ }
-    const decision = policy.evaluate(settings, sourceURL(), target ?? raw, hostRules);
-    if (decision.blocked) return decision;
-    if (submittedMethod) {
-      if (settings.blockUnsafePasswords && decision.reason !== "allowlist" &&
-          (target?.protocol === "http:" || (target?.protocol === "https:" && submittedMethod !== "post")) &&
-          sendsPassword(nativeControl)) return { reason: "unsafePassword" };
-      return;
-    }
-
+  function destination(raw, base) {
+    try { return new URL(raw, base); } catch { /* Leave invalid destinations to the policy. */ }
   }
 
-  function blocksForm(form, submitter, submitting = false, programmatic = false) {
+  function webOrigin(target) {
+    if (!target || target.hostname.length > 254) return null;
+    return target.protocol === "http:" || target.protocol === "https:" ? target.origin : null;
+  }
+
+  function formAction(form, submitter) {
+    // HTML submits an absent or empty action to the document URL, even with a <base> element.
+    return ((submitter && attribute(submitter, "formaction")) ?? attribute(form, "action")) || location.href;
+  }
+
+  function rememberRecipient(event) {
+    if (!settings.enabled || !settings.guardPasswordDestination || !event.isTrusted || !hasLiveContext()) return;
+    const path = event.composedPath();
+    const field = path[0];
+    // Observe only roots reached by focus. A closed root retargets the outer event to its host.
+    for (const node of path) if (node instanceof ShadowRoot) observeShadow(node);
+    if (!(field instanceof HTMLInputElement)) {
+      if (field instanceof HTMLElement) observeShadow(NetwardenBrowser.shadowRoot(field) || field.shadowRoot);
+      return;
+    }
+    const form = field.form;
+    if (field.type !== "password" || !(form instanceof HTMLFormElement) || recipients.has(form)) return;
+
+    const base = document.baseURI;
+    const origin = webOrigin(destination(formAction(form), base));
+    const overrides = new WeakMap();
+    // Native form.elements omits image buttons. Those, later additions and controls
+    // beyond the bounded snapshot use the form origin as a conservative fallback.
+    let remaining = 128;
+    for (const control of formElements.call(form)) {
+      if (!remaining--) break;
+      if (control.type !== "submit") continue;
+      const action = attribute(control, "formaction");
+      if (action !== null) overrides.set(control, webOrigin(destination(action || location.href, base)));
+    }
+    recipients.set(form, {origin, overrides});
+  }
+
+  function displayedHost(link) {
+    // Read a short, plain URL label only. Avoid layout and unbounded subtree text collection.
+    let node = link;
+    for (let depth = 0; node && depth < 4; depth++) {
+      if (node.firstChild !== node.lastChild) return;
+      node = node.firstChild;
+      if (node?.nodeType !== 3) continue;
+      if (node.length > 512) return;
+      const label = node.data.trim();
+      if (!label.includes(".") || /[\s\\@]/u.test(label)) return;
+      const url = destination(/^https?:\/\//i.test(label) ? label : "https://" + label);
+      if (url && !url.username && !url.password) return url.hostname;
+    }
+  }
+
+  function blockedDestination(raw, base, {link, form, submitter, method, checkDomains, late} = {}) {
+    const target = destination(raw, base);
+    const decision = policy.evaluate(settings, sourceURL(), target ?? raw, hostRules);
+    if (decision.reason === "allowlist") return;
+    if (decision.blocked && !late) return decision;
+    if (method) {
+      const initial = recipients.get(form);
+      if (initial) {
+        const before = initial.overrides.has(submitter) ? initial.overrides.get(submitter) : initial.origin;
+        const after = webOrigin(target);
+        if (before !== after && sendsPassword(form)) {
+          return {reason: "passwordDestination", evidence: {reference: before, target: after}};
+        }
+      }
+      if (settings.blockUnsafePasswords &&
+          (target?.protocol === "http:" || (target?.protocol === "https:" && method !== "post")) &&
+          sendsPassword(form)) return {reason: "unsafePassword"};
+    }
+    if (!checkDomains || !settings.protectDomains || !webOrigin(target)) return;
+    const risk = NetwardenThreats.domainRisk(target.hostname, settings.protectedDomains, displayedHost(link));
+    if (!risk) return;
+    const evidence = {kind: risk.kind, reference: risk.reference, target: target.hostname};
+    if (risk.block) return {reason: "domainBlocked", evidence};
+    if (!late) showNotice("domainAdvice", evidence);
+  }
+
+  function previewDomain(event) {
+    // Limit early advice to a real press. Layout changes alone can trigger pointerover.
+    if (!settings.enabled || !settings.protectDomains || !event.isTrusted ||
+        (event.button !== 0 && event.button !== 1) || !hasLiveContext()) return;
+    const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+    if (!link) return;
+    const href = attribute(link, "href");
+    if (href !== null) blockedDestination(href, link.baseURI, {link, checkDomains: true});
+  }
+
+  function blocksForm(form, submitter, {submission, programmatic, late} = {}) {
     const method = ((submitter && attribute(submitter, "formmethod")) ?? attribute(form, "method"))?.toLowerCase();
     if (method === "dialog") return false;
-    const action = (submitter && attribute(submitter, "formaction")) ?? attribute(form, "action");
-    // HTML submits an absent or empty action to the document URL, even with a <base> element.
-    const href = action || location.href;
-    if (programmatic && (!settings.blockUnsafePasswords || !sendsPassword(form)) &&
+    const href = formAction(form, submitter);
+    if (programmatic && !late && !recipients.has(form) && (!settings.blockUnsafePasswords || !sendsPassword(form)) &&
         nativeSyntheticTarget(form, href, true, submitter && attribute(submitter, "formtarget"))) return false;
-    return blockedDestination(href, document.baseURI, form, submitting ? method || "get" : undefined);
+    return blockedDestination(href, document.baseURI, {
+      form, submitter, method: submission ? method || "get" : undefined, checkDomains: !programmatic, late
+    });
   }
 
   function nativeSyntheticTarget(node, href, native, targetOverride) {
@@ -163,7 +240,7 @@
       if (!event.isTrusted && href !== null && nativeSyntheticTarget(node, href, true)) return false;
       const native = node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
         htmlHref !== null && attribute(node, "download") === null;
-      const block = href !== null && blockedDestination(href, node.baseURI, native ? node : null);
+      const block = href !== null && blockedDestination(href, node.baseURI, {link: node, checkDomains: event.isTrusted});
       if (block) {
         if (native && window === window.top && block.reason === "deceptive") {
           try {
@@ -182,7 +259,7 @@
       for (const name of ["href", "data-href", "data-url"]) {
         const href = attribute(node, name);
         if (href === null) continue;
-        const block = blockedDestination(href, node.baseURI);
+        const block = blockedDestination(href, node.baseURI, {checkDomains: true});
         if (block) return block;
       }
     }
@@ -195,7 +272,9 @@
   function observeShadow(root) {
     if (!(root instanceof ShadowRoot) || observedRoots.has(root)) return;
     observedRoots.add(root);
+    root.addEventListener("focus", rememberRecipient, capture);
     root.addEventListener("formdata", protectFormData, capture);
+    root.addEventListener("formdata", protectFormData, {signal: lifetime.signal});
     root.addEventListener("netwarden:form-root", newShadowRoot, capture);
     shadowDiscovery?.observe(root, {childList: true, subtree: true});
     // Non-composed submissions stay inside a shadow root. A closed root also hides its inner
@@ -245,16 +324,20 @@
 
   function protectFormData(event) {
     const form = event.target;
-    if (!settings.enabled || !settings.blockUnsafePasswords || !event.isTrusted ||
-        !(form instanceof HTMLFormElement) || !submitting.has(form)) return;
-    const submitter = submitting.get(form);
-    submitting.delete(form);
-    if (blocksForm(form, submitter, true)?.reason !== "unsafePassword") return;
+    const pending = submitting.get(form);
+    if (!pending || !settings.enabled || !event.isTrusted || !hasLiveContext()) return;
+    // Browsers can capture the action at different times. Check before and after page listeners.
+    const block = blocksForm(form, pending.submitter, {submission: true, programmatic: !pending.activation, late: true});
+    if (!block) return;
     for (const control of formElements.call(form)) {
       if (control instanceof HTMLInputElement && control.type === "password") {
         const name = attribute(control, "name");
         if (name) event.formData.delete(name);
       }
+    }
+    if (block.reason === "passwordDestination" && pending.activation && !pending.notified) {
+      pending.notified = true;
+      showNotice("passwordRemoved", block.evidence);
     }
   }
 
@@ -332,12 +415,17 @@
     }
     const activation = userActivation(event, path);
     const submission = event.type === "submit";
-    if (submission && settings.blockUnsafePasswords && event.target instanceof HTMLFormElement && sendsPassword(event.target)) {
+    // A recorded recipient already warrants a late check. Inspect participating fields
+    // only if the destination changes or another guard needs them.
+    if (submission && event.target instanceof HTMLFormElement &&
+        ((settings.guardPasswordDestination && recipients.has(event.target)) ||
+         ((settings.blockUnsafePasswords || (activation && settings.protectDomains)) && sendsPassword(event.target)))) {
       const form = event.target;
-      submitting.set(form, event.submitter || null);
-      setTimeout(() => submitting.delete(form), 0);
+      if (!submitting.has(form)) setTimeout(() => submitting.delete(form), 0);
+      submitting.set(form, {submitter: event.submitter, activation});
     }
-    let blocked = submission && event.target instanceof HTMLFormElement && blocksForm(event.target, event.submitter, true, !activation);
+    let blocked = submission && event.target instanceof HTMLFormElement &&
+      blocksForm(event.target, event.submitter, {submission: true, programmatic: !activation});
     for (const node of path) {
       if (node instanceof ShadowRoot) observeShadow(node);
       else if (!submission && !blocked) blocked = blocksElement(node, event);
@@ -347,14 +435,16 @@
       event.preventDefault();
       // Cancel the native transfer during capture even if a page stops propagation.
       // JavaScript sign-in handlers can still process the submit event themselves.
-      const password = blocked.reason === "unsafePassword";
+      const password = blocked.reason === "unsafePassword" || blocked.reason === "passwordDestination";
       if (!password) event.stopImmediatePropagation();
       if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation);
       if (!alreadyCanceled && event.defaultPrevented && blocked.warningTarget) {
         // The worker checks its own rules before replacing this top-level document.
         chrome.runtime.sendMessage({type: "openLinkWarning", target: blocked.warningTarget}).catch(() => {});
       }
-      if (event.isTrusted && (!submission || activation) && (!password || !alreadyCanceled)) showNotice(password ? "unsafePassword" : "blocked");
+      if (event.isTrusted && (!submission || activation) && (!password || !alreadyCanceled)) {
+        showNotice(password || blocked.evidence ? blocked.reason : "blocked", blocked.evidence);
+      }
     }
   }
 
@@ -385,7 +475,7 @@
     section[data-theme="dark"] { ${darkColors} }
     @media (prefers-color-scheme: dark) { section[data-theme="auto"] { ${darkColors} } }
     strong { display: block; font-size: 15px; }
-    p { margin: 4px 0 12px; }
+    p { margin: 4px 0 12px; overflow-wrap: anywhere; }
     button { font: 600 13px/1.4 system-ui, sans-serif; color: var(--accent); background: transparent;
       border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
     button + button { margin-inline-start: 7px; }
@@ -394,7 +484,7 @@
     button:disabled { opacity: .7; }
   `;
 
-  function showNotice(kind) {
+  function showNotice(kind, evidence) {
     if (!document.documentElement) return;
     closeNotice();
     const host = document.createElement("div");
@@ -412,9 +502,11 @@
     message.setAttribute("role", kind === "webmail" ? "status" : "alert");
     const title = document.createElement("strong");
     const body = document.createElement("p");
-    const t = (key) => i18n.t(settings.language, key);
+    const t = (key, values) => i18n.t(settings.language, key, values);
     title.textContent = t(kind + "Title");
-    body.textContent = t(kind + "Message");
+    body.textContent = evidence ? t((evidence.kind || "passwordDestination") + "Message", {
+      reference: evidence.reference || t("nonWebAddress"), target: evidence.target || t("nonWebAddress")
+    }) : t(kind + "Message");
     message.append(title, body);
     card.append(message);
     if (kind === "webmail") {
@@ -473,6 +565,7 @@
     settings = policy.normalizeSettings(value);
     hostRules = settings.enabled ? policy.compileHostRules(settings) : undefined;
     ready = true;
+    if (!settings.enabled || !settings.guardPasswordDestination) recipients = new WeakMap();
     watchPasswordRoots();
     cosmetic.apply(settings, sourceURL(), hostRules);
     if (settings.language !== previous.language || settings.enabled !== previous.enabled) closeNotice();
@@ -519,7 +612,10 @@
 
   function attachDocumentGuards() {
     for (const type of activationEvents) window.addEventListener(type, guard, capture);
+    window.addEventListener("focus", rememberRecipient, capture);
+    window.addEventListener("pointerdown", previewDomain, capture);
     window.addEventListener("formdata", protectFormData, capture);
+    window.addEventListener("formdata", protectFormData, {signal: lifetime.signal});
     document.addEventListener("netwarden:form-root", newShadowRoot, capture);
     window.addEventListener("keyup", finishKey, capture);
     window.addEventListener("pageshow", resumeDocument, {signal: lifetime.signal});

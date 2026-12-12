@@ -9,7 +9,10 @@ globalThis.NetwardenSettingsBackup = (() => {
     "blockResources", "blockDeceptive", "cosmeticFiltering"];
   const version3Keys = [...legacySettingsKeys, "blockUnsafePasswords", "blockWebSockets"];
   const version4Keys = [...version3Keys, "restrictBaseUri"];
-  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, [...version4Keys, "pausedSites"]];
+  const version5Keys = [...version4Keys, "pausedSites"];
+  const version6Keys = [...version5Keys, "protectDomains", "protectedDomains", "guardPasswordDestination",
+    "restrictScriptSources", "scriptProfiles"];
+  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, version5Keys, version6Keys];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -41,6 +44,8 @@ globalThis.NetwardenSettingsBackup = (() => {
     if (settings.blockUnsafePasswords || settings.blockWebSockets) version = 3;
     if (settings.restrictBaseUri) version = 4;
     if (settings.pausedSites?.length) version = 5;
+    if (settings.protectDomains || settings.guardPasswordDestination || settings.restrictScriptSources ||
+        settings.protectedDomains?.length || settings.scriptProfiles?.length) version = 6;
     const saved = Object.fromEntries(settingsKeys[version].map(key => [key, settings[key]]));
     add({format, version, settings: saved, sources: entries.length});
     for (const {summary, source} of entries) {
@@ -63,8 +68,11 @@ globalThis.NetwardenSettingsBackup = (() => {
   }
 
   // Count structures before JSON.parse allocates objects. Source arrays have only
-  // string elements. The header can contain three lists of up to 256 hosts.
+  // string elements. Reserve room for all three legacy host lists plus both
+  // optional profile lists and the bounded field names and scalar strings.
   function recordGuard(header) {
+    const stringLimit = header ? 3 * 256 + NetwardenPolicy.maxProtectedDomains +
+      NetwardenPolicy.maxScriptProfiles + 40 : 1_000_040;
     const stack = [];
     let quoted = false, escaped = false, inArray = false, length = 0;
     let strings = 0, containers = 0, scalar = 0, keys = 0;
@@ -78,7 +86,7 @@ globalThis.NetwardenSettingsBackup = (() => {
           continue;
         }
         if (byte === 34) {
-          if (++strings > (header ? 3 * 256 + 40 : 1_000_040)) throw new RangeError("backupTooLarge");
+          if (++strings > stringLimit) throw new RangeError("backupTooLarge");
           quoted = true;
           length = 0;
         } else if (byte === 91 || byte === 123) {
@@ -141,10 +149,16 @@ globalThis.NetwardenSettingsBackup = (() => {
             !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
             !hasKeys(row.settings, settingsKeys[row.version]) ||
             !NetwardenPolicy.validPatch(row.settings)) invalid();
-        if (row.version === 5) {
+        if (row.version >= 5) {
           const sites = row.settings.pausedSites;
-          if (!sites.length || new Set(sites).size !== sites.length ||
+          if ((row.version === 5 && !sites.length) || new Set(sites).size !== sites.length ||
               sites.some(host => NetwardenPolicy.normalizeHost(host) !== host)) invalid();
+        }
+        if (row.version === 6) {
+          const canonical = NetwardenPolicy.normalizeSettings(row.settings);
+          for (const key of ["protectedDomains", "scriptProfiles"]) {
+            if (row.settings[key].some((value, i) => canonical[key][i] !== value)) invalid();
+          }
         }
         header = row;
         capacity = feedCapacity(row.settings);

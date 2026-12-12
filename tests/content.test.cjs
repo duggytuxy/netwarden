@@ -97,6 +97,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   const window = new EventSource();
   window.top = iframe ? {} : window;
   window.navigation = new EventSource();
+  const timers = new Map();
   const messages = [];
   const payloads = [];
   const clock = { now: Date.now() };
@@ -118,7 +119,10 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     Date: class extends Date { static now() { return clock.now; } },
     ...(watchRoots ? {MutationObserver: class {observe() {} disconnect() {}}} : {}),
     MouseEvent, HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement, HTMLAnchorElement, HTMLAreaElement,
-    CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout: () => 1, clearTimeout() {} });
+    CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout(callback, delay) {
+      timers.set(callback, delay);
+      return callback;
+    }, clearTimeout(callback) { timers.delete(callback); } });
   function inject() {
     for (const script of files) vm.runInContext(script, context);
   }
@@ -141,7 +145,13 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
       settings = { ...settings, ...patch };
       receive({type: "refreshDocumentSettings", settings}, {id: chrome.runtime.id});
     },
-    notice: () => document.documentElement.children.at(-1)
+    tick(delay) {
+      for (const [callback, ms] of [...timers]) {
+        if (ms <= delay && timers.delete(callback)) callback();
+      }
+    },
+    notice: () => document.documentElement.children.at(-1),
+    noticeBody: () => document.documentElement.children.at(-1).root.children[0].children[0].children[1].textContent
   };
 }
 
@@ -694,4 +704,234 @@ test("final form data protection preserves ordinary fields on a guarded form", a
     assert.ok(data.has("account"));
     assert.equal(data.has("password"), protectedField);
   }
+});
+
+function login(p, action = "/login") {
+  const form = p.make("form", {action, method: "post"});
+  const field = p.make("input", {name: "credential"});
+  field.type = "password";
+  field.form = form;
+  Object.defineProperty(field, "value", {get() { throw new Error("Read a password value"); }});
+  const button = p.make("button");
+  button.form = form;
+  button.type = "submit";
+  form.controls.push(field, button);
+  return {form, field, button, focus: () => p.activate("focus", [field]),
+    submit: () => p.activate("submit", [form], {submitter: button})};
+}
+
+test("the first password focus pins the recipient origin per form without reading values", async () => {
+  for (const incognito of [false, true]) {
+    const p = page({incognito, settings: {enabled: true, mode: "listed", guardPasswordDestination: true}});
+    await settle();
+    const {form, field, button, focus, submit} = login(p, "https://id.test/sign-in?token=sample");
+    form.getAttribute = field;
+    Object.defineProperty(form, "elements", {value: field});
+    focus();
+    form.setAttribute("action", "https://ID.test:443/other?query=private");
+    assert.equal(submit().defaultPrevented, false);
+    for (const url of ["https://sub.id.test/", "http://id.test/", "https://id.test:8443/path?private=1"]) {
+      form.setAttribute("action", url);
+      focus();
+      assert.equal(submit().defaultPrevented, true, url);
+    }
+    assert.equal(p.notice(), undefined);
+    assert.equal(p.activate("click", [button, form], {button: 0}).defaultPrevented, false);
+    const blocked = submit();
+    assert.ok(blocked.defaultPrevented && !blocked.stopped);
+    assert.equal(p.notice().getAttribute("data-netwarden-notice"), "passwordDestination");
+    assert.match(p.noticeBody(), /https:\/\/id\.test to https:\/\/id\.test:8443/);
+    assert.doesNotMatch(p.noticeBody(), /sample|private|path|token/);
+    assert.deepEqual(p.payloads.slice(1).map(row => ({...row})), [{type: "blockedInteraction"}]);
+    const other = login(p, "https://id.test:8443/");
+    other.focus();
+    assert.equal(other.submit().defaultPrevented, false);
+    field.disabled = true;
+    assert.equal(submit().defaultPrevented, false);
+    field.disabled = false;
+    field.setAttribute("name", "");
+    assert.equal(submit().defaultPrevented, false);
+  }
+});
+
+test("password recipients respect existing submitters, base changes, dialog and manual rules", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", guardPasswordDestination: true}});
+  await settle();
+  p.document.baseURI = "https://other.test/";
+  const {form, button, focus, submit} = login(p, "");
+  button.setAttribute("formaction", "send");
+  // Image buttons are absent from the native elements collection.
+  const image = p.make("input", {formaction: "https://images.test/send"});
+  image.type = "image";
+  image.form = form;
+  focus();
+  assert.ok(p.activate("submit", [form], {submitter: image}).defaultPrevented);
+  image.setAttribute("formaction", "");
+  assert.equal(p.activate("submit", [form], {submitter: image}).defaultPrevented, false);
+  assert.equal(submit().defaultPrevented, false);
+  p.document.baseURI = "https://changed.test/";
+  assert.ok(submit().defaultPrevented);
+  button.setAttribute("formmethod", "dialog");
+  assert.equal(submit().defaultPrevented, false);
+  button.setAttribute("formmethod", "post");
+  button.setAttribute("formaction", "");
+  assert.ok(submit().defaultPrevented, "empty override now uses document origin");
+  button.attributes.delete("formaction");
+  assert.ok(submit().defaultPrevented, "removing a pre-existing override also changes origin");
+  assert.equal(p.activate("submit", [form]).defaultPrevented, false);
+  button.setAttribute("formaction", "https://other.test/second");
+  assert.equal(submit().defaultPrevented, false);
+  const added = p.make("button", {formaction: "https://added.test/send"});
+  assert.ok(p.activate("submit", [form], {submitter: added}).defaultPrevented);
+  button.setAttribute("formaction", "https://allowed.test/");
+  p.change({allowlist: ["allowed.test"]});
+  assert.equal(submit().defaultPrevented, false);
+  p.change({blocklist: ["allowed.test"]});
+  assert.ok(submit().stopped);
+});
+
+test("password snapshots are bounded and expire on disable or an effective site pause", async () => {
+  const settings = {enabled: true, mode: "listed"};
+  const p = page({settings, watchRoots: true});
+  await settle();
+  const {form, field, focus, submit} = login(p);
+  focus();
+  form.setAttribute("action", "https://first.test/");
+  p.change({guardPasswordDestination: true});
+  p.activate("focus", [field], {isTrusted: false});
+  form.setAttribute("action", "https://second.test/");
+  assert.equal(submit().defaultPrevented, false);
+  let inspections = 0;
+  const ordinary = p.make("input");
+  Object.defineProperty(ordinary, "type", {get() { inspections++; return "text"; }});
+  form.controls.unshift(...Array(10000).fill(ordinary));
+  focus();
+  assert.equal(inspections, 128);
+  focus();
+  assert.equal(submit().defaultPrevented, false);
+  assert.equal(inspections, 128, "an unchanged recipient does not rescan the form");
+  form.setAttribute("action", "/");
+  assert.ok(submit().defaultPrevented);
+  assert.ok(inspections >= 10000, "a changed recipient checks even the last field");
+  p.change({enabled: false, pausedSites: ["inbox.example"]});
+  assert.equal(submit().defaultPrevented, false);
+  p.change({enabled: true, pausedSites: []});
+  assert.equal(submit().defaultPrevented, false);
+  focus();
+  form.setAttribute("action", "https://changed.test");
+  assert.ok(submit().defaultPrevented);
+  p.change({guardPasswordDestination: false});
+  assert.equal(submit().defaultPrevented, false);
+});
+
+test("a trusted focus reaches open and closed shadow form guards without document-wide discovery", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", guardPasswordDestination: true}, watchRoots: true});
+  p.document.documentElement.querySelectorAll = () => { throw new Error("Unexpected whole-page discovery"); };
+  await settle();
+  for (const mode of ["open", "closed"]) {
+    const {field, form} = login(p);
+    const host = p.make("div");
+    const root = host.attachShadow({mode});
+    const path = [field, form, root, host];
+    p.activate("focus", mode === "closed" ? [host] : path);
+    if (mode === "closed") root.emit("focus", {target: field, composedPath: () => path});
+    form.setAttribute("action", "https://changed.test/");
+    assert.ok(root.emit("submit", {target: form}).defaultPrevented);
+  }
+});
+
+test("late password changes remove only password names during the same submission task", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", guardPasswordDestination: true}});
+  await settle();
+  const {field, form, button, focus, submit} = login(p);
+  focus();
+  p.activate("keydown", [field, form], {key: "Enter"});
+  assert.equal(submit().defaultPrevented, false);
+  const data = () => new Map([["account", ""], ["credential", ""]]);
+  const first = data();
+  p.window.emit("formdata", {target: form, formData: first});
+  assert.ok(first.has("credential"));
+  button.setAttribute("formaction", "https://changed.test/path?sensitive=fixture");
+  const second = data();
+  p.window.emit("formdata", {target: form, formData: second, isTrusted: false});
+  assert.ok(second.has("credential"));
+  p.window.emit("formdata", {target: form, formData: second});
+  assert.deepEqual([...second.keys()], ["account"]);
+  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "passwordRemoved");
+  assert.doesNotMatch(p.noticeBody(), /sensitive|fixture|path/);
+  assert.deepEqual(p.messages, ["getSettings"]);
+  p.tick(0);
+  const later = data();
+  p.window.emit("formdata", {target: form, formData: later});
+  assert.ok(later.has("credential"));
+});
+
+test("protected domain blocks keep evidence local and honor exceptions, manual rules and site pauses", async () => {
+  const settings = {enabled: true, mode: "listed", protectedDomains: ["example.test"]};
+  for (const incognito of [false, true]) {
+    const p = page({settings, incognito});
+    await settle();
+    const link = p.make("a", {href: "https://example.test.other.test/path?secret=fixture#fragment"});
+    const click = (node, isTrusted = true) => p.activate("click", [node], {button: 0, isTrusted});
+    assert.equal(click(link).defaultPrevented, false);
+    p.change({protectDomains: true});
+    assert.equal(click(link, false).defaultPrevented, false);
+    assert.equal(p.notice(), undefined);
+    assert.ok(click(link).stopped);
+    assert.equal(p.notice().getAttribute("data-netwarden-notice"), "domainBlocked");
+    assert.match(p.noticeBody(), /example\.test\.other\.test contains example\.test/);
+    assert.doesNotMatch(p.noticeBody(), /path|secret|fixture|fragment/);
+    assert.ok(click(p.make("a", {href: "https://ex\u0430mple.test/"})).stopped);
+    assert.match(p.noticeBody(), /xn--/);
+    assert.equal(click(p.make("a", {href: "https://login.example.test/"})).defaultPrevented, false);
+    assert.deepEqual(p.payloads.slice(1).map(row => ({...row})), [{type: "blockedInteraction"}, {type: "blockedInteraction"}]);
+    p.change({allowlist: ["other.test"]});
+    assert.equal(click(link).defaultPrevented, false);
+    p.change({blocklist: ["example.test.other.test"]});
+    assert.ok(click(link).stopped);
+    assert.equal(p.notice().getAttribute("data-netwarden-notice"), "blocked");
+    p.change({enabled: false, pausedSites: ["inbox.example"], allowlist: [], blocklist: []});
+    assert.equal(click(link).defaultPrevented, false);
+  }
+});
+
+test("protected domains apply to user-initiated forms without exposing rules to scripted probes", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", protectDomains: true, protectedDomains: ["example.test"]}});
+  await settle();
+  const {form, field, button, submit} = login(p, "https://example.test.other.test/");
+  assert.equal(submit().defaultPrevented, false);
+  assert.ok(p.activate("click", [button, form], {button: 0}).stopped);
+  p.activate("keydown", [field, form], {key: "Enter"});
+  assert.ok(submit().stopped);
+  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "domainBlocked");
+  button.setAttribute("formaction", "https://login.example.test/");
+  assert.equal(p.activate("click", [button, form], {button: 0}).defaultPrevented, false);
+  assert.equal(submit().defaultPrevented, false);
+});
+
+test("typos and short displayed hostname mismatches advise without stopping or reporting", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", protectDomains: true, protectedDomains: ["example.test"]}});
+  await settle();
+  const link = p.make("a", {href: "https://other.test/private"});
+  const label = text => { link.firstChild = link.lastChild = {nodeType: 3, data: text, length: text.length}; };
+  label("https://example.test/" + "x".repeat(512));
+  assert.equal(p.activate("click", [link], {button: 0}).defaultPrevented, false);
+  assert.equal(p.notice(), undefined);
+  label("https://example.test/private?token=sample");
+  p.activate("pointerover", [link], {pointerType: "mouse"});
+  p.activate("pointerdown", [link], {button: 0, isTrusted: false});
+  assert.equal(p.notice(), undefined);
+  p.activate("pointerdown", [link], {button: 0});
+  assert.equal(p.notice().getAttribute("data-netwarden-notice"), "domainAdvice");
+  assert.match(p.noticeBody(), /example\.test.*other\.test/);
+  assert.doesNotMatch(p.noticeBody(), /private|token|sample/);
+  label("Read more");
+  link.setAttribute("href", "https://exampel.test/");
+  assert.equal(p.activate("click", [link], {button: 0}).defaultPrevented, false);
+  assert.match(p.noticeBody(), /exampel\.test.*example\.test/);
+  p.change({protectedDomains: []});
+  label("paypal.com");
+  assert.equal(p.activate("keydown", [link], {key: "Enter"}).defaultPrevented, false);
+  assert.match(p.noticeBody(), /paypal\.com.*exampel\.test/);
+  assert.deepEqual(p.messages, ["getSettings"]);
 });

@@ -56,7 +56,7 @@ button, select, textarea, input { font: inherit; }
 button, select, input[type="radio"], input[type="checkbox"] { cursor: pointer; }
 button { color: inherit; }
 button:disabled, fieldset:disabled label, fieldset:disabled input { cursor: default; }
-button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visible {
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
@@ -194,8 +194,8 @@ input[type="radio"], input[type="checkbox"] { flex-shrink: 0; width: 17px; heigh
 .choice small, .check-option small { margin-top: 2px; }
 .choice .mode-example { margin-top: 5px; color: var(--green); }
 .field-label { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
-select, textarea, input[type="url"] { border: 1px solid var(--input-line); background: var(--input-bg); color: var(--ink); border-radius: 8px; }
-select, input[type="url"] { width: 100%; padding: 8px 10px; min-height: 40px; }
+select, textarea, input[type="url"], #inspect-site { border: 1px solid var(--input-line); background: var(--input-bg); color: var(--ink); border-radius: 8px; }
+select, input[type="url"], #inspect-site { width: 100%; padding: 8px 10px; min-height: 40px; }
 .check-option { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 22px; }
 .domains-panel { grid-column: 1/-1; }
 .domains-panel h2 { margin-bottom: 7px; }
@@ -263,7 +263,7 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 .protection-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
 .protection-option {
   display: flex; align-items: flex-start; gap: 9px; padding: 12px;
-  border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 12px; cursor: pointer; overflow-wrap: anywhere;
 }
 .protection-option:has(input:checked) { background: var(--selected); border-color: var(--mint-line); }
 .protection-option input[role="switch"] {
@@ -282,6 +282,16 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 }
 .protection-option strong { display: block; font-size: 14px; font-weight: 650; }
 .protection-option small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+.protection-fields > div { display: flex; flex-direction: column; }
+.protection-fields .section-help { flex: 1; margin-bottom: 8px; }
+.script-inspector { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+.script-inspector summary { cursor: pointer; color: var(--green); font-size: 14px; font-weight: 650; }
+.script-inspector .field-label { margin-top: 12px; }
+.inspection-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+#inspect-site { flex: 1 1 15rem; min-width: 0; }
+#inspect-status:not(:empty) { margin-top: 10px; }
+#inspect-status[data-error="true"] { color: var(--danger); }
+#inspect-suggestion { background: var(--canvas); margin-top: 8px; }
 @media (max-width: 760px) {
   .protection-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
@@ -331,6 +341,6 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
   #scope { max-height: none; }
   .icon-button { width: 44px; height: 44px; }
   .button, .secondary-button, #global-toggle, .brand-meta a,
-  select, input[type="url"], .warning-page .warning-actions button { min-height: 44px; }
-  select, input[type="url"], textarea { font-size: 16px; }
+  select, input[type="url"], #inspect-site, .warning-page .warning-actions button { min-height: 44px; }
+  select, input[type="url"], #inspect-site, textarea { font-size: 16px; }
 }
