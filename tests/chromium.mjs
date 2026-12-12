@@ -26,7 +26,7 @@ import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
 import { registerPackage } from "./helpers/packed-profile.mjs";
-import { presetFixtures, presetHosts, testPresetFiltering } from "./helpers/preset-filtering.mjs";
+import { categoryFixtures, presetFixtures, presetHosts, testPresetFiltering } from "./helpers/preset-filtering.mjs";
 
 const extension = fileURLToPath(new URL("../extension", import.meta.url));
 const packed = process.env.NETWARDEN_CRX;
@@ -64,7 +64,7 @@ async function localServer(temp) {
   const clip = await readFile(new URL("./fixtures/blank.webm", import.meta.url));
   const chapters = await readFile(new URL("./fixtures/chapters.webm", import.meta.url));
   const presets = await presetFixtures(process.env.NETWARDEN_PRESET_FIXTURES);
-  const feeds = new Map(presets.map(preset => [new URL(preset.address).href, preset.text]));
+  const feeds = new Map([...presets, ...categoryFixtures].map(preset => [new URL(preset.address).href, preset.text]));
   feeds.set("https://destination.test/custom.txt", "https://destination.test/nested?custom=1\n");
   const hits = [];
   const subscription = httpsSubscriptions();
@@ -182,7 +182,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const maps = ["first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
-      doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts(site.presets)]
+      doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts([...site.presets, ...categoryFixtures])]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
     // Chromium requires Developer mode to reload a command-line unpacked extension.
@@ -533,6 +533,25 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const options = await open(extensionUrl + "/options.html");
     await until("settings controls", () => options.evaluate("document.getElementById('settings-form')?.hidden === false"));
 
+    await t.test("the local dashboard is isolated, localized and readable in a narrow tab", async () => {
+      assert.equal(await options.evaluate("document.querySelector('.dashboard-link').href"), extensionUrl + "/dashboard.html");
+      const dashboard = await open(extensionUrl + "/dashboard.html");
+      try {
+        await until("dashboard ready", () => dashboard.evaluate("document.querySelector('#report')?.hidden === false"));
+        assert.equal(await dashboard.evaluate("document.documentElement.lang"), "fr");
+        assert.equal(await dashboard.evaluate("document.querySelectorAll('#checks li').length"), 9);
+        assert.equal(await dashboard.evaluate("document.querySelector('#download').disabled"), false);
+        assert.equal(await dashboard.evaluate("chrome.runtime.sendMessage({type:'getLists'}).then(r => r.ok)"), false);
+        assert.equal(await options.evaluate("chrome.runtime.sendMessage({type:'getDashboard'}).then(r => r.ok)"), false);
+        await dashboard.call("Emulation.setDeviceMetricsOverride", {width: 360, height: 780, deviceScaleFactor: 1, mobile: true});
+        assert.ok(await dashboard.evaluate("document.documentElement.scrollWidth <= 360"));
+        const stamp = await dashboard.evaluate("document.querySelector('#stamp').dateTime");
+        await dashboard.evaluate("document.querySelector('#refresh').click()");
+        await until("updated snapshot", () => dashboard.evaluate("!document.querySelector('#report').hidden && " +
+          "document.querySelector('#stamp').dateTime !== " + JSON.stringify(stamp)));
+      } finally { await dashboard.close(); }
+    });
+
     await t.test("extension pages retain settings access while page content scripts have restricted storage", async () => {
       const probeUrl = "https://first-load.example/isolated-storage";
       const probe = await open(probeUrl);
@@ -595,8 +614,13 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       assert.deepEqual(await readSwitches(), Object.values(expected));
       const {nodes} = await options.call("Accessibility.getFullAXTree");
       const switches = nodes.filter(node => node.role?.value === "switch");
-      assert.equal(switches.length, ids.length);
+      assert.equal(switches.length, ids.length + categoryFixtures.length);
       const messages = await options.evaluate("NetwardenInterfaceMessages.fr");
+      for (const id of ["categoryGambling", "categoryAdult", "categorySocial"]) {
+        const node = switches.find(item => item.name.value === messages[id]);
+        assert.ok(node, id);
+        assert.equal(node.properties.find(prop => prop.name === "checked").value.value, "false");
+      }
       for (const id of ids) {
         const node = switches.find(item => item.name.value === messages[id]);
         assert.ok(node, id);
@@ -1252,7 +1276,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
-    for (const preset of site.presets) {
+    for (const preset of [...site.presets, ...categoryFixtures]) {
       await t.test(preset.id + " alone blocks listed subresources and navigations until removal", async () => {
         await set({enabled: true, mode: "listed", blockResources: true, blockDeceptive: false, blocklist: [], allowlist: []});
         await testPresetFiltering(preset, site, open, options, selectValue, listRecords);

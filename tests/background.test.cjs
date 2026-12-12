@@ -1750,3 +1750,231 @@ test("script source preview requires the settings page and one matching public t
   assert.equal((await send(sender, request)).ok, false);
   assert.equal(data.local.settings, undefined);
 });
+
+const dashboard = {...options, url: extensionOrigin + "/dashboard.html", tab: {id: 5, incognito: false}};
+const requestDashboard = {type: "getDashboard"};
+
+test("only the top-level dashboard in a known regular tab can request a snapshot", async () => {
+  const {send, chrome} = worker();
+  const denied = {ok: false, error: "notAllowed"};
+  for (const sender of [website, popup, options, {...dashboard, frameId: 2},
+    {...dashboard, frameId: undefined}, {...dashboard, origin: "null"}, {...dashboard, id: "other"},
+    {...dashboard, url: dashboard.url + "?debug"}, {...dashboard, url: dashboard.url + "#details"},
+    {...dashboard, tab: undefined}, {...dashboard, tab: {id: 5}},
+    {...dashboard, tab: {id: -1, incognito: false}}, {...dashboard, tab: {id: 5, incognito: true}}]) {
+    assert.deepEqual(await send(sender, requestDashboard), denied);
+  }
+  for (const message of [get, patch({enabled: true}), {type: "getLists"}, {type: "getAutoBlocks"}]) {
+    assert.deepEqual(await send(dashboard, message), denied);
+  }
+  assert.deepEqual(await send(dashboard, {...requestDashboard, detail: true}), denied);
+  chrome.extension = {inIncognitoContext: true};
+  assert.deepEqual(await send(dashboard, requestDashboard), denied);
+});
+
+test("dashboard separates selection from activation and omits hostnames, file names and tokens", async () => {
+  const {send, counts} = worker(undefined, true);
+  const fresh = await send(dashboard, requestDashboard);
+  assert.equal(fresh.snapshot.enabled, false);
+  assert.equal(fresh.snapshot.lists.https.total, 0);
+  assert.equal(Object.keys(fresh.snapshot.protections).length, 9);
+  assert.equal(Object.values(fresh.snapshot.protections).filter(Boolean).length, 3);
+  assert.ok((await send(options, patch({blocklist: ["private.test"], allowlist: ["allowed.test"],
+    pausedSites: ["pause.test"], protectedDomains: ["bank.test"], scriptProfiles: ["app.test cdn.test"]}))).ok);
+  const feed = {...importList("secret.txt", "a.example\nb.example\nhttps://c.example/path"),
+    source: {type: "https", url: "https://provider.test/feed?token=hidden-value"}};
+  assert.ok((await send(options, feed)).ok);
+  const before = {...counts};
+  const response = await send(dashboard, requestDashboard);
+  const {lists, counts: totals} = response.snapshot;
+  assert.equal(lists.https.total, 1);
+  assert.equal(lists.https.recent, 1);
+  assert.equal(lists.domains, 2);
+  assert.equal(lists.urls, 1);
+  assert.equal(lists.rules, 2);
+  assert.ok(lists.capacity > 0 && lists.capacity <= 5000);
+  assert.deepEqual(totals, {blocklist: 1, allowlist: 1, pausedSites: 1, protectedDomains: 1, scriptProfiles: 1});
+  assert.equal(counts.payloadReads, before.payloadReads);
+  assert.equal(counts.rules, before.rules);
+  assert.doesNotMatch(JSON.stringify(response), /\.example|\.test|secret|hidden-value|provider|token|path/);
+});
+
+test("dashboard keeps failed, overdue and unknown checks in the denominator", async () => {
+  const {send, data} = worker();
+  const now = Date.now();
+  for (const [index, [status, lastChecked]] of [
+    ["current", now], ["current", now - 7200001], ["error", now],
+    ["current", null], ["current", now + 600000], ["needsReconnect", now]
+  ].entries()) {
+    const name = "feed-" + index;
+    assert.ok((await send(options, {...importList(name, "host.example"),
+      source: {type: "https", url: "https://provider.test/" + index}})).ok);
+    Object.assign(data.feeds.get(name).entry.source, {status, lastChecked});
+  }
+  assert.ok((await send(options, importList("offline", "local.example"))).ok);
+  delete data.feeds.get("offline").entry.summary.skipped;
+  const restarted = worker(data);
+  const {snapshot: {lists}} = await restarted.send(dashboard, requestDashboard);
+  assert.deepEqual(lists.https, {rules: 6, recentRules: 1, total: 6, recent: 1, overdue: 1, failed: 1, unknown: 3, windowMs: 7200000});
+  assert.equal(lists.snapshots, 1);
+  assert.equal(lists.skipped, null);
+});
+
+const gamblingUrl = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts";
+const categorySource = {type: "https", url: gamblingUrl, category: "gambling"};
+
+test("category actions require a regular options page, a known endpoint and the current generation", async () => {
+  const w = worker();
+  const add = {...importList("topic", "shared.test"), source: categorySource};
+  const privateOptions = {...options, tab: {incognito: true}};
+  for (const sender of [privateOptions, popup, website]) assert.equal((await w.send(sender, add)).error, "notAllowed");
+  for (const change of [{category: "social"}, {url: gamblingUrl + "?token=private"}, {category: "constructor"}]) {
+    assert.equal((await w.send(options, {...add, source: {...categorySource, ...change}})).error, "invalidList");
+  }
+  assert.equal(w.data.feeds.size, 0);
+  assert.ok((await w.send(options, importList("local", "shared.test"))).ok);
+  const added = await w.send(options, add);
+  const {id: sourceId, category, viaCategory} = added.refresh.topic;
+  assert.equal(category, "gambling");
+  assert.equal(viaCategory, true);
+  const drop = {...removeList("topic"), sourceId, category};
+  for (const sender of [privateOptions, popup, website]) assert.equal((await w.send(sender, drop)).error, "notAllowed");
+  for (const change of [{sourceId: undefined}, {sourceId: "old"}, {category: "adult"}, {category: undefined}]) {
+    assert.equal((await w.send(options, {...drop, ...change})).error, "categoryChanged");
+  }
+  assert.equal(w.data.feeds.size, 2);
+  assert.ok((await w.send(options, drop)).ok);
+  assert.deepEqual([...w.data.feeds.keys()], ["local"]);
+  assert.equal(w.data.feeds.get("local").rules[0].condition.requestDomains[0], "shared.test");
+  assert.ok((await w.send(options, add)).ok);
+  assert.equal((await w.send(options, drop)).error, "categoryChanged");
+  assert.equal(w.data.feeds.size, 2);
+});
+
+test("manual subscriptions keep their rules when a concurrent category import uses the same URL", async () => {
+  const w = worker();
+  const url = gamblingUrl, name = "topic";
+  const first = {...options, documentId: "first-options"};
+  const second = {...options, documentId: "second-options"};
+  const {token} = await w.send(first, {type: "beginImport", name, url});
+  const result = await w.send(second, {...importList("manual", "mine.test"), source: {type: "https", url}});
+  const added = {...importList(name, "other.test"), source: categorySource};
+  assert.equal((await w.send(first, {...added, importToken: token})).error, "invalidList");
+  assert.equal((await w.send(first, added)).error, "categoryChanged");
+  const {id: sourceId, category, viaCategory} = result.refresh.manual;
+  assert.equal(category, "gambling");
+  assert.equal(viaCategory, false);
+  const drop = {...removeList("manual"), sourceId};
+  assert.equal((await w.send(first, {...drop, category})).error, "categoryChanged");
+  assert.deepEqual([...w.data.feeds.keys()], ["manual"]);
+  assert.equal(w.data.feeds.get("manual").rules[0].condition.requestDomains[0], "mine.test");
+  assert.ok((await w.send(second, drop)).ok);
+});
+
+test("category refresh preserves ownership and last good rules, while restored URLs need manual removal", async () => {
+  const w = worker();
+  const add = {...importList("topic", "old.test"), source: categorySource};
+  const start = await w.send(options, add);
+  const topic = () => w.data.feeds.get("topic");
+  const check = async text => {
+    topic().entry.source.lastChecked = 0;
+    w.useTransport(async () => ({text}));
+    await w.refresh();
+    assert.equal(topic().entry.source.id, start.refresh.topic.id);
+    assert.equal((await w.send(options, catalog)).refresh.topic.viaCategory, true);
+  };
+  await check("new.test");
+  await check("! empty");
+  assert.equal(topic().entry.source.status, "error");
+  assert.equal(topic().rules[0].condition.requestDomains[0], "new.test");
+  const token = webcrypto.randomUUID();
+  assert.ok((await w.send(options, {type: "exportBackup", token})).ok);
+  assert.ok((await w.send(options, {type: "restoreBackup", token})).ok);
+  const {id: sourceId, category, viaCategory} = (await w.send(options, catalog)).refresh.topic;
+  assert.equal(category, "gambling");
+  assert.equal(viaCategory, false);
+  const drop = {...removeList("topic"), sourceId};
+  assert.equal((await w.send(options, {...drop, category})).error, "categoryChanged");
+  assert.ok((await w.send(options, drop)).ok);
+  assert.equal(w.data.feeds.size, 0);
+});
+
+test("dashboard samples imported rule IDs and scope without disclosing rule data", async () => {
+  const w = worker();
+  const api = w.chrome.declarativeNetRequest;
+  await w.send(options, patch({enabled: true}));
+  const request = async () => (await w.send(dashboard, requestDashboard)).snapshot;
+  assert.deepEqual((await request()).sample, {expected: 0, found: null});
+  for (let i = 0; i < 5; i++) {
+    const source = i === 0 ? {type: "https", url: gamblingUrl} : undefined;
+    assert.ok((await w.send(options, {...importList("feed" + i, "private" + i + ".example"), source})).ok);
+  }
+  const ids = [...w.data.feeds.values()].flatMap(({entry}) => entry.ids).sort((a, b) => a - b);
+  const read = api.getDynamicRules;
+  let observed;
+  api.getDynamicRules = filter => {
+    observed = filter.ruleIds;
+    return read(filter);
+  };
+  const full = await request();
+  assert.deepEqual(full.sample, {expected: 3, found: 3});
+  assert.deepEqual([...observed], [ids[0], ids[2], ids[4]]);
+  assert.equal(full.lists.categories, 1);
+  assert.doesNotMatch(JSON.stringify(full), /private|example|gambling|requestDomains/);
+  api.getDynamicRules = async filter => {
+    const [a, b, c] = await read(filter);
+    return [{...a, priority: 1}, {...b, action: {type: "allow"}}, {...c, condition: {resourceTypes: ["image"]}}];
+  };
+  assert.deepEqual((await request()).sample, {expected: 3, found: 0});
+  api.getDynamicRules = async filter => (await read(filter)).slice(1);
+  assert.deepEqual((await request()).sample, {expected: 3, found: 2});
+  api.getDynamicRules = async () => { throw new Error("Unavailable"); };
+  assert.deepEqual((await request()).sample, {expected: 3, found: null});
+  api.getDynamicRules = read;
+  await w.send(options, patch({enabled: false}));
+  assert.deepEqual((await request()).sample, {expected: 0, found: null});
+});
+
+test("dashboard skips sampled lists with unknown or large exclusions", async () => {
+  const w = worker();
+  await w.send(options, patch({enabled: true}));
+  assert.ok((await w.send(options, importList("large", "a.example"))).ok);
+  for (const exceptions of [undefined, 4097]) {
+    w.data.feeds.get("large").entry.summary.exceptions = exceptions;
+    const run = worker(w.data);
+    await run.send(options, {type: "getSettings"});
+    let reads = 0;
+    run.chrome.declarativeNetRequest.getDynamicRules = async () => { reads++; return []; };
+    assert.deepEqual((await run.send(dashboard, requestDashboard)).snapshot.sample, {expected: 1, found: null});
+    assert.equal(reads, 0);
+  }
+});
+
+test("dashboard reads outside the policy queue and discards a sample during a concurrent commit", async () => {
+  const w = worker();
+  await w.send(options, patch({enabled: true}));
+  assert.ok((await w.send(options, importList("one", "a.example"))).ok);
+  const started = Promise.withResolvers(), reading = Promise.withResolvers();
+  const writing = Promise.withResolvers(), saved = Promise.withResolvers();
+  const api = w.chrome.declarativeNetRequest;
+  const read = api.getDynamicRules, save = w.chrome.storage.local.set;
+  api.getDynamicRules = async filter => {
+    started.resolve();
+    await reading.promise;
+    return read(filter);
+  };
+  w.chrome.storage.local.set = async value => {
+    writing.resolve();
+    await saved.promise;
+    return save(value);
+  };
+  const sample = w.send(dashboard, requestDashboard);
+  await started.promise;
+  const off = w.send(options, patch({enabled: false}));
+  await writing.promise;
+  reading.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  saved.resolve();
+  assert.equal((await off).ok, true);
+  assert.deepEqual((await sample).snapshot.sample, {expected: 1, found: null});
+});

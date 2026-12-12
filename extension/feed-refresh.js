@@ -20,6 +20,10 @@ globalThis.NetwardenFeedRefresh = (() => {
     if (input.type === "https") {
       const url = NetwardenListSources.normalizeUrl(input.url);
       const source = {...common, type: "https", url, validators: validators(input.validators)};
+      if (input.category !== undefined) {
+        if (input.category !== NetwardenListSources.categoryFor(url)) throw new Error("invalidList");
+        source.category = input.category;
+      }
       if (url === NetwardenListSources.presets.adguard) source.dnsEndAnchors = true;
       return source;
     }
@@ -53,6 +57,12 @@ globalThis.NetwardenFeedRefresh = (() => {
         lastChecked: null, lastUpdated: null};
       changed = true;
     }
+    // A retired or renamed category stays removable from the ordinary list manager.
+    if (entry.source.category !== undefined && (entry.source.type !== "https" ||
+        entry.source.category !== NetwardenListSources.categoryFor(entry.source.url))) {
+      delete entry.source.category;
+      changed = true;
+    }
     if (entry.source.type === "https" && entry.source.url === NetwardenListSources.presets.adguard &&
         !entry.source.dnsEndAnchors) {
       // Re-read the same bytes once under DNS syntax. Installed rules remain
@@ -84,6 +94,9 @@ globalThis.NetwardenFeedRefresh = (() => {
     return Object.fromEntries(entries.map(({summary, source}) => [summary.name, {
       type: source?.type || "snapshot", status: source?.status || "needsReconnect",
       id: source?.id, origin: source?.type === "https" ? new URL(source.url).origin : undefined,
+      // A manually added or restored URL never grants the category switch removal rights.
+      category: source?.type === "https" ? NetwardenListSources.categoryFor(source.url) : undefined,
+      viaCategory: source?.type === "https" && !!source.category && source.category === NetwardenListSources.categoryFor(source.url),
       lastChecked: source?.lastChecked ?? null, lastUpdated: source?.lastUpdated ?? null
     }]));
   }

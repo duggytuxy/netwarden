@@ -119,3 +119,30 @@ test("incomplete downloads and unsolicited not-modified responses cannot replace
     }), /downloadFailed/);
   }
 });
+
+test("category downloads are opt-in and only exact endpoints qualify for the Firefox preset exemption", async () => {
+  const calls = [];
+  const lists = sources(async (address, options) => {
+    calls.push(address);
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.referrerPolicy, "no-referrer");
+    return new Response("blocked.test\n");
+  }, {NetwardenFirefox: true, browser: {permissions: {async getAll() { return {}; }}}});
+  assert.deepEqual(Object.keys(lists.categories), ["gambling", "adult", "social"]);
+  for (const [id, variant] of [["gambling", "gambling"], ["adult", "porn"], ["social", "social"]]) {
+    const url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/" + variant + "-only/hosts";
+    assert.equal(lists.categories[id], url);
+    assert.equal(lists.categoryFor(url), id);
+    assert.equal(lists.needsDataConsent(url), false);
+    for (const extra of ["?key=fixture", "/", "s"]) {
+      assert.equal(lists.categoryFor(url + extra), undefined);
+      assert.equal(lists.needsDataConsent(url + extra), true);
+      await assert.rejects(lists.fetchUpdate(url + extra), /customSubscriptionConsent/);
+    }
+    await assert.rejects(lists.fetchUpdate(url + "#fragment"), /invalidUrl/);
+  }
+  assert.deepEqual(calls, []);
+  for (const url of Object.values(lists.categories)) await lists.fetchUpdate(url);
+  assert.deepEqual(calls, Object.values(lists.categories));
+});

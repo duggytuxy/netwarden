@@ -14,6 +14,7 @@ function fixture() {
   const sources = {
     presets: {hagezi: "https://lists.example.test/verified.txt", oisd: "https://big.oisd.nl/",
       stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"},
+    categoryFor() { return undefined; },
     normalizeUrl(url) { return new URL(url).href; },
     async fetchUpdate(url, headers) { calls.push([url, headers]); return {notModified: true}; },
     async readFile(file) { return file.text(); }
@@ -139,4 +140,29 @@ test("a later HTTPS check can finish while an earlier local file is still openin
     assert.equal(f.calls.length, 1);
     assert.equal(f.results[0][0].source.id, remote.id);
   } finally { resume.resolve(); await pending; }
+});
+
+test("retiring a category leaves a removable manual subscription without reassignment", async () => {
+  const {feeds, sources} = fixture();
+  const url = "https://lists.example.test/topic";
+  sources.categoryFor = address => address === url ? "topic" : undefined;
+  const source = await feeds.forImport({type: "https", url, category: "topic"});
+  const entry = {summary: {name: "topic"}, source};
+  assert.equal(feeds.migrate(entry), false);
+  assert.equal(feeds.info([entry]).topic.viaCategory, true);
+  const oldId = source.id;
+  sources.categoryFor = () => undefined;
+  assert.equal(feeds.migrate(entry), true);
+  assert.equal(feeds.migrate(entry), false);
+  assert.equal(feeds.info([entry]).topic.viaCategory, false);
+  assert.equal(source.category, undefined);
+  assert.equal(source.id, oldId);
+  assert.equal(source.url, url);
+  assert.equal(source.type, "https");
+  sources.categoryFor = address => address === url ? "topic" : undefined;
+  assert.equal(feeds.migrate(entry), false);
+  assert.equal(feeds.info([entry]).topic.viaCategory, false);
+  const local = {summary: {name: url.slice(8)}};
+  assert.equal(feeds.migrate(local), true);
+  assert.equal(local.source.type, "snapshot");
 });

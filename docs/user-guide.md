@@ -2,7 +2,7 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.1.21 source, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.2.0 source, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
 
@@ -14,9 +14,33 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.1.21 with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.0 with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
+
+### Protection dashboard
+
+In NETwarden 0.2.0, save your settings in a regular window and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard-in-020).
+
+| Indicator | Calculation and source | What to check |
+| --- | --- | --- |
+| Selected protections | Enabled preference flags divided by nine available switches. Global state and link mode appear separately. | Check that protection is on and the selections match the approved policy. More switches do not necessarily mean better coverage. |
+| Recent HTTPS checks | Subscriptions with a successful latest check in the last two hours, including the boundary, divided by all HTTPS subscriptions. An unchanged response counts. | Investigate failures, late checks and unknown or future timestamps. Files and offline copies are excluded. A recent check does not date the underlying data. |
+| Rules from recently checked sources | Compiled rules belonging to the successful sources above divided by all compiled HTTPS rules. | Prioritize a stale source that accounts for many rules. A single rule may cover many domains. This ratio does not describe traffic. |
+| Browser rule sample | Matching rules divided by up to three expected imported rules. With protection on, the worker sorts imported IDs numerically and checks the first, middle and last distinct IDs. It verifies the ID, block action, priority 2 and main navigation scope. | Compare with total compiled rules. Investigate any shortfall and test allowed and denied destinations independently. Built-in and manual rules are outside the sample. It does not verify destination contents or effective precedence. |
+| Import capacity used | Compiled rules across all imported lists divided by the rule budget available for imports on this browser. | Review the list mix at 80% or higher. Check whether enough capacity remains for updates. |
+| Sources, exceptions and entries | Counts from the catalog and settings. Category subscriptions include manual and restored subscriptions to the exact category addresses. Counts of imported entries can include duplicates across lists. | Reconcile paused sites, allowed destinations, manual blocks, list exclusions, skipped entries and saved profiles with their approved scope. Review changes against a previous snapshot. |
+
+The two-hour window and 80% warning are local operating thresholds. They are not ISO or NIS2 requirements. No denominator means no rate. An unavailable value is not a zero. The sample is skipped when protection is off, no rules exist or a sampled source has an unknown exclusion count or more than 4,096 exclusions. If the browser read fails or settings change during it, refresh and investigate persistent gaps.
+
+#### Save audit evidence
+
+1. Confirm the scope, capture time, global state and active mode. Pick **Initial audit**, **Surveillance audit** or **Recertification audit** in the report. The choice changes the supporting evidence checklist. It does not change the measurements.
+2. Select **Export JSON** and **Export PDF** without refreshing in between. The PDF records UTC and the SHA-256 digest of the exact JSON bytes. Replace the example filename with the saved name. Compare the digest using `sha256sum NETwarden-1234567890000.json` on Linux, `shasum -a 256 NETwarden-1234567890000.json` on macOS or `Get-FileHash NETwarden-1234567890000.json -Algorithm SHA256` in PowerShell. A mismatch calls for a new pair. Neither file is signed.
+3. Record the scope, policy revision, owner, review date and findings separately. Archive both files under access control. Use independent allowed and denied cases to establish filtering behavior. Retain prior snapshots under your retention policy for trend analysis. The extension does not create that history.
+4. For an initial audit, include the risk assessment, Statement of Applicability, approved policy and tests. For surveillance, compare the previous snapshot, changes, incidents, exceptions and retests. For renewal, attach cycle trends, management reviews and verification of corrective actions.
+
+See the [control mapping and pilot protocol](web-filter-pilot.md#audit-mapping). An export is one unsigned piece of evidence. It does not establish compliance, total blocked traffic or deployment coverage. Use a [configuration backup](#updates-and-configuration-transfer) to restore settings.
 
 ### Language and appearance
 
@@ -34,7 +58,7 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.1.21 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.0 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
@@ -43,6 +67,8 @@ NETwarden 0.1.21 supports Firefox for Android 153 or later. Open the [Firefox Ad
 Check the hostname in the popup before using the [site controls](#pause-one-site). The site buttons apply to the displayed hostname and its subdomains. **Turn off everywhere** affects all sites.
 
 Tap the gear to open **Firewall settings**. Use the Android file picker to import a local list or restore a saved `.netwarden` file. Local lists are saved copies. Select the file again to import an updated copy.
+
+To keep a local audit record, tap **Protection dashboard** in settings and select **Export JSON**. Choose the audit stage, then tap **Export PDF** from the same snapshot. If Firefox opens the PDF in its viewer, select **Download** in the viewer to save the file. See [Save audit evidence](#save-audit-evidence) for the integrity check.
 
 A misleading link tapped in the same tab can show [Navigation blocked](#navigation-warnings) with an explanation and a back button. Opening a blocked address directly from another app can leave an empty tab. Firefox does not always distinguish these blocks from cancelled requests, so the counter can stay at zero. Close the empty tab or return to the previous page.
 
@@ -138,7 +164,7 @@ Open the gear, find **Imported filter lists**, choose a UTF-8 `.txt` file or a d
 
 NETwarden checks subscribed presets and custom HTTPS addresses **every hour**, including while filtering is off. Chromium can defer alarms during sleep. Overdue lists are checked when the browser wakes or next starts. Servers that supply an ETag or Last-Modified header can confirm that a list is current without sending its contents again. Identical contents keep the active rules. A failed download, invalid replacement or rule limit leaves the last working filters active. Removing a source ends its subscription. For custom addresses with the same host and path, distinct query strings produce separate subscriptions. The list shows numbered labels to keep the query private. [Chrome alarm timing](https://developer.chrome.com/docs/extensions/reference/api/alarms#device-sleep)
 
-Choose **Link a file** to refresh a local file hourly while Chromium grants read access. Choosing a one-time copy stores a snapshot. From 0.1.16, importing a different file with the same name lets you keep both lists or explicitly replace the existing one. Reimporting the same linked file updates its own list. If the file contains no effective blocking rules after exceptions, NETwarden keeps the previous rules. Settings show each HTTPS source's origin, last check, last update and any access problem. For an older installation, recognized presets resume automatically. Reimport a previous custom HTTPS address or reconnect a local file once to enable hourly updates. The previous rules stay active during reconnection. Create subscriptions in a regular browser window. Private windows can still remove a subscription or import a one-time copy. [Chrome file access and stored handles](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access#storing_file_handles_or_directory_handles_in_indexeddb)
+Choose **Link a file** to refresh a local file hourly while Chromium grants read access. Choosing a one-time copy stores a snapshot. From 0.1.16, importing a different file with the same name lets you keep both lists or explicitly replace the existing one. Reimporting the same linked file updates its own list. If the file contains no effective blocking rules after exceptions, NETwarden keeps the previous rules. Settings show each HTTPS source's origin, last check, last update and any access problem. For an older installation, recognized presets resume automatically. Reimport a previous custom HTTPS address or reconnect a local file once to enable hourly updates. The previous rules stay active during reconnection. Create subscriptions in a regular browser window. Private windows can still remove ordinary lists or import a one-time copy. Category switches require a regular window. [Chrome file access and stored handles](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access#storing_file_handles_or_directory_handles_in_indexeddb)
 
 | Text in a list | Effect while protection is on |
 | --- | --- |
@@ -150,6 +176,14 @@ Choose **Link a file** to refresh a local file hourly while Chromium grants read
 Imported rules apply to eligible top-level HTTP and HTTPS navigations. With **Block ad and tracker requests** on, they also apply to supported page resources. Chromium can display its blocked-page message or reject a resource in the Network panel. If a list blocks a legitimate service, a narrow manual allow can restore it while the rest of the snapshot stays active.
 
 An import accepts up to 32 MiB and one million entries, subject to Chromium's rule budget. The parser also bounds processing to two million nonempty input lines and two million hostname tokens. The list counters show installed domains, exceptions and exact URLs. Automatic updates share the remaining rule slots with other subscriptions. Domain rules are grouped. Each distinct exact URL needs its own native rule. The parser skips unsupported syntax, including scoped modifiers, conditional blocks and imported cosmetic filters. The skipped count also includes exact-host DNS exceptions such as `@@|host.example^|`. A block for the parent domain can still apply to that host. It honors whole-rule `$badfilter` cancellation within the source. A failed replacement leaves the previous import in place. HTTPS downloads require a direct link, permission to access its host and a successful response. For a host that redirects or requires sign-in, download the file yourself and choose the local copy.
+
+### Block by category
+
+In a regular window, open **Settings → Block by category**. **Gambling**, **Adult content** and **Social media** start off. Turning on a switch immediately downloads a separate [StevenBlack list](../README.md#filter-lists-and-sources) from GitHub. Each subscription uses the same hourly checks and import limits as other HTTPS lists. A failed update keeps the last working rules. Check **Imported filter lists** for the last check and any errors.
+
+With the firewall on, NETwarden matches listed domains and their subdomains locally, including direct HTTP and HTTPS visits. **Block ad and tracker requests** extends coverage to supported page resources. **Filter WebSocket connections** applies domain rules to new WebSocket connections. Manual rules and site pauses still apply. The publisher classifies domains, so a shared host can affect unrelated content. Blocking social media can interrupt embedded services and sign-in on other sites.
+
+Turn a switch off to remove its subscription and stop its checks. Other lists can still block the same domains. If you subscribed to the same address manually or restored it with updates enabled, the switch appears checked and locked. Manage that subscription under **Imported filter lists**. An offline backup copy keeps its rules without checking the switch. Use a regular window to add or remove a subscription managed by a category switch.
 
 ## Toolbar badge
 
@@ -166,6 +200,8 @@ Open **Firewall settings** and find **Automatic blocklist** to inspect a domain,
 Chromium applies imported rules on the first visit and on repeat visits. Pages receive their filtering preferences from the worker. Blocked-host history stays in the extension. The counter includes genuine blocked interactions, while hostname history uses browser-observed request errors that match a local rule.
 
 ## Updates and configuration transfer
+
+NETwarden 0.2.0 uses the existing 0.1.21 settings and backup formats. An update from 0.1.21 retains the global state, mode, site pauses, domain rules and imported lists. It does not subscribe to new categories. A matching existing HTTPS subscription stays under Imported filter lists. The PDF and JSON reports are separate from configuration backups.
 
 Updating from 0.1.20 to 0.1.21 keeps your global protection state, filter mode, domain rules, subscriptions and imported lists. Your saved site pauses are retained. Previously allowed destinations remain destination exceptions.
 

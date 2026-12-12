@@ -13,7 +13,7 @@ const supported = ["de", "en", "es", "fr", "it", "nl", "pl", "pt"];
 function loadCatalogs(interfacePage, browserLanguage = "en") {
   const context = vm.createContext({ chrome: { i18n: { getUILanguage: () => browserLanguage } } });
   const scripts = ["locale-data.js", "i18n.js"];
-  if (interfacePage) scripts.push("locales/interface.js", "locales/warning.js");
+  if (interfacePage) scripts.push("locales/interface.js", "locales/warning.js", "locales/dashboard.js", "locales/audit.js");
   for (const file of scripts) vm.runInContext(read(file), context, { filename: file });
   return context;
 }
@@ -74,9 +74,9 @@ test("automatic language follows the browser UI then its ordered language prefer
   assert.equal(context.NetwardenI18n.resolveLanguage("auto"), "it");
 });
 
-test("every declared popup, options and warning label has a translation", () => {
+test("every declared popup, options, dashboard and warning label has a translation", () => {
   const { NetwardenI18n } = loadCatalogs(true);
-  for (const html of ["popup.html", "options.html", "warning.html"]) {
+  for (const html of ["popup.html", "options.html", "warning.html", "dashboard.html"]) {
     for (const match of read(html).matchAll(/data-i18n(?:-label)?="([^"]+)"/g)) {
       for (const language of supported) {
         assert.notEqual(NetwardenI18n.t(language, match[1]), match[1], language + "." + match[1]);
@@ -135,4 +135,67 @@ test("import statistics name each count in every supported language", () => {
     assert.match(text, /11.*22.*33.*44/);
     assert.doesNotMatch(text, /[{}]/);
   }
+});
+
+function auditFixture() {
+  const snapshot = {
+    schema: 1, scope: "local-configuration", capturedAt: 1800000000000, enabled: true, mode: "listed",
+    protections: {blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
+      blockWebSockets: false, restrictBaseUri: false, protectDomains: false, guardPasswordDestination: false,
+      restrictScriptSources: false},
+    counts: {allowlist: 0, blocklist: 1, pausedSites: 3, protectedDomains: 0, scriptProfiles: 0},
+    lists: {total: 1, categories: 1, files: 0, snapshots: 0, rules: 8, capacity: 4978, domains: 10000,
+      urls: 5, exclusions: null, skipped: 2,
+      https: {windowMs: 7200000, total: 1, recent: 1, failed: 0, overdue: 0, unknown: 0, rules: 8, recentRules: 8}},
+    sample: {expected: 3, found: 2}
+  };
+  const ctx = loadCatalogs(true);
+  ctx.TextEncoder = TextEncoder;
+  for (const file of ["audit.js", "audit-pdf.js"]) vm.runInContext(read(file), ctx, {filename: file});
+  return {ctx, snapshot};
+}
+
+test("dashboard export rejects extra data at every level and impossible sample sizes", () => {
+  const {ctx, snapshot} = auditFixture();
+  const valid = ctx.NetwardenAudit.validSnapshot;
+  assert.ok(valid(snapshot));
+  for (const section of [snapshot, snapshot.protections, snapshot.counts, snapshot.sample, snapshot.lists, snapshot.lists.https]) {
+    section.url = "https://private.example/token";
+    assert.equal(valid(snapshot), false);
+    delete section.url;
+  }
+  for (const found of [-1, 0.5, 4, "3"]) assert.equal(valid({...snapshot, sample: {expected: 3, found}}), false);
+  assert.equal(valid({...snapshot, enabled: false}), false);
+  snapshot.lists.https.recentRules++;
+  assert.equal(valid(snapshot), false);
+});
+
+test("each audit stage has a static two-page PDF in every language and identifies the paired JSON", () => {
+  const {ctx, snapshot} = auditFixture();
+  const data = {version: JSON.parse(read("manifest.json")).version, ...snapshot};
+  const hash = require("node:crypto").createHash("sha256").update(JSON.stringify(data, null, 2)).digest("hex");
+  for (const lang of supported) {
+    const t = key => ctx.NetwardenI18n.t(lang, key);
+    const refs = ctx.NetwardenAudit.references(t);
+    assert.ok(refs[0].iso.includes(t("auditAnnex") + " A · A.8.23"));
+    assert.match(refs[1].nis, /21\(2\)\(e\).*6\.3/);
+    for (const stage of ["initial", "surveillance", "renewal"]) {
+      const pdf = Buffer.from(ctx.NetwardenPdf.create({data, stage, hash, t, lang})).toString("ascii");
+      assert.match(pdf, /^%PDF-1\.4/);
+      assert.equal(pdf.match(/\/Type \/Page\b/g).length, 2);
+      assert.equal(pdf.split(Buffer.from(hash).toString("hex")).length, 3);
+      assert.doesNotMatch(pdf, /\/(?:JavaScript|OpenAction|Launch|URI|EmbeddedFile)\b/);
+      assert.ok(pdf.endsWith("%%EOF\n"));
+    }
+  }
+});
+
+test("KPI collection stays independent from browser history and the automatic block cache", () => {
+  const manifest = JSON.parse(read("manifest.json"));
+  for (const group of ["permissions", "optional_permissions"]) assert.ok(!manifest[group]?.includes("history"));
+  const worker = read("background.js");
+  const report = worker.slice(worker.indexOf("function dashboardSnapshot("), worker.indexOf("chrome.runtime.onMessage.addListener", worker.indexOf("function dashboardSnapshot(")));
+  assert.match(report, /getDynamicRules/);
+  assert.doesNotMatch(report + read("dashboard.js") + read("audit.js") + read("audit-pdf.js"),
+    /\b(?:automaticBlocks|history|fetch|XMLHttpRequest)\b/);
 });

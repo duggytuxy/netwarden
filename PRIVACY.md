@@ -1,6 +1,16 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.1.21 for Chrome and Chromium and 0.1.18 through 0.1.21 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.2.0 for Chrome and Chromium and 0.1.18 through 0.2.0 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+
+## Protection dashboard in 0.2.0
+
+**The dashboard never queries browser history.** Neither browser package requests the `history` permission. Measurements do not use open-tab addresses, page content, per-tab activity counters, the local automatic blocklist or warning records. The dashboard is restricted to regular windows.
+
+When you open or refresh it, the background script reads the profile's settings and list metadata. If protection is on, it can also ask the browser for up to three imported rules. The rules can contain destinations and exclusions. These stay in the background context. The dashboard receives only counts, settings flags, the mode, display preferences and the capture time. It does not record a timeline, contact a reporting service or change the list update schedule.
+
+**Exports are optional and local.** The JSON contains the snapshot, its schema and the installed extension version. The PDF includes the measurements, audit type, reference notes and a SHA-256 digest of that JSON. Neither contains names of sites, lists, files, users or devices, subscription addresses, tokens or rule contents. The timestamp, settings and counts can still reveal details of a deployment. Check both files before sharing. They remain where you save them until you delete them, even after uninstalling NETwarden. A managed deployment should define who can access reports, why and for how long.
+
+These limits apply to the metrics. The filtering engine still needs the checks described below. An optional [category subscription](docs/user-guide.md#block-by-category) makes a separate request to the list provider when enabled and during updates.
 
 ## What the extension reads
 
@@ -37,7 +47,7 @@ If you import a list from an HTTPS address, your browser requests that address o
 
 On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The exact bundled preset URLs and local file imports work without this permission.
 
-The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset downloads from adguardteam.github.io. The optional oisd big preset downloads from big.oisd.nl and StevenBlack Unified Hosts downloads from raw.githubusercontent.com. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
+The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset downloads from adguardteam.github.io. The optional oisd big preset downloads from big.oisd.nl. StevenBlack Unified Hosts and the three optional category lists download from raw.githubusercontent.com. Turning on a category switch starts a subscription immediately. GitHub receives the category in the requested file path. NETwarden checks domains locally without sending the sites you visit to the list provider. For a custom URL, the recipient is the host you choose. To stop further scheduled checks for a source, remove it from Imported filter lists. The built-in rules and local file imports work without a list provider. If you follow the GitHub or PayPal link in settings, that service handles your visit under its own privacy policy.
 
 ## Backups and removal
 

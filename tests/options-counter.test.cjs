@@ -205,12 +205,19 @@ test("private options allow saved copies and removal while blocking subscription
   find("list-file").files = [{name: "copy.txt"}];
   const calls = [];
   const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
-    NetwardenListSources: {presets: {}, fetchUpdate() { calls.push("https"); }, async readFile() { return "blocked.test"; }},
+    NetwardenListSources: {presets: {}, categories: {gambling: "https://list.test/hosts"},
+      fetchUpdate() { calls.push("https"); }, async readFile() { return "blocked.test"; }},
     showOpenFilePicker() { calls.push("handle"); }});
   for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "options-lists.js"]) load(ctx, script);
   await turn();
   assert.deepEqual(source.options.filter(option => !option.disabled).map(option => option.value), ["file"]);
   assert.equal(find("private-lists-help").hidden, false);
+  const category = find("category-gambling");
+  assert.equal(category.disabled, true);
+  category.checked = true;
+  await category.listeners.change();
+  assert.equal(category.checked, false);
+  assert.deepEqual(calls, []);
   assert.equal(find("choose-copy").hidden, true);
   const actions = find("imported-lists").children[0].children[1].children;
   assert.equal(actions.length, 1);
@@ -219,6 +226,7 @@ test("private options allow saved copies and removal while blocking subscription
     await turn();
   };
   source.value = "url";
+  find("list-url").value = "https://list.test/private";
   await submit();
   assert.match(find("import-status").textContent, /regular window/);
   source.value = "file";
