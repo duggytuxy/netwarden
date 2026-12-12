@@ -26,10 +26,38 @@ test("backups preserve each opt-in and write the earliest compatible format", as
         assert.equal(header.version, restrictBaseUri ? 4 : blockUnsafePasswords || blockWebSockets ? 3 : 2);
         assert.equal(Object.hasOwn(header.settings, "blockWebSockets"), header.version >= 3);
         assert.equal(Object.hasOwn(header.settings, "restrictBaseUri"), header.version === 4);
+        assert.equal(Object.hasOwn(header.settings, "pausedSites"), false);
         assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings), expected);
       }
     }
   }
+});
+
+test("only saved site pauses require version five and all three full hostname lists round-trip", async () => {
+  const hosts = prefix => Array.from({length: 256}, (_, i) => prefix + i + ".example");
+  for (const extra of [{}, {allowlist: hosts("allow"), blocklist: hosts("block"), restrictBaseUri: true,
+    blockWebSockets: true, blockUnsafePasswords: true}]) {
+    const expected = {...settings, enabled: true, pausedSites: hosts("paused"), ...extra};
+    const file = await backup.create(expected, [{summary}], async () => rules);
+    const header = JSON.parse((await file.text()).split("\n")[0]);
+    assert.equal(header.version, 5);
+    assert.deepEqual(header.settings, expected);
+    const restored = await backup.decode(file, capacity);
+    assert.deepEqual(structuredClone(restored.settings), expected);
+    assert.deepEqual(structuredClone(restored.sources[0].entry.summary), summary);
+  }
+});
+
+test("version five requires an exact schema and a nonempty canonical set of paused sites", async () => {
+  const file = await backup.create({...settings, pausedSites: ["pause.example"]}, [], async () => []);
+  const header = JSON.parse(await file.text());
+  const {pausedSites, ...previous} = header.settings;
+  for (const invalid of [
+    {...header, version: 4}, {...header, version: 6}, {...header, settings: previous},
+    {...header, settings: {...header.settings, extra: true}},
+    ...[null, "site.test", [], ["*.example"], ["site.example."], [...pausedSites, ...pausedSites],
+      Array.from({length: 257}, (_, i) => i + ".example")].map(sites => ({...header, settings: {...previous, pausedSites: sites}}))
+  ]) await assert.rejects(backup.decode(new Blob([JSON.stringify(invalid)]), capacity), /invalidBackup/);
 });
 
 test("settings backup schemas reject unknown, missing and mistyped protection preferences", async () => {
@@ -70,7 +98,9 @@ test("legacy backups restore snapshots and untrusted descriptors cannot specify 
   const [head, source] = (await blob.text()).trim().split("\n").map(row => JSON.parse(row));
   const encode = (header, row) => new Blob([JSON.stringify(header), "\n", JSON.stringify(row), "\n"]);
   const {subscription, ...old} = source;
-  assert.equal((await backup.decode(encode({...head, version:1}, old), capacity)).sources[0].entry.source, undefined);
+  const legacy = await backup.decode(encode({...head, version:1}, old), capacity);
+  assert.equal(legacy.sources[0].entry.source, undefined);
+  assert.deepEqual(structuredClone(legacy.settings.pausedSites), []);
   for (const invalid of [
     {type:"file", filename:"../../rules.txt"}, {type:"file", filename:"rules.txt", handle:"grant"},
     {type:"https", url:"file:///rules.txt"}, {type:"https", url:"https://user:pass@lists.example/file"},

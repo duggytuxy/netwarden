@@ -20,20 +20,40 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
     hit.host === "first-load.example" && hit.path === path).length, plainRequests];
   const documents = () => Promise.all(tabs.map(tab => tab.evaluate("performance.timeOrigin")));
 
-  async function toggle(tab, enable) {
+  const tracker = new URL("https://script.hotjar.com/preset-probe/toolbar-reload");
+  const deliveries = () => site.hits.filter(hit => hit.host === tracker.host && hit.path === tracker.pathname).length;
+  async function checkTracker(allowedOnHttps, allowedOnHttp) {
+    for (const [index, allowed] of [allowedOnHttps, allowedOnHttp].entries()) {
+      const before = deliveries();
+      const reached = await tabs[index].evaluate(
+        "fetch(" + JSON.stringify(tracker.href) + ", {cache:'no-store'}).then(r => r.ok, () => false)");
+      assert.equal(reached, allowed, "tracker fetch in tab " + index);
+      assert.equal(deliveries() - before, Number(allowed), "tracker receipts for tab " + index);
+    }
+  }
+
+  async function reloaded(tab, previous) {
+    await until("a new, fully reloaded document", () => tab.evaluate(
+      "performance.timeOrigin !== " + previous + " && document.readyState === 'complete' && " +
+      "performance.getEntriesByType('navigation')[0]?.type === 'reload'"));
+  }
+
+  async function toggle(tab, control, enabled, pausedSites = []) {
     await tab.call("Page.bringToFront");
     const existing = new Set((await targets()).map(target => target.targetId));
     await driver.evaluate("chrome.action.openPopup()");
     const entry = await until("the new toolbar popup", async () => (await targets()).find(target =>
       !existing.has(target.targetId) && target.url === extensionUrl + "/popup.html"));
     const panel = await browser.page(entry.targetId);
-    const control = enable ? "#enable" : "#disable";
     try {
-      await until("toolbar control ready", () => panel.evaluate(
-        "document.querySelector(" + JSON.stringify(control) + ")?.disabled === false"));
+      await until("toolbar control ready " + control, () => panel.evaluate(
+        "!!document.querySelector(" + JSON.stringify(control + ":enabled") + ")?.getClientRects().length"));
+      if (tab === tabs[2]) assert.ok(await panel.evaluate("document.getElementById('primary-actions').hidden"));
       await panel.click(control);
-      await until("toolbar saved protection state", () => driver.evaluate(
-        "chrome.runtime.sendMessage({type:'getSettings'}).then(r => r.settings.enabled === " + enable + ")"));
+      await until("toolbar saved protection state for " + control, async () => {
+        const {settings} = await driver.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
+        return settings.enabled === enabled && JSON.stringify(settings.pausedSites) === JSON.stringify(pausedSites);
+      });
     } finally {
       if ((await targets()).some(target => target.targetId === entry.targetId)) {
         await panel.evaluate("window.close()");
@@ -51,31 +71,80 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
     }
     const initial = await documents();
     assert.deepEqual(requests(), [1, 1]);
-    await toggle(tabs[0], false);
-    await until("reloaded HTTPS document", () => tabs[0].evaluate(
-      "performance.getEntriesByType('navigation')[0]?.type === 'reload' && document.readyState === 'complete'"));
+    await checkTracker(false, false);
+    await toggle(tabs[0], "#global-toggle", false);
+    await reloaded(tabs[0], initial[0]);
     const afterHttps = await documents();
     assert.notEqual(afterHttps[0], initial[0]);
     assert.deepEqual(afterHttps.slice(1), initial.slice(1));
     assert.deepEqual(requests(), [2, 1]);
 
-    await toggle(tabs[1], true);
-    await until("reloaded HTTP document", () => tabs[1].evaluate(
-      "performance.getEntriesByType('navigation')[0]?.type === 'reload' && document.readyState === 'complete'"));
+    // Prove both origins can reach the same local resource without filtering.
+    await checkTracker(true, true);
+    await toggle(tabs[1], "#global-toggle", true);
+    await reloaded(tabs[1], initial[1]);
     const afterHttp = await documents();
     assert.notEqual(afterHttp[1], initial[1]);
     assert.deepEqual([afterHttp[0], afterHttp[2]], [afterHttps[0], initial[2]]);
     assert.deepEqual(requests(), [2, 2]);
 
-    await toggle(tabs[2], false);
+    await toggle(tabs[2], "#global-toggle", false);
+    await toggle(tabs[2], "#global-toggle", true);
+    await set({ enabled: false });
     await tabs[0].call("Page.bringToFront");
     await set({ enabled: true });
     assert.deepEqual(await documents(), afterHttp);
     assert.deepEqual(requests(), [2, 2]);
+    await checkTracker(false, false);
+
+    // Keep both documents open throughout the site pause, reload and resume.
+    await toggle(tabs[0], "#disable", true, [new URL(secureUrl).hostname]);
+    await reloaded(tabs[0], afterHttp[0]);
+    const paused = await documents();
+    assert.deepEqual(paused.slice(1), afterHttp.slice(1));
+    assert.deepEqual(requests(), [3, 2]);
+    await checkTracker(true, false);
+
+    const options = await open(extensionUrl + "/options.html");
+    try {
+      await until("paused site shown separately from destination exceptions", () => options.evaluate(
+        "!!document.querySelector('#pausedSites')?.getClientRects().length && " +
+        "document.querySelector('#pausedSites').value === 'first-load.example' && !document.querySelector('#allowlist').value"));
+      await options.evaluate(`const change = (id, value) => {
+        const input = document.getElementById(id);
+        input.value = value;
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+      };
+      change("pausedSites", "stale.example");
+      change("blocklist", "draft.example");`);
+      await set({pausedSites: ["first-load.example", "new.example"]});
+      await options.click("#save");
+      await until("fresh pauses and unsaved blocklist after a conflicting edit", () => options.evaluate(
+        "document.querySelector('#pausedSites').value.split('\\n').includes('new.example') && " +
+        "document.querySelector('#blocklist').value === 'draft.example' && !document.querySelector('#save').disabled"));
+      await set({pausedSites: ["first-load.example"], allowlist: ["first-load.example"]});
+    } finally {
+      await options.close();
+    }
+
+    await tabs[0].call("Page.reload");
+    await reloaded(tabs[0], paused[0]);
+    const persisted = await documents();
+    assert.deepEqual(persisted.slice(1), afterHttp.slice(1));
+    assert.deepEqual(requests(), [4, 2]);
+    await checkTracker(true, false);
+
+    await toggle(tabs[0], "#enable", true);
+    await reloaded(tabs[0], persisted[0]);
+    assert.deepEqual((await documents()).slice(1), afterHttp.slice(1));
+    assert.deepEqual(requests(), [5, 2]);
+    await checkTracker(false, false);
+    const {settings} = await driver.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
+    assert.deepEqual(settings.allowlist, ["first-load.example"]);
   } finally {
     for (const tab of tabs) await tab.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
-    await set({ enabled: true });
+    await set({ enabled: true, pausedSites: [], allowlist: [] });
   }
 }

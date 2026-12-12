@@ -13,7 +13,8 @@ body:
     id: environment
     attributes:
       label: Extension, browser and operating system
-      placeholder: NETwarden 0.1.19, Chromium 158, Fedora 45
+      description: For Firefox for Android, give the Firefox and Android versions and specify emulator or physical device. Omit serial numbers.
+      placeholder: NETwarden 0.1.20, Chromium 158, Fedora 45
     validations:
       required: true
   - type: dropdown
@@ -23,7 +24,8 @@ body:
       options:
         - Chrome Web Store
         - Firefox Add-ons
-        - Temporary Firefox add-on
+        - Temporary desktop Firefox add-on
+        - Temporary Firefox for Android add-on with web-ext
         - Chromium release ZIP loaded unpacked
         - Signed Chromium CRX
         - From a source checkout
@@ -32,7 +34,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Include the filter mode, relevant switches and the smallest sequence that shows the issue.
+      description: Include the filter mode, whether this site is paused, relevant switches and the smallest sequence that shows the issue.
       placeholder: |
         1. Enable the firewall and choose Blocklist only.
         2. Open a test page containing ...

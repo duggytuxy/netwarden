@@ -113,11 +113,16 @@ def firefox_archive(files, entries, manifest):
         raise SystemExit("The background script list contains a missing module.")
     manifest["background"] = {"scripts": [*FIREFOX_SCRIPTS, *modules, worker]}
     del manifest["minimum_chrome_version"]
-    manifest["browser_specific_settings"] = {"gecko": {
-        "id": "netwarden@data-shield.eu",
-        "strict_min_version": "153.0",
-        "data_collection_permissions": {"required": ["none"], "optional": ["authenticationInfo"]},
-    }}
+    # Both Firefox targets use document IDs to bind actions to the original page.
+    minimum_gecko = "153.0"
+    manifest["browser_specific_settings"] = {
+        "gecko": {
+            "id": "netwarden@data-shield.eu",
+            "strict_min_version": minimum_gecko,
+            "data_collection_permissions": {"required": ["none"], "optional": ["authenticationInfo"]},
+        },
+        "gecko_android": {"strict_min_version": minimum_gecko},
+    }
     for group in manifest["content_scripts"]:
         if group.get("world", "ISOLATED") == "ISOLATED" and group.get("js"):
             group["js"].insert(0, FIREFOX_SCRIPTS[0])
@@ -190,7 +195,7 @@ def package(destination, files, entries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", help="Build from a specific Git tree instead of local tracked inputs.")
-    parser.add_argument("--firefox", action="store_true", help="Build the desktop Firefox package for AMO.")
+    parser.add_argument("--firefox", action="store_true", help="Build the Firefox package for desktop and Android for AMO.")
     args = parser.parse_args()
     entries = inventory(args.revision or os.environ.get("GITHUB_SHA"), firefox=args.firefox)
     extension, artwork = archives(entries)

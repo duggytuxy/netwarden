@@ -148,6 +148,12 @@
                 <label for="allowlist" class="field-label"><span class="rule-mark allow" aria-hidden="true">+</span><span data-i18n="allowlist">Allowed domains</span></label>
                 <textarea id="allowlist" name="allowlist" rows="4" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="docs.example.org" aria-describedby="rules-help allowlist-error"></textarea>
                 <p id="allowlist-error" class="field-error" aria-live="polite"></p>
+                <div id="paused-sites-panel" hidden>
+                  <label for="pausedSites" class="field-label" data-i18n="pausedSites">Allowed sites on pause</label>
+                  <p class="section-help" id="paused-help" data-i18n="pausedHelp">Protection pauses on these sites and their subdomains. Manual blocks still apply. Remove a site and reload it to resume protection.</p>
+                  <textarea id="pausedSites" name="pausedSites" rows="2" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="paused-help pausedSites-error"></textarea>
+                  <p id="pausedSites-error" class="field-error" aria-live="polite"></p>
+                </div>
               </div>
               <div>
                 <label for="blocklist" class="field-label"><span class="rule-mark deny" aria-hidden="true">×</span><span data-i18n="blocklist">Blocked domains</span></label>

@@ -13,7 +13,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.18.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.19.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -169,7 +169,7 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     const updated = await launch(profile, currentFile, current, true);
     assert.equal(updated.id, old.id);
     assert.deepEqual((await updated.send({type: "getSettings"})).settings, {
-      blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false, ...saved
+      blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false, pausedSites: [], ...saved
     });
     assert.deepEqual((await updated.send({type: "getLists"})).lists, lists);
     assert.deepEqual((await updated.send({type: "getAutoBlocks"})).entries, recorded);

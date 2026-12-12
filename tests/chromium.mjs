@@ -360,8 +360,26 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
-    await t.test("toolbar changes reload only the selected HTTP or HTTPS tab", () =>
+    await t.test("toolbar pauses stay on the selected site and reload only the active web tab", () =>
       testToolbarReload(browser, popup, open, targets, extensionUrl, set, site));
+
+    await t.test("a protected page cannot navigate to a paused host in either restrictive mode", async () => {
+      const url = "https://first-load.example/paused-navigation";
+      try {
+        for (const mode of ["external", "all"]) {
+          await set({mode, pausedSites: ["first-load.example"]});
+          const tab = await open(other + "/paused-origin");
+          try {
+            await until("protected navigation source", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+            await expectBlockedNavigation(url, () => tab.evaluate("location.assign(" + JSON.stringify(url) + ")"), tab);
+          } finally {
+            await tab.close();
+          }
+        }
+      } finally {
+        await set({mode: "listed", pausedSites: []});
+      }
+    });
 
     await t.test("programmatic web links keep their native click behavior and network filtering", async () => {
       await set({enabled: true, mode: "listed", blocklist: ["destination.test"]});
@@ -1087,6 +1105,52 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await until("allowlisted loopback fixture", reached);
       }
       await set({allowlist: []});
+    });
+
+    await t.test("popup, options and warning fit narrow touch screens and landscape with a mouse", async () => {
+      // Use a real blocked navigation so that both warning actions and rule evidence are present.
+      const warning = await open("https://first-load.example/touch-layout");
+      try {
+        await until("touch fixture loaded", () => warning.evaluate("document.title === 'Local inbox fixture'"));
+        const denied = await warning.call("Page.navigate", {url: "https://" + embeddedFixture + "/touch-layout"});
+        assert.equal(denied.errorText, "net::ERR_BLOCKED_BY_CLIENT");
+        await until("touch warning ready", () => warning.evaluate(
+          "document.querySelector('.warning-rule')?.checkVisibility() && document.querySelector('#warning-continue')?.checkVisibility()"));
+        for (const [tab, name, required] of [
+          [popup, "popup", ["#open-settings", "#enable", "#disable"]],
+          [options, "options", ["#save", "#language", ".protection-option", "#import-list", "#restore-backup"]],
+          [warning, "warning", ["#warning-host", ".warning-rule", "#warning-back", "#warning-continue"]]
+        ]) {
+          try {
+            for (const [width, height, touch] of [[320, 740, true], [360, 740, true], [412, 740, true], [640, 300, false]]) {
+              const label = name + " at " + width + "x" + height;
+              await tab.call("Emulation.setTouchEmulationEnabled", {enabled: touch});
+              await tab.call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: true});
+              await until(label, () => tab.evaluate("document.documentElement.clientWidth === " + width +
+                " && matchMedia('(pointer: coarse)').matches === " + touch));
+              const result = await tab.evaluate(`(() => {
+                const controls = 'button, a[href], select, textarea, input[type=url], .choice, .check-option, .protection-option';
+                const invalid = Array.from(document.querySelectorAll(controls)).filter(node => {
+                  if (!node.checkVisibility()) return false;
+                  const box = node.getBoundingClientRect();
+                  return box.width < 44 || box.height < 44 || box.left < 0 || box.right > document.documentElement.clientWidth;
+                }).map(node => node.id || node.className || node.tagName);
+                return {
+                  hidden: ${JSON.stringify(required)}.filter(selector => !document.querySelector(selector)?.checkVisibility()),
+                  overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+                  invalid
+                };
+              })()`);
+              assert.deepEqual(result, {hidden: [], overflow: false, invalid: []}, label);
+            }
+          } finally {
+            await tab.call("Emulation.clearDeviceMetricsOverride");
+            await tab.call("Emulation.setTouchEmulationEnabled", {enabled: false});
+          }
+        }
+      } finally {
+        await warning.close();
+      }
     });
 
     await t.test("site-specific ad slots collapse while adjacent content and players stay visible", () => testSiteCosmetics(open, set));

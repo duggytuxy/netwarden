@@ -9,6 +9,22 @@ const test = require("node:test");
 
 const project = path.resolve(__dirname, "..");
 
+test("the release documentation and installation examples match the extension manifest", () => {
+  const read = file => fs.readFileSync(path.join(project, file), "utf8");
+  const {version} = JSON.parse(read("extension/manifest.json"));
+  const packages = [".zip", ".crx", "-firefox.zip"].map(suffix => "netwarden-" + version + suffix);
+  for (const file of ["README.md", "CONTRIBUTING.md", "docs/development.md", "docs/verify-releases.md"]) {
+    const text = read(file);
+    for (const name of packages) assert.ok(text.includes(name), file + " should reference " + name);
+  }
+  for (const file of ["docs/user-guide.md", ".github/ISSUE_TEMPLATE/bug_report.yml"]) {
+    assert.ok(read(file).includes("NETwarden " + version), file + " should reference NETwarden " + version);
+  }
+  assert.ok(read("README.md").includes('"external_version": "' + version + '"'));
+  assert.ok(read("PRIVACY.md").includes("through " + version + " for Chrome"));
+  assert.ok(read("PRIVACY.md").includes("through " + version + " for desktop Firefox"));
+});
+
 function fixture(t, firefox = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "netwarden-packaging-"));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
@@ -83,6 +99,8 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.equal(read("browser-api.js"), "// Firefox adapter fixture\n");
   assert.equal(manifest.minimum_chrome_version, undefined);
   assert.equal(manifest.browser_specific_settings.gecko.id, "netwarden@data-shield.eu");
+  assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, "153.0");
+  assert.deepEqual(manifest.browser_specific_settings.gecko_android, {strict_min_version: "153.0"});
   assert.deepEqual(manifest.browser_specific_settings.gecko.data_collection_permissions,
     {required: ["none"], optional: ["authenticationInfo"]});
   assert.deepEqual(manifest.permissions, f.manifest.permissions);

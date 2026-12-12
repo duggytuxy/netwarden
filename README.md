@@ -9,7 +9,7 @@
 [![Plumber pipeline on main](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/plumber.yml?query=branch%3Amain)
 [![CI on main](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/duggytuxy/netwarden/actions/workflows/ci.yml?query=branch%3Amain)
 
-NETwarden is an open-source mini firewall for desktop Chrome, Chromium and Firefox. The Chromium build supports Windows, Linux and macOS. It uses Manifest V3 to stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. [Interface languages](#interface-languages)
+NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and Firefox on desktop and Android. The Chromium build supports Windows, Linux and macOS. It uses Manifest V3 to stop an external link before you leave your inbox, block known advertising and tracking requests, and reclaim space occupied by recognizable ads. Rules run locally. [Interface languages](#interface-languages)
 
 <p>
   <a href="https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm"><img src="branding/chrome-web-store.png" alt="Install NETwarden from the Chrome Web Store" height="46"></a>
@@ -20,14 +20,15 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-**NETwarden 0.1.19** brings the Firefox and Chromium packages together in one release. Each build uses its browser’s own APIs to check links and password forms inside web components and to manage the toolbar counter. This resolves three Firefox validation warnings without adding permissions. [Release notes and downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.19)
+**NETwarden 0.1.20 adds site pauses and Firefox for Android support.** Pause one website from the extension popup while keeping other sites protected. The popup identifies the affected hostname, and settings show your saved pauses under **Allowed domains**. Upgrading keeps your existing settings and adds no browser permissions. [How site pauses work](docs/user-guide.md#pause-one-site) · [Chrome and Firefox downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.20)
 
 ## Features at a glance
 
 | Feature | What you can do with NETwarden |
 | --- | --- |
-| **Browser and platform support** | Use Chrome or Chromium 119 or later, or the desktop Firefox build for Firefox 153 or later. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
-| **WatchCat toolbar** | Enable or disable protection, see the active filter mode and this tab's block count, or open settings. Switching protection reloads the current accessible HTTP or HTTPS page once the setting is saved. Protection starts off. The popup and settings show the installed version. |
+| **Browser and platform support** | Use Chrome or Chromium 119 or later on desktop, or Firefox 153 or later on desktop or Android. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
+| **WatchCat popup** | See the current hostname, filter mode, tab block count and installed version. Open settings or use **Turn off everywhere** for a global pause. Protection starts off. |
+| **Site pauses** | Select **Disable** on an accessible web page to pause that hostname and its subdomains. Only the selected tab reloads. Other sites stay protected and manual blocks still apply. Use **Enable** to resume or manage up to 256 entries under **Allowed sites on pause**. |
 | **Three navigation modes** | Choose **Blocklist only** (the default on a fresh installation) to read an article and follow its sources with your rules active, **External links** to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. Updates keep your existing mode. |
 | **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. Page-generated events that do not navigate receive no filtering verdict. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, the browser also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
 | **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over automatic rules and the navigation mode. Blocked domains and matching imported rules also apply to direct address-bar visits. Enabled manual, imported and built-in network rules protect the first requests from restored tabs after a browser restart. |
@@ -51,14 +52,14 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 | **Filter sources and presets** | Choose from five optional subscriptions, import a text file or subscribe to your own HTTPS source. Chromium can also link a local file for automatic updates. Firefox asks for additional permission before downloading a custom HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within the browser's available rule budget. Unsupported rules are counted as skipped. |
 | **List updates and status** | NETwarden checks subscriptions about hourly, even with filtering off. Chromium also checks linked files. On Firefox, reselect a local file to refresh it. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and source removal. |
-| **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is disabled. |
+| **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is turned off globally. |
 | **Automatic blocklist** | On Chromium, inspect up to 5,000 automatically blocked hostnames with the reason and expiry. Entries expire 24 hours after their first block. Browse or clear the cache in settings. Private browsing is excluded from this history. |
-| **Backup and restore** | Export preferences, manual domains, imported rules and subscription addresses to a `.netwarden` file. In 0.1.16, restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. Backups with site pauses require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | On installation or update, NETwarden restores its link guard without reloading accessible pages, so an unsent draft and its selection stay in place. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
 | **Resource use** | Chromium applies network rules while the Manifest V3 background worker sleeps. In three paired runs with NETwarden 0.1.9 on Linux with Chromium 158, one tab and 224,076 domain entries, median extra browser memory (PSS) was **24.6 MiB at idle**. Loading ten local pages with ten images each added **17 ms of CPU time per page** and **60.7 MiB of PSS** just after the last load. |
-| **Installation and release verification** | For Chromium, use the Chrome Web Store, the unpacked ZIP, or the signed CRX on supported Linux installations. The GitHub release provides SHA-256 checksums and OpenPGP signatures for its downloads. The Firefox edition uses a separate package. The source is available under the MIT License. [Desktop Firefox](#desktop-firefox) · [Verify releases](docs/verify-releases.md) |
+| **Installation and release verification** | For Chromium, use the Chrome Web Store, the unpacked ZIP, or the signed CRX on supported Linux installations. The GitHub release provides SHA-256 checksums and OpenPGP signatures for its downloads. Desktop and Android share one Firefox package in the same GitHub release. The source is available under the MIT License. [Desktop Firefox](#desktop-firefox) · [Firefox for Android](#firefox-for-android) · [Verify releases](docs/verify-releases.md) |
 
 ## Filter lists and sources
 
@@ -101,13 +102,19 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Desktop Firefox
 
-Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [NETwarden 0.1.19 test ZIP for Firefox](https://github.com/duggytuxy/netwarden/releases/download/v0.1.19/netwarden-0.1.19-firefox.zip)
+Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test the Firefox ZIP locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.1.20-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+
+## Firefox for Android
+
+Use Firefox for Android 153 or later. Check [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/netwarden/) for the latest Mozilla-signed version available on Android. Desktop and Android share the same Firefox ZIP, add-on ID and permissions. The GitHub ZIP is for development and temporary testing.
+
+On an Android 14 emulator with Firefox 158.0.2, a site pause let a test request through on one site while it remained blocked in another tab. The same test also confirmed local list import and backup restoration. [Test the Android build](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.19 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.19/netwarden-0.1.19.zip).
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.1.20.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -116,24 +123,24 @@ The Firefox edition uses the same link rules, offline filter lists and eight int
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.19 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.19/netwarden-0.1.19.crx). Move it to a permanent folder and note its absolute path.
+1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
+3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. The example uses 0.1.20. Replace both the path and the version with those of the signed CRX you downloaded.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.19.crx",
-     "external_version": "0.1.19"
+     "external_crx": "/absolute/path/to/netwarden-0.1.20.crx",
+     "external_version": "0.1.20"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.19** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that NETwarden shows the version you installed. Pin WatchCat from the Extensions menu.
 
 ## Usage
 
-On a fresh installation, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat in the toolbar and select **Enable**. Ordinary links open while your blocklists and enabled protections apply. Updates retain your current mode and protection state, including **External links** if you kept the previous default.
+On a fresh installation, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat on a web page and select **Turn on globally**. Ordinary links open while your blocklists and enabled protections apply. Updates retain your current mode and protection state, including **External links** if you kept the previous default.
 
-To block links from your inbox to other websites, open the gear, choose **External links** and select **Save changes**. To pause filtering, open WatchCat and select **Disable**. Your preferences and imported lists are kept. [Filter modes and examples](docs/user-guide.md#choose-what-to-block)
+To block links from your inbox to other websites, open the gear, choose **External links** and select **Save changes**. To pause only the displayed site and its subdomains, select **Disable**. Select **Enable** on that site to remove the pause. **Turn off everywhere** suspends protection across all sites. Your preferences and imported lists are kept. [Filter modes and examples](docs/user-guide.md#choose-what-to-block)
 
 ## Support NETwarden
 

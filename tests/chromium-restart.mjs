@@ -53,7 +53,7 @@ test("the first document restored after a full restart observes durable policy, 
       ...(packed ? [] : ["--disable-default-apps", "--load-extension=" + extension, "--disable-extensions-except=" + extension]),
       ...tabs]);
     const optionsUrl = "chrome-extension://" + id + "/options.html";
-    async function configure(enabled, page) {
+    async function configure(enabled, page, paused = false) {
       const {targetId} = await browser.send("Target.createTarget", {url: optionsUrl});
       const options = await browser.page(targetId);
       await until("options ready", () => options.evaluate("!!globalThis.chrome?.runtime?.id"));
@@ -61,7 +61,7 @@ test("the first document restored after a full restart observes durable policy, 
         const result = await options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(message) + ")");
         assert.equal(result?.ok, true, result?.error);
       };
-      if (enabled) {
+      if (enabled && !paused) {
         await send({type: "importList", name: "Restart fixture", text: "imported.test"});
         await t.test("the packaged legacy ad rules block only the expected loopback resource while enabled", async () => {
           const ruleset = "legacy_ad_routes";
@@ -89,8 +89,9 @@ test("the first document restored after a full restart observes durable policy, 
         });
       }
       await send({type: "updateSettings", patch: {enabled, mode: "listed", blocklist: ["manual.test"],
-        allowlist: ["trusted.imported.test"], blockResources: true}});
+        allowlist: ["trusted.imported.test"], pausedSites: paused ? ["restore.test"] : [], blockResources: true}});
       const durable = await options.evaluate("chrome.declarativeNetRequest.getDynamicRules().then(r=>r.map(x=>x.id))");
+      assert.equal(durable.includes(5), paused);
       if (enabled) assert.ok(durable.includes(3) && durable.includes(50) && durable.some(ruleId => ruleId >= 100));
       else assert.deepEqual(durable, []);
       await options.close();
@@ -110,21 +111,23 @@ test("the first document restored after a full restart observes durable policy, 
     const firstPage = await waitForRestoredDocument();
     assert.deepEqual([...hits].sort(), hosts.slice(1).sort());
     // The local CRX provider can finish installing after the first page loads.
-    // Wait here while setting up the profile, before either measured restart.
+    // Wait here while setting up the profile, before the measured restarts.
     await until("initial extension installation", async () =>
       (await browser.send("Target.getTargets")).targetInfos.some(target =>
         target.type === "service_worker" && target.url === "chrome-extension://" + id + "/background.js"), 40000);
     await configure(true, firstPage);
-    for (const enabled of [true, false]) {
+    for (const scope of ["protected", "paused", "off"]) {
       await browser.close();
       phase = randomUUID();
       hits.clear();
       // Do not open an extension page or wait for the worker before collecting these requests.
       browser = launch("--restore-last-session");
       await waitForRestoredDocument();
-      assert.deepEqual([...hits].sort(),
-        enabled ? ["trusted.imported.test"] : hosts.slice(1).sort());
-      if (enabled) await configure(false);
+      const expected = scope === "protected" ? ["trusted.imported.test"] :
+        scope === "paused" ? hosts.slice(2) : hosts.slice(1);
+      assert.deepEqual([...hits].sort(), expected.sort(), scope);
+      if (scope === "protected") await configure(true, undefined, true);
+      if (scope === "paused") await configure(false);
     }
   } finally {
     await browser?.close();

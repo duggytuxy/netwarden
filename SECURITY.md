@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-NETwarden [0.1.19](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.19) is the supported release for Chrome, Chromium and desktop Firefox. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.1.20](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.20) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
-Users of 0.1.18 and earlier releases should upgrade to the supported version when it becomes available through their installation channel.
+If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
 ## Report a vulnerability
 
@@ -18,17 +18,23 @@ Changes to permissions, message handlers, rule precedence, imported syntax or st
 
 On extension updates, the service worker uses the `scripting` permission to restore the packaged page guard in Chromium's isolated world on eligible open tabs. The update handler does not read form contents, move the caret or navigate tabs. [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 
-An explicit protection switch in the toolbar can reload one accessible HTTP or HTTPS page after the settings commit. The worker checks the original visible top-level document, focused window, active tab and exact address. Saving preferences, restoring a backup and opening the controls from the webmail reminder preserve the current page.
+An explicit protection switch in the extension popup can reload one accessible HTTP or HTTPS page after the settings commit. The worker checks the original visible top-level document, focused window, active tab and exact address. Saving preferences, restoring a backup and opening the controls from the webmail reminder preserve the current page.
 
 With network protection enabled, the worker also registers a packaged script in the page world on eligible top-level YouTube HTTPS pages. It removes recognized ad arrays from playable video metadata. Player data stays in the page. The script has no extension messaging bridge, and the worker binds each update to a verified Chromium document ID and passes that document a single enablement flag. Disabling protection or allowing the host restores the page hooks for subsequent player responses.
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
 
+## Site pauses in 0.1.20
+
+The extension checks the active web document and the previously displayed site rule before committing a site pause. The popup cannot add or remove a site pause in private browsing. Pauses apply to the saved hostname and its subdomains. A manual block still takes priority. The extension stores pauses separately from the destination allowlist, so allowing a resource on the paused page does not allow that resource on other sites.
+
+The browser applies a single persistent top-level frame rule for up to 256 paused hosts. A first pause needs one available rule slot. If a full catalog leaves no room, NETwarden keeps the existing rules. The two stricter link modes still restrict navigation from a protected site to a paused destination unless a destination exception applies. A stale change to the pause list from another settings window is rejected. [Site pause controls](docs/user-guide.md#pause-one-site)
+
 ## Filter subscriptions and navigation rules
 
 HTTPS subscriptions are read as bounded UTF-8 data. The parser accepts supported domain and exact URL formats and never evaluates downloaded code or selectors. Revalidation uses the exact configured URL, with redirects disabled and credentials omitted. A transfer timeout, partial response, ineffective replacement or lost file permission keeps the installed rules. This applies to manual reimports and scheduled updates. Two local files sharing a name require an explicit choice before one replaces the other. Removing or replacing a subscription invalidates outstanding work for its old identity. Local file checks use a read handle granted by the user. Reconnecting after a backup restore requires a fresh permission.
 
-A configuration backup includes the full addresses of its HTTPS subscriptions and can contain private query parameters. In 0.1.16, restoring a backup checks subscription identities using their full canonical URLs. Before enabling new or changed subscriptions, the options page displays their origins and asks for a decision. A snapshot restored offline grants no permission to contact its source. The backup excludes operating system file handles, browsing history and the automatic domain cache.
+A configuration backup includes saved site pauses and the full addresses of its HTTPS subscriptions and can contain private query parameters. In 0.1.16, restoring a backup checks subscription identities using their full canonical URLs. Before enabling new or changed subscriptions, the options page displays their origins and asks for a decision. A snapshot restored offline grants no permission to contact its source. The backup excludes operating system file handles, browsing history and the automatic domain cache.
 
 Enabled manual, imported and built-in network rules persist across browser restarts and cover the first eligible requests from restored tabs. External links and All links use web initiators to distinguish clicks from direct visits. Once the mode rules are installed for the session, bundled public DNS suffixes and IPv4 initiators are covered before the page guard receives its preferences. Unrecognized or local initiators can require session registration. Private-tab initiators have separate session records that expire on tab closure. Page-generated events that do not navigate receive no rule verdict from the page guard. A page can still observe an actual network outcome or the cancellation of an unsafe form. The catalog marker used to reconcile rules after worker suspension has no matching HTTP(S) destination. Explicit manual blocks and threat-feed matches therefore also apply to direct navigations. Changes to rule ordering should be checked with direct visits, redirects, allowlisted exceptions and ordinary unlisted pages.
 
@@ -46,7 +52,9 @@ The automatic blocklist retains up to 5,000 hostnames for 24 hours from first ob
 
 Review changes to the cache for fixed expiry, private browsing exclusion, manual allowlist precedence, list replacement and removal, and cleanup when users clear the cache. The worker restricts local storage to trusted extension contexts. The options page can request or clear the automatic blocklist. Content scripts receive their filtering preferences through messages. The worker uses browser request evidence for hostname history and records DOM interaction totals separately.
 
-## Desktop Firefox
+## Firefox on desktop and Android
+
+The 0.1.20 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
 

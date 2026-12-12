@@ -19,7 +19,9 @@ npm test
 
 In Chrome or Chromium 119 or later, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `extension` directory. After an edit, reload NETwarden and refresh the page under test.
 
-In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.1.19-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.1.20-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+
+For Firefox for Android 153.0 or later, use the same Firefox ZIP with `web-ext run --target firefox-android`. Record the Firefox and Android versions and whether you used an emulator or a physical device. Keep device serial numbers out of reports. [Android test instructions](docs/development.md#test-firefox-for-android)
 
 ## Code style
 
@@ -27,7 +29,7 @@ Use two spaces for indentation in JavaScript and four in Python. Match the surro
 
 ## Report a bug or suggest a feature
 
-Describe the behavior you expected, what happened, the browser and extension versions, the active filter mode and relevant domain rules. For an incorrectly blocked link, failed widget or missing page element, identify the protection switch or list that changes the outcome. A synthetic hostname, a single sample rule or a small ad-slot fixture can help reproduce the problem. Remove personal URLs, email content and credentials. For a security concern, follow the [security policy](SECURITY.md).
+Describe the behavior you expected, what happened, the browser and extension versions, the active filter mode, the site pause status and relevant domain rules. For an incorrectly blocked link, failed widget or missing page element, identify the protection switch or list that changes the outcome. A synthetic hostname, a single sample rule or a small ad-slot fixture can help reproduce the problem. Remove personal URLs, email content and credentials. For a security concern, follow the [security policy](SECURITY.md).
 
 ## Propose a change
 
@@ -38,13 +40,13 @@ Describe the behavior you expected, what happened, the browser and extension ver
 
 Use GitHub Issues for bugs and feature requests. Submit changes through a pull request. [Issues](https://github.com/duggytuxy/netwarden/issues) · [Pull requests](https://github.com/duggytuxy/netwarden/pulls)
 
-Sign your commits with a key registered to your GitHub account. The default branch requires the **Verify extension** check. It runs the unit tests, checks the Chromium release package and runs the Chromium suite with Chrome for Testing. The **Verify the Firefox package** job builds the Firefox archive and tests it in a fresh Firefox ESR profile. [GitHub commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
+Sign your commits with a key registered to your GitHub account. The default branch requires the **Verify extension** check. It runs the unit tests, checks the Chromium release package and runs the Chromium suite with Chrome for Testing. The **Verify the Firefox package** job builds the Firefox archive and tests it in a fresh desktop Firefox ESR profile. Run mobile checks separately for changes affecting Firefox for Android. [GitHub commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)
 
 ## Release versions
 
 NETwarden uses three numbers in the order `MAJOR.MINOR.PATCH`. Increment the major number for incompatible changes, the minor number for backwards-compatible features and the patch number for backwards-compatible fixes. Reset the lower numbers to zero when incrementing a higher number. The initial `0.x.y` series is in active development. [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
-For version `0.1.19`, publish `netwarden-0.1.19.zip`, `netwarden-0.1.19.crx` and `netwarden-0.1.19-firefox.zip` together under the OpenPGP-signed tag `v0.1.19`. Build both ZIPs from that revision with `python3 scripts/package.py` and `python3 scripts/package.py --firefox`. Verify the Chromium package and release metadata with `python3 .github/scripts/verify-package.py --tag v0.1.19`.
+For version `0.1.20`, publish `netwarden-0.1.20.zip`, `netwarden-0.1.20.crx` and `netwarden-0.1.20-firefox.zip` together under the OpenPGP-signed tag `v0.1.20`. Build both ZIPs from that revision with `python3 scripts/package.py` and `python3 scripts/package.py --firefox`. After updating the supported release link in `SECURITY.md`, verify the Chromium package and release metadata with `python3 .github/scripts/verify-package.py --tag v0.1.20`.
 
 Use the same manifest version for both stores. Include Firefox reviewer sources, detached signatures and signed checksums in the GitHub release. Mozilla signs the Firefox distribution package. [Release process](docs/development.md#publish-a-release) · [Release verification](docs/verify-releases.md)
 

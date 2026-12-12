@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.1.19 for Chrome and Chromium and 0.1.18 through 0.1.19 for desktop Firefox. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.1.20 for Chrome and Chromium and 0.1.18 through 0.1.20 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 
@@ -10,7 +10,7 @@ You can optionally block unsafe password forms. The check uses the form destinat
 
 In version 0.1.13, you can also restrict a document's base URL to its own origin. The browser enforces this optional policy locally when loading the document. NETwarden does not collect link destinations or form values for this protection.
 
-When you switch protection from the toolbar in 0.1.13, NETwarden uses the current tab, window, document identifier and address to reload the page you selected. These checks take place in memory.
+When you switch protection from the extension popup, NETwarden uses the current tab, window, document identifier and address to reload the page you selected. These checks take place in memory. Starting with 0.1.20, pausing a site in a regular window saves its hostname locally until you remove it. Site pauses are included in exported settings. Their entries contain no paths, query strings or page contents.
 
 To hide ads, NETwarden checks page elements, including their attributes and labels. On supported YouTube pages, it examines player responses, ad controls and chapter titles and times to remove recognized placements or skip a labeled sponsor segment. On supported Dailymotion, Vimeo and Twitch recordings, NETwarden can also use the title and timing of an active chapter supplied by the player. These checks happen inside the tab. The built-in rules allow the regular YouTube player to send playback and watch-time reports to YouTube and block those reports on its privacy-enhanced embed hosts. YouTube's history settings determine whether it records views. NETwarden applies the same rules regardless of sign-in state. NETwarden does not send page contents, interactions or the addresses you visit to the developer or to a reputation service.
 
@@ -18,14 +18,14 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 
 | Information | Purpose and retention |
 | --- | --- |
-| Preferences and rules | Your browser profile holds your settings, manual domain lists and imported filter definitions. An import can contain exact URLs. You can edit manual rules and remove imports in Firewall settings. |
+| Preferences and rules | Your browser profile holds your settings, paused hostnames, manual domain lists and imported filter definitions. An import can contain exact URLs. You can edit manual rules and remove imports in Firewall settings. |
 | Subscription details | The extension stores the list address or selected filename, its update status and related update information. If you link a file, it retains read access to that file while permission lasts. Removing a list ends its subscription. |
 | Blocked hostnames | The automatic blocklist keeps up to 5,000 hostnames from matching browser-observed request errors, with a reason and expiry. Content scripts have no direct access to this history. Entries expire 24 hours after the first recorded block. Some entries also keep a local rule identifier. This cache excludes private browsing, request paths, queries and credentials. Select Clear list in Firewall settings to empty it. |
-| Block counts | NETwarden keeps a session total for each tab so the toolbar can display it. Closing the tab, restarting the browser or disabling protection clears the relevant counts. |
+| Block counts | NETwarden keeps a session total for each tab so the toolbar can display it. Closing the tab, restarting the browser or turning protection off globally clears the relevant counts. A site pause keeps the tab’s existing count. |
 | Navigation warnings (0.1.13) | In a regular tab, NETwarden can keep the destination hostname, matching rule details and a random token in browser session storage. To offer a one-time visit, it also keeps the exact eligible URL, including its path, query parameters and fragment. These can contain private information. Addresses containing a username or password and addresses over 2,000 characters are excluded from the stored target. A private tab can show a generic notice for an intercepted misleading link. That notice stores no destination. Each regular warning expires after five minutes. Continuing, leaving the warning or closing the tab clears its record. A browser restart clears session storage. |
 | Network rule information | External links and All links use a bundled list of public DNS suffixes to distinguish site-initiated visits from typed addresses. Your browser uses this list offline. For addresses outside its coverage, the extension can retain an initiating host suffix, an IPv6 literal or a single-label network name with numeric tab and frame IDs in session storage. Private registrations stay separate. Closing a tab releases its references. Disabling protection or switching to Blocklist only clears these registrations, as does a browser restart. |
 
-On Firefox, preferences and blocked-host records use a database accessible to extension pages. Firefox can report a cancelled request and a blocked request using the same error. NETwarden excludes these errors from its counter and blocked-host history. Its Firefox counter records blocked page interactions. In the two stricter link modes, Firefox can also store a complete IPv4 initiating address temporarily to apply the session rules.
+The Firefox package uses the same permissions on desktop and Android. On both platforms, preferences and blocked-host records use a database accessible to extension pages. Firefox can report a cancelled request and a blocked request using the same error. NETwarden excludes these errors from its counter and blocked-host history. Its Firefox counter records blocked page interactions. In the two stricter link modes, Firefox can also store a complete IPv4 initiating address temporarily to apply the session rules.
 
 ## When your browser contacts another service
 
@@ -37,7 +37,7 @@ The HaGeZi presets download from cdn.jsdelivr.net and the AdGuard DNS preset dow
 
 ## Backups and removal
 
-When you select Export backup, NETwarden creates a file containing your preferences, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
+When you select Export backup, NETwarden creates a file containing your preferences, saved site pauses, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
 
 You can remove NETwarden from your browser to clear the extension's local browser storage. Delete any exported backups separately if you no longer need them.
 

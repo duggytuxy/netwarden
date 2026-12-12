@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 require("../extension/threats.js");
 require("../extension/policy.js");
-const { defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, evaluate, isWebmail } = globalThis.NetwardenPolicy;
+const { defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, pausedSite, evaluate, isWebmail } = globalThis.NetwardenPolicy;
 const source = "https://mail.example.test/inbox";
 
 function blocked(target, patch = {}, origin = source) {
@@ -13,11 +13,12 @@ function blocked(target, patch = {}, origin = source) {
 
 test("new profiles start in standby with a webmail invitation", () => {
   assert.deepEqual(defaults(), {
-    enabled: false, mode: "listed", allowlist: [], blocklist: [], webmailPrompt: true, language: "auto", theme: "auto",
+    enabled: false, mode: "listed", allowlist: [], blocklist: [], pausedSites: [], webmailPrompt: true, language: "auto", theme: "auto",
     blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
     blockWebSockets: false, restrictBaseUri: false
   });
   assert.notEqual(defaults().blocklist, defaults().blocklist);
+  assert.notEqual(defaults().pausedSites, defaults().pausedSites);
   assert.equal(blocked("https://outside.test"), false);
   assert.equal(blocked("https://denied.test", { enabled: false, blocklist: ["denied.test"] }), false);
 });
@@ -66,6 +67,41 @@ test("stored settings recover field-by-field and input patches reject invalid fi
   assert.equal(validPatch({ theme: "light" }), true);
   assert.equal(normalizeSettings({ restrictBaseUri: "true" }).restrictBaseUri, false);
   assert.equal(normalizeSettings({ restrictBaseUri: true }).restrictBaseUri, true);
+});
+
+test("site pauses normalize independently of destination rules and preserve old profiles", () => {
+  const legacy = {enabled: true, mode: "all", allowlist: ["allowed.test"]};
+  assert.deepEqual(normalizeSettings(legacy).pausedSites, []);
+  assert.equal(pausedSite(legacy, "allowed.test"), undefined);
+  assert.equal(pausedSite({...legacy, pausedSites: "allowed.test"}, "allowed.test"), undefined);
+  const hosts = [" Example.test. ", "example.test", "bücher.example", "192.0.2.1", "[2001:0db8::1]"];
+  assert.ok(validPatch({pausedSites: hosts}));
+  const settings = normalizeSettings({...legacy, pausedSites: hosts});
+  assert.deepEqual(settings.pausedSites, ["example.test", "xn--bcher-kva.example", "192.0.2.1", "[2001:db8::1]"]);
+  assert.deepEqual(settings.allowlist, legacy.allowlist);
+  assert.equal(pausedSite(settings, "allowed.test"), undefined);
+  assert.equal(pausedSite(settings, "shop.bücher.example"), "xn--bcher-kva.example");
+  assert.equal(pausedSite(settings, "192.0.2.1"), "192.0.2.1");
+  assert.equal(pausedSite(settings, "[2001:db8::1]"), "[2001:db8::1]");
+  assert.equal(evaluate(settings, "https://other.test/", "https://example.test/").reason, "all");
+  const full = Array.from({length: 256}, (_, i) => i + ".example");
+  assert.ok(validPatch({pausedSites: full}));
+  assert.ok(validPatch({pausedSites: []}));
+  for (const pausedSites of [null, "example.test", [3], ["https://example.test"], ["*.example.test"],
+    ["example.test:443"], [...full, "extra.test"]]) assert.equal(validPatch({pausedSites}), false);
+});
+
+test("site pauses match on DNS boundaries and respect manual blocks at any depth", () => {
+  const settings = normalizeSettings({pausedSites: ["example.test", "shop.example.test", "under.blocked.test"],
+    blocklist: ["bad.example.test", "blocked.test"], allowlist: ["under.blocked.test"]});
+  assert.equal(pausedSite(settings, "example.test"), "example.test");
+  assert.equal(pausedSite(settings, "child.EXAMPLE.test."), "example.test");
+  assert.equal(pausedSite(settings, "deep.shop.example.test"), "example.test");
+  for (const host of ["notexample.test", "example.test.invalid", "bad.example.test", "deep.bad.example.test",
+    "under.blocked.test", "deeper.under.blocked.test", "https://example.test", null]) {
+    assert.equal(pausedSite(settings, host), undefined, String(host));
+  }
+  assert.equal(pausedSite({...settings, blocklist: ["example.test"]}, "shop.example.test"), undefined);
 });
 
 test("external mode compares exact browser origins including scheme and effective port", () => {

@@ -8,7 +8,8 @@ globalThis.NetwardenSettingsBackup = (() => {
   const legacySettingsKeys = ["enabled", "mode", "allowlist", "blocklist", "webmailPrompt", "language", "theme",
     "blockResources", "blockDeceptive", "cosmeticFiltering"];
   const version3Keys = [...legacySettingsKeys, "blockUnsafePasswords", "blockWebSockets"];
-  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, [...version3Keys, "restrictBaseUri"]];
+  const version4Keys = [...version3Keys, "restrictBaseUri"];
+  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, [...version4Keys, "pausedSites"]];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -39,6 +40,7 @@ globalThis.NetwardenSettingsBackup = (() => {
     let version = 2;
     if (settings.blockUnsafePasswords || settings.blockWebSockets) version = 3;
     if (settings.restrictBaseUri) version = 4;
+    if (settings.pausedSites?.length) version = 5;
     const saved = Object.fromEntries(settingsKeys[version].map(key => [key, settings[key]]));
     add({format, version, settings: saved, sources: entries.length});
     for (const {summary, source} of entries) {
@@ -61,7 +63,7 @@ globalThis.NetwardenSettingsBackup = (() => {
   }
 
   // Count structures before JSON.parse allocates objects. Source arrays have only
-  // string elements. The header has two small hostname arrays inside settings.
+  // string elements. The header can contain three lists of up to 256 hosts.
   function recordGuard(header) {
     const stack = [];
     let quoted = false, escaped = false, inArray = false, length = 0;
@@ -76,7 +78,7 @@ globalThis.NetwardenSettingsBackup = (() => {
           continue;
         }
         if (byte === 34) {
-          if (++strings > (header ? 550 : 1_000_040)) throw new RangeError("backupTooLarge");
+          if (++strings > (header ? 3 * 256 + 40 : 1_000_040)) throw new RangeError("backupTooLarge");
           quoted = true;
           length = 0;
         } else if (byte === 91 || byte === 123) {
@@ -139,6 +141,11 @@ globalThis.NetwardenSettingsBackup = (() => {
             !Number.isSafeInteger(row.sources) || row.sources < 0 || row.sources > maxSources ||
             !hasKeys(row.settings, settingsKeys[row.version]) ||
             !NetwardenPolicy.validPatch(row.settings)) invalid();
+        if (row.version === 5) {
+          const sites = row.settings.pausedSites;
+          if (!sites.length || new Set(sites).size !== sites.length ||
+              sites.some(host => NetwardenPolicy.normalizeHost(host) !== host)) invalid();
+        }
         header = row;
         capacity = feedCapacity(row.settings);
         continue;
