@@ -27,8 +27,10 @@ function fixture(t, firefox = false) {
   if (firefox) {
     manifest.content_scripts.push({world: "MAIN", matches: ["https://publisher.test/*"], js: ["player.js"]});
     for (const name of ["firefox-api.js", "firefox-storage.js"]) write("firefox/" + name, "// Firefox fixture\n");
+    write("firefox/browser-api.js", "// Firefox adapter fixture\n");
+    write("extension/browser-api.js", "// Chromium adapter fixture\n");
     for (const name of ["first.js", "second.js", "player.js"]) write("extension/" + name, "// Module fixture\n");
-    write("extension/background.js", 'if (typeof importScripts === "function") {\n  importScripts("second.js", "first.js");\n}\n');
+    write("extension/background.js", 'if (typeof importScripts === "function") {\n  importScripts("browser-api.js", "second.js", "first.js");\n}\n');
     for (const page of ["options.html", "popup.html", "warning.html"]) {
       write("extension/" + page, '<head>\n  <script defer src="first.js"></script>\n</head>\n');
     }
@@ -77,7 +79,8 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.deepEqual(fs.readdirSync(path.join(f.root, "dist")), [path.basename(archive)]);
   const manifest = JSON.parse(read("manifest.json"));
   const api = "firefox-api.js", storage = "firefox-storage.js";
-  assert.deepEqual(manifest.background, {scripts: [api, storage, "second.js", "first.js", "background.js"]});
+  assert.deepEqual(manifest.background, {scripts: [api, storage, "browser-api.js", "second.js", "first.js", "background.js"]});
+  assert.equal(read("browser-api.js"), "// Firefox adapter fixture\n");
   assert.equal(manifest.minimum_chrome_version, undefined);
   assert.equal(manifest.browser_specific_settings.gecko.id, "netwarden@data-shield.eu");
   assert.deepEqual(manifest.browser_specific_settings.gecko.data_collection_permissions,
@@ -102,6 +105,7 @@ test("Firefox packages preserve script order, content isolation and supported ne
   f.build("--firefox");
   assert.equal(read(storage), "// Pending Firefox changes\n");
   f.build();
+  assert.equal(read("browser-api.js", "dist/netwarden-1.2.3.zip"), "// Chromium adapter fixture\n");
   assert.deepEqual(JSON.parse(read("manifest.json", "dist/netwarden-1.2.3.zip")), f.manifest);
   f.python(["-c", "import zipfile; assert 'firefox-api.js' not in zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist()"]);
 });

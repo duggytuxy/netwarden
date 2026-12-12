@@ -90,6 +90,12 @@ def firefox_archive(files, entries, manifest):
     def json_bytes(value):
         return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
 
+    adapter = "browser-api.js"
+    firefox_adapter = f"firefox/{adapter}"
+    if adapter not in files or firefox_adapter not in entries:
+        raise SystemExit("Both browser API adapters must be tracked")
+    files[adapter] = firefox_adapter
+
     for name in FIREFOX_SCRIPTS:
         path = f"firefox/{name}"
         if path not in entries or name in files:

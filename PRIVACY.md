@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden versions 0.1.9 through 0.1.18. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account. This policy also covers the desktop Firefox edition of 0.1.18.
+This policy covers NETwarden 0.1.9 through 0.1.19 for Chrome and Chromium and 0.1.18 through 0.1.19 for desktop Firefox. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## What the extension reads
 

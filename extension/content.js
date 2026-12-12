@@ -212,7 +212,7 @@
   }
 
   function discoverRoot(host) {
-    const root = chrome.dom?.openOrClosedShadowRoot?.(host) || host.openOrClosedShadowRoot || host.shadowRoot;
+    const root = NetwardenBrowser.shadowRoot(host) || host.shadowRoot;
     if (!root || scannedRoots.has(root)) return;
     scannedRoots.add(root);
     observeShadow(root);
@@ -320,7 +320,7 @@
     if (path[0] instanceof HTMLElement) {
       let root;
       try {
-        root = chrome.dom?.openOrClosedShadowRoot?.(path[0]) ?? path[0].openOrClosedShadowRoot;
+        root = NetwardenBrowser.shadowRoot(path[0]);
       } catch (error) {
         if (error?.message?.includes("Extension context invalidated")) {
           retireDocument();
@@ -328,7 +328,7 @@
         }
         // A live document can still check its visible event path and open root.
       }
-      observeShadow(root === undefined ? path[0].shadowRoot : root);
+      observeShadow(root ?? path[0].shadowRoot);
     }
     const activation = userActivation(event, path);
     const submission = event.type === "submit";

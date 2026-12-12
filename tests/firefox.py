@@ -221,6 +221,57 @@ def exercise(browser, server, origin, screenshots):
     assert 3 in rules and 6 in rules
     print("Verified clean installation, UI permissions, private settings and rule registration", flush=True)
 
+    tab_id = browser.promise("browser.tabs.getCurrent().then(tab => tab.id)")
+
+    def badge():
+        return browser.promise("browser.action.getBadgeText({tabId:arguments[0]})", tab_id)
+
+    assert badge() == ""
+    browser.set_options({"blockUnsafePasswords": False})
+    browser.navigate(source)
+    # With password-root discovery off, the first trusted click must find the closed root itself.
+    link = browser.script("""
+      const host = document.createElement('div');
+      const root = host.attachShadow({mode:'closed'});
+      const link = document.createElement('a');
+      link.textContent = 'Listed destination';
+      link.href = arguments[0];
+      root.append(link);
+      document.body.prepend(host);
+      return link;
+    """, url(BLOCKED, "/closed-link"))
+    browser.call("WebDriver:ElementClick", {"id": link["element-6066-11e4-a52e-4f735466cecf"]})
+    browser.wait("document.querySelector('[data-netwarden-notice=blocked]')", "first click in closed root")
+    assert browser.script("return location.href") == source and not seen[BLOCKED, "/closed-link"]
+    options()
+    deadline = time.monotonic() + 4
+    while badge() != "1" and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert badge() == "1", "The Firefox action badge must count the blocked click exactly once"
+
+    browser.set_options({"blockUnsafePasswords": True})
+    browser.navigate(source)
+    # requestSubmit fires inside the closed root. The fixture cancels both submissions before navigation.
+    results = browser.script("""
+      const host = document.createElement('section');
+      document.body.append(host);
+      const root = host.attachShadow({mode:'closed'});
+      const form = document.createElement('form');
+      form.innerHTML = '<input name="sample" type="password">';
+      form.method = 'post';
+      root.append(form);
+      const results = [];
+      form.addEventListener('submit', event => { results.push(event.defaultPrevented); event.preventDefault(); });
+      for (const action of arguments[0]) {
+        form.action = action;
+        form.requestSubmit();
+      }
+      return results;
+    """, [url(SOURCE, "/closed-form"), url(SOURCE, "/closed-form").replace("http:", "https:", 1)])
+    assert results == [True, False], f"Expected an HTTP block and a permitted HTTPS submission, got {results}"
+    assert not seen[SOURCE, "/closed-form"]
+    print("Verified first click in a closed shadow root, exact Firefox badge count and HTTP/HTTPS password forms", flush=True)
+
     browser.navigate(source)
     assert fetch(CONTROL, "/fetch") and not fetch(BLOCKED, "/fetch")
     assert seen[CONTROL, "/fetch"] == 1 and seen[BLOCKED, "/fetch"] == 0
@@ -298,7 +349,15 @@ def exercise(browser, server, origin, screenshots):
         probe = browser.promise("""(async () => {
           const tab = arguments[0];
           const pause = () => new Promise(resolve => setTimeout(resolve, 40));
-          for (let i=0; i<100 && (await browser.tabs.get(tab)).status !== 'complete'; ++i) await pause();
+          // tabs.create may expose the initial about:blank document as complete before the fixture commits.
+          let loaded = await browser.tabs.get(tab);
+          for (let i=0; i<100 && (loaded.url !== arguments[1] || loaded.status !== 'complete'); ++i) {
+            await pause();
+            loaded = await browser.tabs.get(tab);
+          }
+          if (loaded.url !== arguments[1] || loaded.status !== 'complete') {
+            throw new Error('The active Firefox tab did not finish loading the toolbar fixture');
+          }
           const [source] = await browser.scripting.executeScript({target:{tabId:tab}, world:'ISOLATED', func:async () => ({
             stored: await browser.storage.local.get(null),
             mutation: await browser.runtime.sendMessage({type:'updateSettings', patch:{enabled:false}})
@@ -324,7 +383,7 @@ def exercise(browser, server, origin, screenshots):
             await pause();
           }
           return false;
-        })()""", tab)
+        })()""", tab, url(SOURCE, "/toolbar"))
         assert probe, "The real Firefox toolbar popup did not toggle protection"
         deadline = time.monotonic() + 5
         while seen[SOURCE, "/toolbar"] < 2 and time.monotonic() < deadline:
@@ -332,6 +391,7 @@ def exercise(browser, server, origin, screenshots):
         assert seen[SOURCE, "/toolbar"] == 2 and seen[SOURCE, "/inactive"] == 1, seen
     finally:
         browser.promise("browser.tabs.remove(arguments[0])", [tab, inactive])
+    assert badge() == "", "Disabling protection must clear the Firefox action badge"
     browser.set_options({"enabled": True})
     print("Verified the real Firefox action popup toggles protection and reloads the active web tab", flush=True)
 

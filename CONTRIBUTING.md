@@ -19,7 +19,7 @@ npm test
 
 In Chrome or Chromium 119 or later, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `extension` directory. After an edit, reload NETwarden and refresh the page under test.
 
-In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.1.18-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.1.19-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
 ## Code style
 
@@ -44,8 +44,8 @@ Sign your commits with a key registered to your GitHub account. The default bran
 
 NETwarden uses three numbers in the order `MAJOR.MINOR.PATCH`. Increment the major number for incompatible changes, the minor number for backwards-compatible features and the patch number for backwards-compatible fixes. Reset the lower numbers to zero when incrementing a higher number. The initial `0.x.y` series is in active development. [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
-The original Chromium release uses manifest version `0.1.18` and the OpenPGP-signed Git tag `v0.1.18`. Its downloads are `netwarden-0.1.18.zip` and `netwarden-0.1.18.crx`. For a new Chromium release, run `python3 scripts/package.py` and check the candidate with `python3 .github/scripts/verify-package.py --tag vX.Y.Z`, substituting its manifest version for `X.Y.Z`. Publish the detached package signatures and signed checksums with the immutable release.
+For version `0.1.19`, publish `netwarden-0.1.19.zip`, `netwarden-0.1.19.crx` and `netwarden-0.1.19-firefox.zip` together under the OpenPGP-signed tag `v0.1.19`. Build both ZIPs from that revision with `python3 scripts/package.py` and `python3 scripts/package.py --firefox`. Verify the Chromium package and release metadata with `python3 .github/scripts/verify-package.py --tag v0.1.19`.
 
-The desktop Firefox port also uses manifest version `0.1.18`. Build `netwarden-0.1.18-firefox.zip` from the revision containing the port and use it for the addons.mozilla.org submission. Mozilla signs the Firefox distribution package. [Release verification](docs/verify-releases.md)
+Use the same manifest version for both stores. Include Firefox reviewer sources, detached signatures and signed checksums in the GitHub release. Mozilla signs the Firefox distribution package. [Release process](docs/development.md#publish-a-release) · [Release verification](docs/verify-releases.md)
 
 By contributing, you agree to license your contribution under the project's [MIT License](LICENSE).

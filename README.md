@@ -20,7 +20,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-**NETwarden 0.1.18** validates backups before applying them and keeps the last working filters when a replacement list is invalid. In External links and All links modes, Chromium can also block redirects from public DNS sites on the first click. The update restricts access to extension storage and verifies package contents against the release inputs. [Release notes and downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18)
+**NETwarden 0.1.19** brings the Firefox and Chromium packages together in one release. Each build uses its browser’s own APIs to check links and password forms inside web components and to manage the toolbar counter. This resolves three Firefox validation warnings without adding permissions. [Release notes and downloads](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.19)
 
 ## Features at a glance
 
@@ -101,13 +101,13 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 ## Desktop Firefox
 
-NETwarden 0.1.18 has been submitted to Firefox Add-ons and is awaiting Mozilla review. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Companion GitHub release for Firefox](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.18-firefox)
+Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [NETwarden 0.1.19 test ZIP for Firefox](https://github.com/duggytuxy/netwarden/releases/download/v0.1.19/netwarden-0.1.19-firefox.zip)
 
 The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test the Firefox ZIP locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.18 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.18/netwarden-0.1.18.zip).
+1. Use Chrome or Chromium 119 or later. Download the [NETwarden 0.1.19 ZIP](https://github.com/duggytuxy/netwarden/releases/download/v0.1.19/netwarden-0.1.19.zip).
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -116,18 +116,18 @@ The Firefox edition uses the same link rules, offline filter lists and eight int
 
 These steps use Chromium on Fedora. If you already use an unpacked copy, [export its configuration](docs/user-guide.md#updates-and-configuration-transfer) before switching.
 
-1. Download the [signed NETwarden 0.1.18 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.18/netwarden-0.1.18.crx). Move it to a permanent folder and note its absolute path.
+1. Download the [signed NETwarden 0.1.19 CRX](https://github.com/duggytuxy/netwarden/releases/download/v0.1.19/netwarden-0.1.19.crx). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
 3. Save the JSON below in that folder as `cabfdgebfbmllpfkbnjebfggmgidngkp.json`. Replace the example path with the full path to your CRX, including the filename.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.1.18.crx",
-     "external_version": "0.1.18"
+     "external_crx": "/absolute/path/to/netwarden-0.1.19.crx",
+     "external_version": "0.1.19"
    }
    ```
 
-4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.18** appears. Pin WatchCat from the Extensions menu.
+4. Quit Chromium completely and reopen it. Open `chrome://extensions` and confirm that **NETwarden 0.1.19** appears. Pin WatchCat from the Extensions menu.
 
 ## Usage
 

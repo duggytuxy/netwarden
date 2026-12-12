@@ -6,9 +6,11 @@ const { webcrypto } = require("node:crypto");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const files = Object.fromEntries(["background.js", "navigation-initiators.js", "threats.js", "protection-rules.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "auto-blocks.js", "request-matcher.js", "warning-broker.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
+const files = Object.fromEntries(["background.js", "browser-api.js", "navigation-initiators.js", "threats.js", "protection-rules.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-rules.js", "block-count.js", "auto-blocks.js", "request-matcher.js", "warning-broker.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js"].map(
   name => [name, readFileSync(path.join(__dirname, "../extension", name), "utf8")]
 ));
+
+const firefoxAdapter = readFileSync(path.join(__dirname, "../firefox/browser-api.js"), "utf8");
 
 const id = "abcdefghijklmnopabcdefghijklmnop";
 const extensionOrigin = "chrome-extension://" + id;
@@ -147,7 +149,8 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
   context.importScripts = (...names) => {
     for (const name of names) {
       if (name !== "import-store.js" && (name !== "protection-rules.js" || realBuiltins)) {
-        vm.runInContext(files[name], context, { filename: name });
+        const script = firefoxOrigin && name === "browser-api.js" ? firefoxAdapter : files[name];
+        vm.runInContext(script, context, { filename: name });
       }
     }
   };
