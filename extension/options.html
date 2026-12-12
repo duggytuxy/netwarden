@@ -29,6 +29,12 @@
           <span class="wordmark" role="img" aria-label="NETwarden"></span>
           <div class="brand-meta">
             <span data-i18n="installedVersion"></span>
+            <a class="dashboard-link" href="dashboard.html" target="_blank" rel="noopener noreferrer">
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M2 14h12M4 10V7m4 3V2m4 8V5"/>
+              </svg>
+              <span data-i18n="dashboardTitle">Protection dashboard</span>
+            </a>
             <a href="https://github.com/duggytuxy/netwarden" target="_blank" rel="noopener noreferrer" data-i18n="githubRepository">GitHub repository</a>
             <a class="donation-link" href="https://www.paypal.com/donate/?hosted_button_id=MHZQVBNAVDEDE" target="_blank" rel="noopener noreferrer">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -224,6 +230,42 @@
         <button type="button" class="secondary-button" id="auto-blocks-next" data-i18n="nextPage">Next</button>
       </div>
       <p id="auto-blocks-status" class="auto-blocks-status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="panel lists-panel category-panel" aria-labelledby="categories-title">
+      <h2 id="categories-title" data-i18n="categoriesTitle">Block by category</h2>
+      <p class="section-help" id="categories-help" data-i18n="categoriesHelp">Each switch subscribes to a separate StevenBlack list on GitHub immediately. NETwarden checks it hourly. Turn it off to remove that subscription.</p>
+      <div class="protection-grid" id="category-controls">
+        <label class="protection-option">
+          <input type="checkbox" role="switch" id="category-gambling" aria-labelledby="category-gambling-title"
+            aria-describedby="category-gambling-status categories-help" disabled>
+          <span>
+            <strong id="category-gambling-title" data-i18n="categoryGambling">Gambling</strong>
+            <small id="category-gambling-status"></small>
+          </span>
+        </label>
+        <label class="protection-option">
+          <input type="checkbox" role="switch" id="category-adult" aria-labelledby="category-adult-title"
+            aria-describedby="category-adult-status categories-help" disabled>
+          <span>
+            <strong id="category-adult-title" data-i18n="categoryAdult">Adult content</strong>
+            <small id="category-adult-status"></small>
+          </span>
+        </label>
+        <label class="protection-option">
+          <input type="checkbox" role="switch" id="category-social" aria-labelledby="category-social-title"
+            aria-describedby="category-social-status categories-help categories-scope" disabled>
+          <span>
+            <strong id="category-social-title" data-i18n="categorySocial">Social media</strong>
+            <small id="category-social-status"></small>
+          </span>
+        </label>
+      </div>
+      <p class="section-help category-scope">
+        <span id="categories-scope" data-i18n="categoriesScope">When the firewall is on, lists cover domains and subdomains, subject to your exceptions. Other lists may still block a site after removal. Blocking social media can disrupt sign-in on other sites.</span>
+        <a href="https://github.com/StevenBlack/hosts/tree/master/alternates" target="_blank" rel="noopener noreferrer">StevenBlack/hosts</a>
+        · <a href="https://github.com/StevenBlack/hosts/blob/master/license.txt" target="_blank" rel="noopener noreferrer">MIT</a>
+      </p>
+      <p id="category-status" class="save-status" role="status" aria-live="polite"></p>
     </section>
     <section class="panel lists-panel" aria-labelledby="lists-title">
       <h2 id="lists-title" data-i18n="listsTitle">Imported filter lists</h2>

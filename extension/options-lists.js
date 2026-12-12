@@ -10,9 +10,13 @@ globalThis.NetwardenListsPanel = (() => {
   const choose = document.getElementById("choose-file");
   const copy = document.getElementById("choose-copy");
   const status = document.getElementById("import-status");
+  const categoryStatus = document.getElementById("category-status");
+  const switches = Object.keys(NetwardenListSources.categories).map(category =>
+    ({category, input: document.getElementById("category-" + category)}));
   const errors = new Set([
     "chooseFileError", "invalidUrl", "tooLarge", "downloadFailed", "invalidList",
-    "emptyList", "ruleLimit", "storageError", "fileAccessError", "regularWindowRequired", "customSubscriptionConsent"
+    "emptyList", "ruleLimit", "storageError", "fileAccessError", "regularWindowRequired", "customSubscriptionConsent",
+    "categoryChanged"
   ]);
   let subscriptionsAllowed;
   let language = "auto";
@@ -20,6 +24,7 @@ globalThis.NetwardenListsPanel = (() => {
   let refresh = {};
   let selectedHandle;
   let message = "";
+  let categoryMessage = false;
   let busy = false;
 
   function translate(key, substitutions) {
@@ -30,10 +35,36 @@ globalThis.NetwardenListsPanel = (() => {
     return subscriptionsAllowed && typeof globalThis.showOpenFilePicker === "function";
   }
 
-  function showMessage(key = "") {
+  function showMessage(key = "", category = false) {
     message = key;
-    status.dataset.error = String(errors.has(key));
-    status.textContent = key ? translate(key) : "";
+    categoryMessage = category;
+    const target = category ? categoryStatus : status;
+    (category ? status : categoryStatus).textContent = "";
+    target.dataset.error = String(errors.has(key));
+    target.textContent = key ? translate(key) : "";
+  }
+
+  function subscription(category) {
+    return summaries.find(item => Object.hasOwn(refresh, item.name) && refresh[item.name].category === category);
+  }
+
+  function showCategories() {
+    for (const {category, input} of switches) {
+      const item = subscription(category);
+      const info = item && refresh[item.name];
+      const manual = !!info && !info.viaCategory;
+      input.checked = !!item;
+      input.disabled = busy || !subscriptionsAllowed || manual;
+      const note = document.getElementById("category-" + category + "-status");
+      const key = !info ? "categoryInactive" : manual ? "categoryCustom" : "subscribedUrl";
+      const error = info?.status === "error";
+      note.dataset.error = String(error);
+      note.textContent = translate(key) + (error ? " " + translate("refreshFailed") : "");
+    }
+  }
+
+  function removeSubscription(name, info) {
+    return request({type: "removeList", name, sourceId: info.id, category: info.viaCategory ? info.category : undefined});
   }
 
   function showSource() {
@@ -53,6 +84,7 @@ globalThis.NetwardenListsPanel = (() => {
   }
 
   function showLists() {
+    showCategories();
     const numbers = new Intl.NumberFormat(NetwardenI18n.resolveLanguage(language));
     const dates = new Intl.DateTimeFormat(NetwardenI18n.resolveLanguage(language), {dateStyle: "short", timeStyle: "short"});
     const entries = summaries.map(item => {
@@ -86,9 +118,9 @@ globalThis.NetwardenListsPanel = (() => {
       remove.className = "secondary-button";
       remove.textContent = translate("remove");
       remove.setAttribute("aria-label", translate("removeNamedList", { name: item.name }));
-      remove.disabled = busy;
+      remove.disabled = busy || (info.viaCategory && !subscriptionsAllowed);
       remove.addEventListener("click", async () => {
-        await run(() => request({ type: "removeList", name: item.name }), "listRemoved");
+        await run(() => removeSubscription(item.name, info), "listRemoved");
         if (!document.activeElement || document.activeElement === document.body) source.focus();
       });
       const actions = document.createElement("div");
@@ -123,19 +155,28 @@ globalThis.NetwardenListsPanel = (() => {
     return result;
   }
 
-  async function run(action, success = "") {
+  async function run(action, success = "", category = false) {
     if (busy) return;
     busy = true;
     editor.disabled = true;
+    showCategories();
     for (const button of list.querySelectorAll("button")) button.disabled = true;
     try {
       const result = await action();
       if (!result) { showMessage(); return; }
       summaries = result.lists;
       refresh = result.refresh || {};
-      if (success) showMessage(success);
+      if (success) showMessage(success, category);
     } catch (error) {
-      showMessage(errors.has(error.message) ? error.message : "storageError");
+      if (category || error.message === "categoryChanged") {
+        // Another options tab may have replaced or removed the chosen source.
+        const current = await request({type: "getLists"}).catch(() => undefined);
+        if (current) {
+          summaries = current.lists;
+          refresh = current.refresh || {};
+        } else subscriptionsAllowed = false;
+      }
+      showMessage(errors.has(error.message) ? error.message : "storageError", category);
     } finally {
       busy = false;
       editor.disabled = false;
@@ -208,10 +249,8 @@ globalThis.NetwardenListsPanel = (() => {
     }
   }
 
-  async function importSource() {
-    if (source.value === "file") return importFile(selectedHandle);
+  async function importSubscription(address, category) {
     if (!subscriptionsAllowed) throw new Error("regularWindowRequired");
-    const address = NetwardenListSources.presets[source.value] || url.value.trim();
     const location = new URL(NetwardenListSources.normalizeUrl(address));
     if (NetwardenListSources.needsDataConsent(location.href) && !await NetwardenListSources.requestDataConsent()) {
       throw new Error("customSubscriptionConsent");
@@ -221,7 +260,31 @@ globalThis.NetwardenListsPanel = (() => {
     const download = await chrome.runtime.sendMessage({type: "downloadSubscription", url: location.href});
     if (!download?.ok) throw new Error(download?.error || "downloadFailed");
     return request({type: "importList", name, importToken, text: download.text,
-      source: {type: "https", url: location.href, validators: download.validators}});
+      source: {type: "https", url: location.href, validators: download.validators, category}});
+  }
+
+  function importSource() {
+    if (source.value === "file") return importFile(selectedHandle);
+    return importSubscription(NetwardenListSources.presets[source.value] || url.value.trim());
+  }
+
+  for (const {category, input} of switches) {
+    input.addEventListener("change", async () => {
+      const item = subscription(category);
+      const info = item && refresh[item.name];
+      if (busy || !subscriptionsAllowed || (item && !info.viaCategory) || !!item === input.checked) {
+        showCategories();
+        return;
+      }
+      if (item) {
+        showMessage("", true);
+        await run(() => removeSubscription(item.name, info), "listRemoved", true);
+      } else {
+        showMessage("importing", true);
+        await run(() => importSubscription(NetwardenListSources.categories[category], category), "listImported", true);
+      }
+      if (document.activeElement === document.body) input.focus({preventScroll: true});
+    });
   }
 
   source.addEventListener("change", () => { showMessage(); showSource(); });
@@ -258,7 +321,7 @@ globalThis.NetwardenListsPanel = (() => {
     language = preference;
     showSource();
     showLists();
-    showMessage(message);
+    showMessage(message, categoryMessage);
   }
 
   void run(() => request({ type: "getLists" }));

@@ -9,6 +9,11 @@ import { until } from "./chromium.mjs";
 
 const neutral = "preset-control.test";
 
+export const categoryFixtures = Object.entries(NetwardenListSources.categories).map(([id, address]) => {
+  const blocked = id + ".category.test";
+  return {id, address, blocked, category: true, domainCount: 1, text: "0.0.0.0 " + blocked + "\n"};
+});
+
 function suffixes(host) {
   const labels = host.split(".");
   return labels.map((_, i) => labels.slice(i).join("."));
@@ -115,8 +120,12 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     await check(neutral, "before", true);
     const downloads = () => site.hits.filter(hit => hit.host === source.host && hit.path === source.pathname).length;
     assert.equal(downloads(), 0, "Opening settings must not fetch an optional preset");
-    await selectValue("#list-source", preset.id);
-    await options.click("#import-list");
+    if (preset.category) {
+      await options.click("#category-" + preset.id);
+    } else {
+      await selectValue("#list-source", preset.id);
+      await options.click("#import-list");
+    }
     await until("isolated import of " + preset.id, () => options.evaluate(
       "document.querySelectorAll('#imported-lists li').length === 1 && !document.getElementById('import-editor').disabled"), 60000);
     assert.equal(downloads(), 1, "The selected source must be fetched once on import");
@@ -126,7 +135,7 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     await check(preset.blocked, "installed", false);
     await check(neutral, "installed", true);
     if (preset.excepted) await check(preset.excepted, "exception", true);
-    await options.click("#imported-lists button");
+    await options.click(preset.category ? "#category-" + preset.id : "#imported-lists button");
     await until("removal of " + preset.id, () => options.evaluate(
       "document.querySelectorAll('#imported-lists li').length === 0 && !document.getElementById('import-editor').disabled"), 60000);
     await check(preset.blocked, "removed", true);

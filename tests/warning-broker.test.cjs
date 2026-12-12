@@ -207,3 +207,24 @@ test("leaving one warning for another blocked visit retains the new native error
   assert.equal(w.saved.navigationWarnings[7].target, next);
   assert.equal((await w.page("getWarning")).canContinue, true);
 });
+
+test("category evidence requires an exact publisher URL and excludes restored claims", async () => {
+  for (const variant of ["Gambling", "Porn", "Social"]) {
+    const w = setup();
+    const url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/" +
+      variant.toLowerCase() + "-only/hosts";
+    const condition = {requestDomains: ["login.test"]};
+    w.list(101, "display", condition, url);
+    w.list(102, "custom", condition, url + "?access=fixture");
+    w.list(103, "restored-label", condition, url);
+    w.current.catalog.entries.at(-1).source.restored = true;
+    assert.equal((await w.open()).ok, true);
+    const result = await w.page("getWarning");
+    const labels = result.evidence.filter(item => item.kind === "list").map(item => item.source);
+    assert.equal(labels[0], "StevenBlack " + variant);
+    assert.equal(labels[1], "raw.githubusercontent.com");
+    assert.equal(labels[2], undefined);
+    assert.equal(result.evidence.find(item => item.ruleId === 103).restored, true);
+    assert.doesNotMatch(JSON.stringify(result), /fixture|restored-label/);
+  }
+});

@@ -172,7 +172,7 @@ class Marionette:
         path.write_bytes(base64.b64decode(self.call("WebDriver:TakeScreenshot", params), validate=True))
 
 
-def exercise(browser, server, origin, screenshots):
+def exercise(browser, server, origin, screenshots, downloads):
     def url(host, path):
         return f"http://{host}:{server.server_port}{path}"
 
@@ -204,6 +204,61 @@ def exercise(browser, server, origin, screenshots):
     browser.wait("document.querySelector('#status-card').dataset.enabled === 'true'", "popup enable")
     options()
     assert browser.message({"type": "setPopupProtection", "enabled": False}) == {"ok": False, "error": "notAllowed"}
+    assert browser.message({"type": "getDashboard"})["error"] == "notAllowed"
+    browser.navigate(origin + "/dashboard.html")
+    browser.wait("document.querySelector('#report')?.hidden === false", "local dashboard")
+    assert browser.script("return document.querySelectorAll('#checks li').length") == 9
+    assert browser.message({"type": "getSettings"})["error"] == "notAllowed"
+    assert browser.message({"type": "getDashboard"})["snapshot"]["enabled"] is True
+    browser.click("#download")
+    browser.click("#pdf")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        json_files = list(downloads.glob("NETwarden-*.json"))
+        reports = list(downloads.glob("NETwarden-*.pdf"))
+        if len(reports) == len(json_files) == 1 and reports[0].read_bytes().endswith(b"%%EOF\n"):
+            break
+        time.sleep(0.1)
+    assert len(json_files) == len(reports) == 1, "Missing local dashboard download"
+    snapshot = json_files[0].read_bytes()
+    assert json.loads(snapshot)["scope"] == "local-configuration"
+    pdf = reports[0].read_bytes()
+    encoded_digest = hashlib.sha256(snapshot).hexdigest().encode().hex().encode()
+    assert pdf.startswith(b"%PDF-1.4") and pdf.count(encoded_digest) == 2, "Unmatched audit exports"
+    print("Verified local JSON and PDF downloads with matching SHA-256")
+    options()
+    print("Verified the dashboard and its dedicated message scope")
+    browser.wait("document.querySelector('#category-gambling:enabled')", "category subscriptions")
+    assert not browser.script("return document.querySelector('#category-controls :checked') !== null")
+    # Keep the closed HTTPS proxy in place. The real transport failure must leave the switch off.
+    browser.click("#category-gambling")
+    browser.wait("document.querySelector('#category-status').dataset.error === 'true' && "
+                 "document.querySelector('#category-gambling:enabled')", "failed category import")
+    assert not browser.script("return document.querySelector('#category-gambling').checked")
+    # Feed the packaged worker a synthetic publisher response and verify native rules on loopback.
+    for category in ("gambling", "adult", "social"):
+        address = browser.script("return NetwardenListSources.categories[arguments[0]]", category)
+        reply = browser.message({"type": "importList", "name": category, "text": "0.0.0.0 " + BLOCKED,
+                                 "source": {"type": "https", "url": address, "category": category}})
+        assert reply["ok"] and reply["refresh"][category]["viaCategory"], reply
+        browser.navigate(origin + "/dashboard.html")
+        browser.wait("document.querySelector('#verified')?.textContent === '1 / 1'", "native sample")
+        summary = browser.message({"type": "getDashboard"})["snapshot"]
+        assert summary["lists"]["categories"] == 1 and summary["lists"]["https"]["recentRules"] == 1
+        browser.navigate(source)
+        path = "/category-" + category
+        assert fetch(CONTROL, path) and not fetch(BLOCKED, path)
+        assert seen[CONTROL, path] == 1 and not seen[BLOCKED, path]
+        options()
+        selector = "#category-" + category
+        browser.wait(f"document.querySelector('{selector}:enabled:checked')", "installed category")
+        browser.click(selector)
+        browser.wait(f"document.querySelector('{selector}:enabled:not(:checked)')", "removed category")
+        assert not browser.message({"type": "getLists"})["lists"]
+        browser.navigate(source)
+        assert fetch(BLOCKED, path) and seen[BLOCKED, path] == 1
+        options()
+    print("Verified category import failure, filtering and targeted removal")
     if screenshots:
         for language in ("en", "fr"):
             browser.set_options({"language": language})
@@ -525,6 +580,9 @@ def exercise(browser, server, origin, screenshots):
     private_report = browser.message({"type": "getAutoBlocks"})
     assert private_report["ok"] and not private_report["entries"]
     assert browser.message({"type": "getLists"})["subscriptionsAllowed"] is False
+    browser.navigate(origin + "/dashboard.html")
+    browser.wait("document.querySelector('#feedback')?.textContent && !document.querySelector('#refresh').disabled", "private dashboard refusal")
+    assert browser.script("return document.querySelector('#report').hidden && document.querySelector('#download').disabled")
     browser.call("WebDriver:CloseWindow")
     browser.call("WebDriver:SwitchToWindow", {"handle": current})
     popup(True)
@@ -558,7 +616,13 @@ def main():
         with closing(socket.socket()) as port:
             port.bind(("127.0.0.1", 0))
             marionette_port = port.getsockname()[1]
+        downloads = Path(directory) / "reports"
+        downloads.mkdir()
         prefs = {
+            "browser.download.alwaysOpenPanel": False,
+            "browser.download.folderList": 2, "browser.download.dir": str(downloads),
+            "browser.download.useDownloadDir": True, "pdfjs.disabled": True,
+            "browser.helperApps.neverAsk.saveToDisk": "application/json,application/pdf",
             "marionette.port": marionette_port, "extensions.webextensions.uuids": json.dumps({addon_id: addon_uuid}),
             "network.dns.localDomains": ",".join(HOSTS), "network.trr.mode": 5,
             "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": server.server_port,
@@ -582,7 +646,7 @@ def main():
                                                            "allowPrivateBrowsing": True})
                 assert installed == addon_id
                 browser.call("WebDriver:SetWindowRect", {"width": 1440, "height": 1024})
-                exercise(browser, server, "moz-extension://" + addon_uuid, args.screenshots)
+                exercise(browser, server, "moz-extension://" + addon_uuid, args.screenshots, downloads)
             except Exception:
                 print(log.read_text(errors="replace")[-4500:], flush=True)
                 raise

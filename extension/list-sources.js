@@ -10,6 +10,18 @@ globalThis.NetwardenListSources = (() => {
     stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
   });
 
+  // Standalone lists exclude the unified base. Only exact URLs identify categories.
+  const categories = Object.freeze({
+    gambling: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts",
+    adult: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts",
+    social: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"
+  });
+  const categoryIds = new Map(Object.entries(categories).map(([id, url]) => [url, id]));
+
+  function categoryFor(url) {
+    return categoryIds.get(url);
+  }
+
   async function readText(stream, length, signal) {
     if (Number(length) > maxBytes) {
       await stream?.cancel();
@@ -75,7 +87,7 @@ globalThis.NetwardenListSources = (() => {
   function needsDataConsent(address) {
     // Custom paths and queries can contain access tokens. Compare the entire
     // normalized URL so only the exact bundled preset endpoints are exempt.
-    return globalThis.NetwardenFirefox === true && !Object.values(presets).includes(address);
+    return globalThis.NetwardenFirefox === true && !categoryFor(address) && !Object.values(presets).includes(address);
   }
 
   function requestDataConsent() {
@@ -124,5 +136,5 @@ globalThis.NetwardenListSources = (() => {
     return readText(file.stream(), file.size, signal);
   }
 
-  return Object.freeze({ presets, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
+  return Object.freeze({ presets, categories, categoryFor, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
 })();

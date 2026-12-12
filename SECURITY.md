@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.1.21](https://github.com/duggytuxy/netwarden/releases/tag/v0.1.21) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.2.0](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.0) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -23,6 +23,14 @@ An explicit protection switch in the extension popup can reload one accessible H
 With network protection enabled, the worker also registers a packaged script in the page world on eligible top-level YouTube HTTPS pages. It removes recognized ad arrays from playable video metadata. Player data stays in the page. The script has no extension messaging bridge, and the worker binds each update to a verified Chromium document ID and passes that document a single enablement flag. Disabling protection or allowing the host restores the page hooks for subsequent player responses.
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
+
+## Protection dashboard in 0.2.0
+
+The [dashboard](docs/user-guide.md#protection-dashboard) accepts a fixed aggregate schema. The background script checks the calling extension, page, frame and regular tab. It samples up to three imported browser rules outside the policy write queue. Unknown or excessive exclusion counts, an API failure or a concurrent configuration change make the sample unavailable. The dashboard does not use browser history or the automatic block cache. Neither export includes rule contents or URLs.
+
+The PDF contains the SHA-256 digest of the matching JSON. Both files are unsigned and editable. Compare the digest, independently test allowed and blocked cases and protect the original pair in an access-controlled repository. An attacker who replaces both files can recalculate the digest. A local sample cannot establish fleet coverage, rule content integrity or compliance.
+
+Category subscriptions depend on third-party hosts files. Review their scope and provenance. Downloading a list discloses its category to the provider. Validate representative business flows, especially federated sign-in, and compare the results with the approved policy before broad use.
 
 ## Optional protections in 0.1.21
 
@@ -64,7 +72,7 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.1.21 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.2.0 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
 

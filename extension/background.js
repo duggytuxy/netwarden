@@ -543,6 +543,19 @@ async function changeList(current, message, refreshedSource, prepared) {
   }
   const others = current.catalog.entries.filter(entry => entry.summary.name !== name);
   const old = current.catalog.entries.find(entry => entry.summary.name === name);
+  // A stale options page cannot adopt or remove a manually imported subscription.
+  if (message.type === "importList" && !refreshedSource && source.category && old) {
+    return {ok: false, error: "categoryChanged"};
+  }
+  if (message.type === "removeList") {
+    const installed = old?.source;
+    if (message.sourceId !== undefined && message.sourceId !== installed?.id) return {ok: false, error: "categoryChanged"};
+    if ((message.category !== undefined || installed?.category) &&
+        (!installed?.category || installed.type !== "https" || installed.category !== message.category ||
+         installed.id !== message.sourceId || NetwardenListSources.categoryFor(installed.url) !== message.category)) {
+      return {ok: false, error: "categoryChanged"};
+    }
+  }
   let replacement;
   let feedRules = [];
   if (message.type === "importList") {
@@ -825,7 +838,7 @@ async function handle(message, source, prepared) {
     case "importList":
     case "removeList":
       if (!source.options) return { ok: false, error: "notAllowed" };
-      if (message.type === "importList" && message.source && source.incognito) return {ok: false, error: "notAllowed"};
+      if (source.incognito && (message.source || message.category !== undefined)) return {ok: false, error: "notAllowed"};
       if (message.importToken !== undefined) {
         const intent = pendingImports.get(message.importToken);
         if (!intent || intent.owner !== (source.documentId || source.tabId) || intent.name !== message.name ||
@@ -1123,7 +1136,93 @@ async function dispatchMessage(message, source) {
   return serialized(() => handle(message, source, prepared));
 }
 
+// The dashboard reports saved configuration, never browser activity or site identities.
+// Keep it out of sourceOf so it cannot use the options, popup or warning protocols.
+function dashboardSnapshot({settings, catalog}) {
+  const capturedAt = Date.now();
+  const windowMs = 2 * 60 * 60 * 1000;
+  const https = {windowMs, total: 0, recent: 0, overdue: 0, failed: 0, unknown: 0,
+    rules: 0, recentRules: 0};
+  const lists = {total: catalog.entries.length, https, categories: 0, files: 0, snapshots: 0,
+    rules: 0, capacity: feedCapacity(settings), domains: 0, urls: 0, exclusions: 0, skipped: 0};
+  for (const {source, ids, summary} of catalog.entries) {
+    lists.rules += ids.length;
+    for (const [field, count] of [["domains", summary.blocked], ["urls", summary.urls],
+      ["exclusions", summary.exceptions], ["skipped", summary.skipped]]) {
+      // Old catalog formats may lack a counter. Never present missing data as zero.
+      if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(lists[field]) ||
+          !Number.isSafeInteger(lists[field] + count)) lists[field] = null;
+      else lists[field] += count;
+    }
+    if (source?.type === "https") {
+      https.total++;
+      https.rules += ids.length;
+      if (NetwardenListSources.categoryFor(source.url)) lists.categories++;
+      const last = source.lastChecked;
+      if (source.status === "error") https.failed++;
+      else if (source.status !== "current" || !Number.isSafeInteger(last) || last <= 0 ||
+          last > capturedAt) https.unknown++;
+      else if (capturedAt - last <= windowMs) {
+        https.recent++;
+        https.recentRules += ids.length;
+      } else https.overdue++;
+    } else if (source?.type === "file") lists.files++;
+    else lists.snapshots++;
+  }
+  const switches = ["blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords",
+    "blockWebSockets", "restrictBaseUri", "protectDomains", "guardPasswordDestination", "restrictScriptSources"];
+  const protections = Object.fromEntries(switches.map(key => [key, settings[key] === true]));
+  const counts = {};
+  for (const key of ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles"]) {
+    counts[key] = settings[key].length;
+  }
+  return {ok: true, language: settings.language, theme: settings.theme,
+    snapshot: {schema: 1, scope: "local-configuration", capturedAt,
+      enabled: settings.enabled, mode: settings.mode, protections, counts, lists,
+      sample: {expected: settings.enabled ? Math.min(3, lists.rules) : 0, found: null}}};
+}
+
+// Only a dashboard request can trigger this read. Never hold the policy queue
+// while the browser materializes rules, or send rule conditions to the page.
+async function readDashboard() {
+  const {settings, catalog} = await serialized(load);
+  const response = dashboardSnapshot({settings, catalog});
+  const {sample} = response.snapshot;
+  if (!sample.expected) return response;
+  const ids = catalog.entries.flatMap(entry => entry.ids).sort((a, b) => a - b);
+  const ruleIds = [...new Set([ids[0], ids[Math.floor(ids.length / 2)], ids.at(-1)])];
+  // Exclusion arrays can exceed the normal 4096-domain rule chunk. Skip
+  // expensive or legacy samples rather than loading them on a mobile device.
+  if (ruleIds.length !== sample.expected || catalog.entries.some(entry =>
+    (!Number.isSafeInteger(entry.summary.exceptions) || entry.summary.exceptions < 0 ||
+      entry.summary.exceptions > 4096) && ruleIds.some(id => entry.ids.includes(id)))) return response;
+  try {
+    const rules = await dnr.getDynamicRules({ruleIds});
+    // Wait for any in-flight policy write to finish, including its storage commit.
+    if (!await serialized(() => state?.settings === settings && state.catalog === catalog)) return response;
+    sample.found = ruleIds.filter(id => rules.some(rule => rule.id === id && rule.priority === 2 &&
+      rule.action?.type === "block" && rule.condition?.resourceTypes?.includes("main_frame"))).length;
+  } catch {
+    // An unavailable or stale observation must never look like zero installed rules.
+    sample.found = null;
+  }
+  return response;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.type === "getDashboard") {
+    if (!Object.hasOwn(message, "type") || Object.keys(message).length !== 1 ||
+        sender.id !== chrome.runtime.id || sender.origin !== extensionOrigin ||
+        sender.url !== chrome.runtime.getURL("dashboard.html") || sender.frameId !== 0 ||
+        !Number.isInteger(sender.tab?.id) || sender.tab.id < 0 || sender.tab.incognito !== false ||
+        chrome.extension?.inIncognitoContext === true) {
+      reply({ok: false, error: "notAllowed"});
+      return false;
+    }
+    readDashboard().then(reply,
+      () => reply({ok: false, error: "storageError"}));
+    return true;
+  }
   if (message?.type === "getOpaqueSettings" && sender.id === chrome.runtime.id && sender.origin === "null" &&
       Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 && Number.isInteger(sender.frameId) &&
       /^(?:https?:|about:(?:blank|srcdoc)(?:[#?]|$)|data:|blob:)/.test(sender.url)) {

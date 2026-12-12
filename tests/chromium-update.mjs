@@ -13,7 +13,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.20.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.1.21.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -79,6 +79,10 @@ test("a signed Chromium update preserves filter modes, configured protection, im
   }
   if (previous.localeCompare("0.1.13", "en", {numeric: true}) >= 0) settings.restrictBaseUri = true;
   if (previous.localeCompare("0.1.20", "en", {numeric: true}) >= 0) settings.pausedSites = ["pause-update.test"];
+  if (previous.localeCompare("0.1.21", "en", {numeric: true}) >= 0) {
+    Object.assign(settings, {protectDomains: true, protectedDomains: ["bank.test"], guardPasswordDestination: true,
+      restrictScriptSources: true, scriptProfiles: ["app-update.test cdn-update.test"]});
+  }
   const hosts = ["update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
     "second-feed.test", "safe.second-feed.test", "manual.test", "path-feed.test", "ads.doubleclick.net"];
   const hits = [];
