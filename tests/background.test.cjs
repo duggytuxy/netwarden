@@ -455,8 +455,8 @@ test("failed DNR or preference writes preserve the previous setting and its netw
   assert.equal((await send(popup, patch({ enabled: false }))).settings.enabled, false);
 });
 
-function popupReloadFixture() {
-  const instance = worker();
+function popupReloadFixture(firefoxOrigin) {
+  const instance = worker(undefined, false, firefoxOrigin);
   const { chrome, data } = instance;
   const target = { tabId: 8, windowId: 2, url: "https://mail.test/inbox" };
   const tab = { id: target.tabId, windowId: target.windowId, url: target.url, active: true };
@@ -481,6 +481,118 @@ function popupReloadFixture() {
   const toggle = enabled => ({ type: "setPopupProtection", enabled, target });
   return { ...instance, document, tab, reloads, toggle };
 }
+
+test("a site pause survives worker restart, covers child frames and leaves other sites protected", async () => {
+  const w = popupReloadFixture();
+  const target = w.toggle(true).target;
+  const message = {type: "setSiteProtection", enabled: false, expectedPause: null, target};
+  w.tab.incognito = false;
+  await w.send(options, patch({enabled: true, mode: "all", restrictBaseUri: true, allowlist: ["trusted.test"],
+    blocklist: ["manual.test"], blockUnsafePasswords: true}));
+  const reads = w.counts.payloadReads;
+  const result = await w.send(popup, message);
+  assert.equal(result.ok, true);
+  assert.equal(result.settings.enabled, true);
+  assert.deepEqual(result.settings.pausedSites, ["mail.test"]);
+  assert.deepEqual(result.settings.allowlist, ["trusted.test"]);
+  assert.equal(w.counts.payloadReads, reads);
+  const allow = w.data.rules.find(rule => rule.id === 5);
+  assert.equal(allow.action.type, "allowAllRequests");
+  assert.deepEqual(allow.condition.requestDomains, ["mail.test"]);
+  assert.deepEqual(allow.condition.resourceTypes, ["main_frame"]);
+  const mode = w.data.sessionRules.find(rule => rule.id === 1);
+  assert.ok(w.data.rules.find(rule => rule.id === 3).priority > mode.priority);
+  assert.ok(mode.priority > allow.priority && allow.priority > w.data.rules.find(rule => rule.id === 2).priority);
+  assert.deepEqual(mode.condition.excludedRequestDomains, ["trusted.test"]);
+  assert.deepEqual(w.data.sessionRules.find(rule => rule.id === 1).condition.excludedInitiatorDomains, ["mail.test"]);
+  const next = worker(w.data);
+  const page = {...website, url: target.url, origin: "https://mail.test", tab: w.tab};
+  const frame = {...website, frameId: 1, tab: w.tab};
+  const embedded = {...page, frameId: 1, tab: {...website.tab, url: website.url}};
+  for (const sender of [page, frame, {...frame, origin: "null", url: "about:srcdoc"}]) {
+    const settings = (await next.send(sender, sender.origin === "null" ? {type: "getOpaqueSettings"} : get)).settings;
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.webmailPrompt, false);
+  }
+  for (const sender of [website, embedded, options]) assert.equal((await next.send(sender, get)).settings.enabled, true);
+  assert.deepEqual((await next.send(options, get)).settings.pausedSites, ["mail.test"]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(w.reloads, [{id: 8, enabled: true}]);
+  assert.equal((await w.send(popup, {...message, enabled: true, expectedPause: "mail.test"})).ok, true);
+  assert.deepEqual(w.data.local.settings.pausedSites, []);
+  assert.ok(!w.data.rules.some(rule => rule.id === 5));
+  assert.equal((await w.send(page, get)).settings.enabled, true);
+
+  const nested = "shop.mail.test";
+  await w.send(options, patch({pausedSites: ["mail.test", nested, "other.mail.test"]}));
+  w.tab.url = "https://" + nested + "/";
+  const resume = {...message, enabled: true, target: {...target, url: w.tab.url}};
+  assert.equal((await w.send(popup, {...resume, expectedPause: nested})).error, "siteChanged");
+  assert.deepEqual((await w.send(popup, {...resume, expectedPause: "mail.test"})).settings.pausedSites, ["other.mail.test"]);
+});
+
+test("site controls reject private, stale and untrusted requests and roll back failed writes", async () => {
+  const w = popupReloadFixture();
+  const target = w.toggle(true).target;
+  const message = {type: "setSiteProtection", enabled: false, expectedPause: null, target};
+  for (const sender of [website, options, {...popup, tab: w.tab}]) {
+    assert.equal((await w.send(sender, message)).error, "notAllowed");
+  }
+  assert.equal((await w.send(popup, message)).error, "siteChanged");
+  await w.send(options, patch({enabled: true}));
+  w.tab.incognito = true;
+  assert.equal((await w.send(popup, message)).error, "sitePrivate");
+  w.tab.incognito = false;
+  w.tab.pendingUrl = "https://another.test/";
+  assert.equal((await w.send(popup, message)).error, "siteChanged");
+  delete w.tab.pendingUrl;
+  assert.equal((await w.send(popup, {...message, expectedPause: "mail.test"})).error, "siteChanged");
+  w.failures.local = true;
+  assert.equal((await w.send(popup, message)).error, "updateError");
+  assert.ok(!w.data.rules.some(rule => rule.id === 5));
+  assert.deepEqual((await w.send(popup, get)).settings.pausedSites, []);
+  await w.send(options, patch({blocklist: ["mail.test"]}));
+  assert.equal((await w.send(popup, message)).error, "siteBlocked");
+  await w.send(options, patch({blocklist: [], pausedSites: Array.from({length: 256}, (_, i) => i + ".example")}));
+  assert.equal((await w.send(popup, message)).error, "siteFull");
+  assert.equal((await w.send(options, {...patch({pausedSites: []}), previousSites: []})).error, "siteChanged");
+  assert.equal(w.data.local.settings.pausedSites.length, 256);
+  assert.equal(w.data.local.settings.enabled, true);
+  assert.deepEqual(w.reloads, []);
+});
+
+test("only Firefox Android can manage the active document hidden by its own panel", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const w = popupReloadFixture(origin);
+  const sender = {id: w.chrome.runtime.id, url: origin + "/popup.html", origin, frameId: 0};
+  const target = w.toggle(true).target;
+  const message = {type: "setSiteProtection", enabled: false, expectedPause: null, target};
+  w.tab.incognito = false;
+  w.tab.status = "complete";
+  w.document.visible = false;
+  await w.send(sender, patch({enabled: true}));
+  w.chrome.runtime.getPlatformInfo = async () => ({os: "linux"});
+  assert.equal((await w.send(sender, message)).error, "siteChanged");
+  w.chrome.runtime.getPlatformInfo = async () => ({os: "android"});
+  for (const change of [{active: false}, {status: "loading"}, {windowId: 3}, {url: "https://mail.test/other"}]) {
+    const original = {...w.tab};
+    Object.assign(w.tab, change);
+    assert.equal((await w.send(sender, message)).error, "siteChanged");
+    Object.assign(w.tab, original);
+  }
+  w.tab.incognito = true;
+  assert.equal((await w.send(sender, message)).error, "sitePrivate");
+  w.tab.incognito = false;
+  assert.deepEqual((await w.send(sender, message)).settings.pausedSites, ["mail.test"]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(w.reloads, [{id: target.tabId, enabled: true}]);
+  const chromium = popupReloadFixture();
+  chromium.document.visible = false;
+  chromium.tab.incognito = false;
+  chromium.chrome.runtime.getPlatformInfo = async () => ({os: "android"});
+  await chromium.send(options, patch({enabled: true}));
+  assert.equal((await chromium.send(popup, message)).error, "siteChanged");
+});
 
 test("only a committed toolbar switch reloads the clicked document", async () => {
   const { send, failures, toggle, reloads } = popupReloadFixture();
@@ -1014,6 +1126,8 @@ test("the base URI guard and its blocked-child rule fit a full catalog including
     allowlist: ["trusted.test"], blocklist: ["child.trusted.test"]}))).ok, true);
   assert.equal((await send(options, {type: "exportBackup", token})).ok, true);
   const legacy = data.transfer.blob;
+  assert.equal((await send(options, patch({pausedSites: ["site.test"]}))).error, "ruleLimit");
+  assert.deepEqual((await send(options, get)).settings.pausedSites, []);
   assert.equal((await send(options, patch({restrictBaseUri: true}))).ok, true);
   assert.equal(data.rules.length, dnr.MAX_NUMBER_OF_DYNAMIC_RULES);
   assert.ok(data.rules.some(item => item.id === 6));
@@ -1135,7 +1249,7 @@ test("backups restore saved settings and effective rules per source without tran
   const text = await exported.text();
   assert.doesNotMatch(text, /private-history|badge\.4|fingerprint|ruleId/);
   const records = text.trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false}, saved);
+  assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false, pausedSites: []}, saved);
   assert.deepEqual(records[1].exceptions, ["safe.filter.test"]);
   const old = await send(popup, patch({enabled: false, language: "it", theme: "light"}));
   await send(options, removeList("First"));

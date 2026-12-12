@@ -19,10 +19,11 @@ import uuid
 import zipfile
 
 SOURCE = "source.firefox.test"
+SECOND = "second.other.test"
 BLOCKED = "listed.firefox.test"
 CONTROL = "allowed.example.test"
 MISLEADING = "github.com.fixture.test"
-HOSTS = (SOURCE, BLOCKED, CONTROL, MISLEADING)
+HOSTS = (SOURCE, SECOND, BLOCKED, CONTROL, MISLEADING)
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -338,43 +339,42 @@ def exercise(browser, server, origin, screenshots):
     assert seen[CONTROL, "/external"] == 0 and seen[SOURCE, "/internal"] == 0
     browser.set_options({"mode": "listed"})
 
-    def new_tab(path, active):
+    def new_tab(address, active):
         return browser.promise("browser.tabs.create({active:arguments[1], url:arguments[0]}).then(tab => tab.id)",
-                               url(SOURCE, path), active)
+                               address, active)
 
-    inactive = new_tab("/inactive", False)
-    tab = new_tab("/toolbar", True)
-    try:
+    def loaded_document(tab_id, address, previous=None):
+        # A newly created tab can report about:blank as complete. A reload can briefly expose the old document.
+        return browser.promise("""(async () => {
+          const [tabId, address, previous] = arguments;
+          for (let i=0; i<125; ++i) {
+            const current = await browser.tabs.get(tabId);
+            if (current.url === address && current.status === 'complete') {
+              const [frame] = await browser.scripting.executeScript({target:{tabId}, func:() => location.href});
+              if (frame.result === address && frame.documentId && frame.documentId !== previous) return frame.documentId;
+            }
+            await new Promise(resolve => setTimeout(resolve, 40));
+          }
+          throw new Error('The Firefox tab did not finish loading ' + address);
+        })()""", tab_id, address, previous)
+
+    def toggle_action(selector, enabled, paused):
         # Keep Marionette on the options tab while the real action panel targets the selected web tab.
-        probe = browser.promise("""(async () => {
-          const tab = arguments[0];
+        settings = browser.promise("""(async () => {
+          const [selector, enabled, paused] = arguments;
           const pause = () => new Promise(resolve => setTimeout(resolve, 40));
-          // tabs.create may expose the initial about:blank document as complete before the fixture commits.
-          let loaded = await browser.tabs.get(tab);
-          for (let i=0; i<100 && (loaded.url !== arguments[1] || loaded.status !== 'complete'); ++i) {
-            await pause();
-            loaded = await browser.tabs.get(tab);
-          }
-          if (loaded.url !== arguments[1] || loaded.status !== 'complete') {
-            throw new Error('The active Firefox tab did not finish loading the toolbar fixture');
-          }
-          const [source] = await browser.scripting.executeScript({target:{tabId:tab}, world:'ISOLATED', func:async () => ({
-            stored: await browser.storage.local.get(null),
-            mutation: await browser.runtime.sendMessage({type:'updateSettings', patch:{enabled:false}})
-          })});
-          if (Object.keys(source.result.stored).length || source.result.mutation.error !== 'notAllowed') {
-            throw new Error('Untrusted document received access to private settings');
-          }
           await browser.action.openPopup();
           for (let i=0; i<100; ++i) {
             const panel = browser.extension.getViews({type:'popup'})[0];
-            const control = panel?.document?.querySelector('#disable');
-            if (control && !control.disabled) {
+            const control = panel?.document?.querySelector(selector);
+            if (control && !control.disabled && !control.hidden) {
               control.click();
               for (let j=0; j<100; ++j) {
-                if ((await browser.runtime.sendMessage({type:'getSettings'})).settings.enabled === false) {
+                const {settings} = await browser.runtime.sendMessage({type:'getSettings'});
+                if (settings.enabled === enabled && settings.pausedSites.length === paused.length &&
+                    paused.every(host => settings.pausedSites.includes(host))) {
                   panel.close();
-                  return true;
+                  return settings;
                 }
                 await pause();
               }
@@ -382,13 +382,72 @@ def exercise(browser, server, origin, screenshots):
             }
             await pause();
           }
-          return false;
-        })()""", tab, url(SOURCE, "/toolbar"))
-        assert probe, "The real Firefox toolbar popup did not toggle protection"
-        deadline = time.monotonic() + 5
-        while seen[SOURCE, "/toolbar"] < 2 and time.monotonic() < deadline:
-            time.sleep(.05)
-        assert seen[SOURCE, "/toolbar"] == 2 and seen[SOURCE, "/inactive"] == 1, seen
+          throw new Error('The real Firefox toolbar popup did not apply ' + selector);
+        })()""", selector, enabled, paused)
+        assert settings["enabled"] is enabled and settings["pausedSites"] == paused, settings
+
+    def fetch_imported(tab_id, expected):
+        # Fetch in the page itself so the browser uses its web initiator and the installed network rules.
+        result = browser.promise("""browser.scripting.executeScript({
+          target:{tabId:arguments[0]}, world:'MAIN', args:[arguments[1]],
+          func:address => fetch(address, {cache:'no-store'}).then(response => response.ok, () => false)
+        }).then(([frame]) => frame.result)""", tab_id, url(CONTROL, "/imported"))
+        assert result is expected, (tab_id, result)
+
+    active_url, inactive_url = url(SOURCE, "/toolbar"), url(SECOND, "/inactive")
+    inactive = new_tab(inactive_url, False)
+    tab = new_tab(active_url, True)
+    try:
+        active_doc = loaded_document(tab, active_url)
+        inactive_doc = loaded_document(inactive, inactive_url)
+        probe = browser.promise("""browser.scripting.executeScript({target:{tabId:arguments[0]}, world:'ISOLATED',
+          func:async () => ({
+            stored: await browser.storage.local.get(null),
+            mutation: await browser.runtime.sendMessage({type:'updateSettings', patch:{enabled:false}})
+          })
+        }).then(([frame]) => frame.result)""", tab)
+        assert not probe["stored"] and probe["mutation"]["error"] == "notAllowed", probe
+        fetch_imported(tab, False)
+        fetch_imported(inactive, False)
+        assert seen[CONTROL, "/imported"] == 0
+
+        toggle_action("#disable", True, [SOURCE])
+        active_doc = loaded_document(tab, active_url, active_doc)
+        assert loaded_document(inactive, inactive_url) == inactive_doc
+        browser.wait("document.querySelector('#pausedSites').value === " + json.dumps(SOURCE) +
+                     " && !document.getElementById('paused-sites-panel').hidden", "visible site exception")
+        assert browser.script("return !document.querySelector('#allowlist').value")
+        fetch_imported(tab, True)
+        assert seen[CONTROL, "/imported"] == 1
+        fetch_imported(inactive, False)
+        assert seen[CONTROL, "/imported"] == 1
+        assert seen[SOURCE, "/toolbar"] == 2 and seen[SECOND, "/inactive"] == 1, seen
+
+        for mode in ("external", "all"):
+            browser.set_options({"mode": mode})
+            strict = browser.promise("browser.declarativeNetRequest.getSessionRules().then(r => r.find(x => x.id === 1))")
+            assert SOURCE in strict["condition"]["excludedInitiatorDomains"] and strict["priority"] > 4
+            fetch_imported(tab, True)
+            fetch_imported(inactive, False)
+        browser.set_options({"mode": "listed"})
+        assert seen[CONTROL, "/imported"] == 3
+        toggle_action("#enable", True, [])
+        browser.wait("document.getElementById('paused-sites-panel').hidden", "removed site exception")
+        active_doc = loaded_document(tab, active_url, active_doc)
+        assert loaded_document(inactive, inactive_url) == inactive_doc
+        fetch_imported(tab, False)
+        fetch_imported(inactive, False)
+        assert seen[CONTROL, "/imported"] == 3
+        assert seen[SOURCE, "/toolbar"] == 3 and seen[SECOND, "/inactive"] == 1, seen
+        print("Verified site pause and resume with the real Firefox popup and an independent protected tab", flush=True)
+
+        toggle_action("#global-toggle", False, [])
+        loaded_document(tab, active_url, active_doc)
+        assert loaded_document(inactive, inactive_url) == inactive_doc
+        assert seen[SOURCE, "/toolbar"] == 4 and seen[SECOND, "/inactive"] == 1, seen
+        fetch_imported(tab, True)
+        fetch_imported(inactive, True)
+        assert seen[CONTROL, "/imported"] == 5
     finally:
         browser.promise("browser.tabs.remove(arguments[0])", [tab, inactive])
     assert badge() == "", "Disabling protection must clear the Firefox action badge"

@@ -10,7 +10,7 @@ export async function testSettingsTransfer(browser, options, set, directory, sub
   await options.call("Page.bringToFront");
   await browser.send("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: directory});
   try {
-    await set({language: "it", theme: "dark", allowlist: ["trusted.example"], blocklist: ["custom.example"],
+    await set({language: "it", theme: "dark", pausedSites: ["pause.example"], allowlist: ["trusted.example"], blocklist: ["custom.example"],
       blockUnsafePasswords: true, blockWebSockets: true, restrictBaseUri: true});
     assert.ok((await message({type: "importList", name, text:
       "blocked.example\n@@||allowed.blocked.example^\nhttps://exact.example/Path?case=Keep"})).ok);
@@ -23,7 +23,7 @@ export async function testSettingsTransfer(browser, options, set, directory, sub
     assert.deepEqual(list, {name, subscription:null, domains:["blocked.example"], exceptions:["allowed.blocked.example"],
       urls:["https://exact.example/Path?case=Keep"], counts:{blocked:1, exceptions:1, urls:1, skipped:0}});
     await message({type:"removeList", name});
-    await set({language: "en", theme: "light", allowlist: [], blocklist: [], blockUnsafePasswords: false,
+    await set({language: "en", theme: "light", pausedSites: [], allowlist: [], blocklist: [], blockUnsafePasswords: false,
       blockWebSockets: false, restrictBaseUri: false});
     const {root} = await options.call("DOM.getDocument");
     const {nodeId} = await options.call("DOM.querySelector", {nodeId: root.nodeId, selector: "#backup-file"});
@@ -33,6 +33,8 @@ export async function testSettingsTransfer(browser, options, set, directory, sub
     await until("restored list in the options page", () => options.evaluate(
       "document.getElementById('imported-lists').textContent.includes('portable-test.txt') && document.documentElement.lang === 'it'"));
     assert.deepEqual((await message({type:"getSettings"})).settings, saved);
+    assert.equal(await options.evaluate("document.getElementById('pausedSites').value"), "pause.example");
+    assert.ok(await options.evaluate("!!document.getElementById('pausedSites').getClientRects().length"));
     assert.equal((await message({type:"getLists"})).lists[0].name, name);
 
     const url = "https://destination.test/hourly.txt?edition=two";

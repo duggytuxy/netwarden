@@ -203,6 +203,10 @@ globalThis.NetwardenRequestMatcher = (() => {
     // Leave those uncommon errors unattributed.
     const host = url.hostname;
     if (host.endsWith(".")) return null;
+    // A second extension can cancel an otherwise permitted request.
+    // Avoid claiming those errors as automatic blocks on paused sites.
+    if (current.settings.pausedSites?.length && details.type !== "main_frame" &&
+        NetwardenPolicy.pausedSite(current.settings, initiator)) return null;
     if (initiator.endsWith(".")) {
       const normalized = new URL(details.initiator);
       normalized.hostname = initiator.replace(/\.+$/, "");
@@ -222,11 +226,13 @@ globalThis.NetwardenRequestMatcher = (() => {
     for (const {rule, matches} of coreFor(current.rules)) {
       if (!matches(details, url, requestSuffixes, initiatorSuffixes)) continue;
       if (rule.action.type === "allow") return null;
-      if (rule.priority >= 2) return rule.id;
+      if (rule.id !== 1 && rule.id !== 7) return rule.id;
       navigationMode = rule.id;
       break;
     }
     const {catalog, settings} = current;
+    if (details.type === "main_frame" && settings.pausedSites?.length &&
+        NetwardenPolicy.pausedSite(settings, host)) return navigationMode;
     if (!catalog.entries.length || (details.type !== "main_frame" &&
         !(settings.blockResources && NetwardenProtectionRules.resourceTypes.includes(details.type)))) return navigationMode;
     const index = await indexedFeeds(catalog.version, readFeeds);

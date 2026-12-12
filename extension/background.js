@@ -61,7 +61,7 @@ async function syncYouTubePlayer(settings) {
   const hostRules = policy.compileHostRules(settings);
   const hosts = settings.enabled && settings.blockResources ? playerHosts.filter(host => {
     const url = new URL("https://" + host + "/");
-    return policy.evaluate(settings, url, url, hostRules).reason !== "allowlist";
+    return !policy.pausedSite(settings, host) && policy.evaluate(settings, url, url, hostRules).reason !== "allowlist";
   }) : [];
   const matches = hosts.map(host => "https://" + host + "/*");
   if (!playerMatches) {
@@ -89,6 +89,23 @@ function serialized(work) {
   return result;
 }
 
+// Match the top-level site, never a tracker destination in another tab.
+// Keep the manual block rule above this exception, even on a paused site.
+function siteDomains(settings) {
+  const hosts = settings.pausedSites;
+  if (!globalThis.NetwardenFirefox) return hosts;
+  return hosts.flatMap(host => host.includes(":") || /^[0-9.]+$/.test(host) ? [host] : [host, host + "."]);
+}
+
+function documentSettings(settings, address) {
+  if (settings.enabled && settings.pausedSites?.length && /^https?:\/\//.test(address)) {
+    let url;
+    try { url = new URL(address); } catch { return settings; }
+    if (policy.pausedSite(settings, url.hostname)) return {...settings, enabled: false, webmailPrompt: false};
+  }
+  return settings;
+}
+
 function rulesFor(settings, initiators, catalog) {
   if (!settings.enabled) return [];
   const httpTypes = settings.blockResources ? allResources : navigationOnly;
@@ -110,24 +127,30 @@ function rulesFor(settings, initiators, catalog) {
         { resourceTypes: navigationOnly, regexFilter: "^https?://$" } });
 
   }
-  navigation.addRules(rules, settings.mode, initiators);
+  const paused = siteDomains(settings);
+  navigation.addRules(rules, settings.mode, initiators, paused, settings.allowlist);
+  if (paused.length) {
+    rules.push({id: 5, priority: 4, action: {type: "allowAllRequests"},
+      condition: {requestDomains: paused, regexFilter: "^https?://", resourceTypes: ["main_frame"]}});
+  }
   if ((automatic || settings.mode !== "listed") && settings.allowlist.length) {
     rules.push({ id: 2, priority: 3, action: { type: "allow" },
       condition: { requestDomains: settings.allowlist, regexFilter, resourceTypes } });
   }
   if (settings.blocklist.length) {
-    rules.push({ id: 3, priority: 4, action: { type: "block" },
+    rules.push({ id: 3, priority: 6, action: { type: "block" },
       condition: { requestDomains: settings.blocklist, regexFilter, resourceTypes } });
   }
   if (settings.restrictBaseUri) {
     const condition = { regexFilter: "^https?://", resourceTypes: ["main_frame", "sub_frame"] };
-    if (settings.allowlist.length) condition.excludedRequestDomains = settings.allowlist;
+    const exceptions = [...new Set([...settings.allowlist, ...paused])];
+    if (exceptions.length) condition.excludedRequestDomains = exceptions;
     // Apply to each document by its own host, including frames loaded by the extension.
     // Appending a separate policy keeps the site's original CSP enforceable.
     rules.push({ id: 6, priority: 11, action: { type: "modifyHeaders", responseHeaders: [
       { header: "content-security-policy", operation: "append", value: "base-uri 'self'" }
     ] }, condition });
-    const blockedChildren = settings.blocklist.filter(host => settings.allowlist.some(allowed =>
+    const blockedChildren = settings.blocklist.filter(host => exceptions.some(allowed =>
       host === allowed || host.endsWith("." + allowed)));
     if (blockedChildren.length) rules.push({id: 8, priority: 11, action: rules.at(-1).action,
       condition: {regexFilter: "^https?://", resourceTypes: ["main_frame", "sub_frame"], requestDomains: blockedChildren}});
@@ -145,12 +168,13 @@ function sharedQuota() {
 function feedCapacity(settings, legacyBackup = false) {
   const builtins = NetwardenProtectionRules.build({...policy.defaults(), enabled: true});
   const capacity = Math.min(dnr.MAX_NUMBER_OF_DYNAMIC_RULES || dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES || 5000, 5000);
+  const reserved = settings.pausedSites?.length ? 6 : 5;
   // Public 0.1.17 backups may contain every entry admitted with its original settings.
-  if (legacyBackup) return capacity - builtins.length - 5;
-  // Durable IDs 2, 3, 4, 6 and 8 must fit for every combination of options.
-  if (!sharedQuota()) return capacity - builtins.length - 5;
+  if (legacyBackup) return capacity - builtins.length - reserved;
+  // Reserve the additional site rule only while the profile has pauses.
+  if (!sharedQuota()) return capacity - builtins.length - reserved;
   const dynamicBuiltins = builtins.filter(rule => !legacyAdIds.has(rule.id));
-  return capacity - dynamicBuiltins.length - 5 - sessionCoreIds.length - warnings.permitIds.length - downloadSlots.length;
+  return capacity - dynamicBuiltins.length - reserved - sessionCoreIds.length - warnings.permitIds.length - downloadSlots.length;
 }
 
 function scopedFeeds(rules, settings) {
@@ -351,7 +375,7 @@ function sourceOf(sender) {
     const mail = topLevelWebDocument && policy.isWebmail(url);
     const playerDocument = topLevelWebDocument && url.protocol === "https:" && !url.port &&
       playerHosts.includes(url.hostname) && typeof sender.documentId === "string" && sender.documentId;
-    return { initiator, mail, topLevelWebDocument, webUrl: url.href, frameId: sender.frameId, documentId: sender.documentId,
+    return { initiator, mail, topLevelWebDocument, siteUrl: topLevelWebDocument ? url.href : sender.tab.url, webUrl: url.href, frameId: sender.frameId, documentId: sender.documentId,
       playerDocument, tabId: sender.tab.id, incognito: sender.tab.incognito !== false };
   } catch {
     return;
@@ -360,6 +384,12 @@ function sourceOf(sender) {
 
 async function update(current, patch, source) {
   const settings = patch ? policy.normalizeSettings({ ...current.settings, ...patch }) : current.settings;
+  // An older full catalog must still round-trip. Refuse the new exception
+  // before making any changes if it would consume a reserved rule slot.
+  if (settings.pausedSites.length && !current.settings.pausedSites.length &&
+      current.catalog.entries.reduce((count, entry) => count + entry.ids.length, 0) > feedCapacity(settings)) {
+    throw new Error("ruleLimit");
+  }
   const settingsChanged = patch && JSON.stringify(current.settings) !== JSON.stringify(settings);
   const initiators = await navigation.update(current.initiators, settings, source);
   if (!settingsChanged && initiators === current.initiators) return;
@@ -370,7 +400,7 @@ async function update(current, patch, source) {
       initiators.privateTabs !== current.initiators.privateTabs)) {
     // Only a change to the actual covered suffixes or private tab IDs changes a native rule.
     rules = current.rules.filter(rule => rule.id !== 1 && rule.id !== 7);
-    navigation.addRules(rules, settings.mode, initiators);
+    navigation.addRules(rules, settings.mode, initiators, siteDomains(settings), settings.allowlist);
   }
   const scopeChanged = settings.blockResources !== current.settings.blockResources ||
     settings.blockWebSockets !== current.settings.blockWebSockets;
@@ -758,9 +788,10 @@ async function handle(message, source, prepared) {
       return { ok: true };
     }
     case "getSettings": {
+      const effective = documentSettings(current.settings, source.siteUrl);
       if (!source.extensionPage && source.documentId && (current.settings.blockUnsafePasswords || message.hadPasswordGuard)) {
         void chrome.scripting.executeScript({target: {tabId: source.tabId, documentIds: [source.documentId]}, world: "MAIN",
-          func: notifyFormRoots, args: [current.settings.enabled && current.settings.blockUnsafePasswords],
+          func: notifyFormRoots, args: [effective.enabled && effective.blockUnsafePasswords],
           injectImmediately: true}).catch(() => {});
       }
       // Reconcile this tab as its new document starts, including pages that
@@ -768,7 +799,7 @@ async function handle(message, source, prepared) {
       const restore = source.topLevelWebDocument && current.settings.enabled ?
         badges.restore(source.tabId).catch(() => {}) : undefined;
       await Promise.all([update(current, null, source), restore]);
-      return message.includeSettings === false ? {ok: true} : {ok: true, settings: current.settings};
+      return message.includeSettings === false ? {ok: true} : {ok: true, settings: effective};
     }
     case "openProtectionControls":
       if (!source.mail || !current.settings.webmailPrompt || current.settings.enabled) return {ok: false, error: "notAllowed"};
@@ -782,6 +813,12 @@ async function handle(message, source, prepared) {
     }
     case "updateSettings":
       if (!source.options && !source.popup) return { ok: false, error: "notAllowed" };
+      if (message.patch?.pausedSites !== undefined) {
+        if (source.incognito) return {ok: false, error: "sitePrivate"};
+        if (message.previousSites && JSON.stringify(message.previousSites) !== JSON.stringify(current.settings.pausedSites)) {
+          return {ok: false, error: "siteChanged"};
+        }
+      }
       if (!policy.validPatch(message.patch)) return { ok: false, error: "invalidSettings" };
       await update(current, message.patch);
       break;
@@ -936,28 +973,62 @@ chrome.alarms.onAlarm.addListener(alarm => {
   }).catch(() => {});
 });
 
-async function visiblePopupDocument(target, documentId) {
+async function popupDocument(target, documentId) {
   if (!Number.isInteger(target?.tabId) || target.tabId < 0 || !Number.isInteger(target.windowId) ||
       target.windowId < 0 || typeof target.url !== "string" || !/^https?:\/\//.test(target.url)) return;
   const frames = { tabId: target.tabId };
   if (documentId) frames.documentIds = [documentId];
-  // Chromium identifies the document and enforces site access, including protected websites.
+  // The browser binds the check to a document and enforces site access.
   const [frame] = await chrome.scripting.executeScript({
     target: frames, injectImmediately: true,
-    func: url => window === window.top && document.visibilityState === "visible" && location.href === url,
+    func: url => window === window.top && location.href === url && document.visibilityState,
     args: [target.url]
   });
-  if (frame?.frameId === 0 && frame.result) return frame.documentId;
+  if (frame?.frameId !== 0 || !frame.documentId) return;
+  if (frame.result === "visible") return frame.documentId;
+  // Firefox for Android hides the selected document while its extension panel
+  // covers the screen. Both callers still check the active tab and focused window.
+  if (frame.result === "hidden" && globalThis.NetwardenFirefox &&
+      (await chrome.runtime.getPlatformInfo()).os === "android") return frame.documentId;
 }
 
 async function reloadPopupDocument(target, originalDocument, enabled) {
   const documentId = await originalDocument;
-  if (!documentId || await visiblePopupDocument(target, documentId) !== documentId) return;
+  if (!documentId || await popupDocument(target, documentId) !== documentId) return;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowId: target.windowId });
   if (tab?.id === target.tabId && !tab.pendingUrl && (!globalThis.NetwardenFirefox || tab.status === "complete") &&
       tab.url === target.url && state?.settings.enabled === enabled) {
     await chrome.tabs.reload(target.tabId);
   }
+}
+
+// A stale toolbar panel must never turn a failed site edit into a global toggle.
+async function changePopupSite({target, enabled, expectedPause}) {
+  const stale = {ok: false, error: "siteChanged"};
+  const documentId = await popupDocument(target).catch(() => undefined);
+  if (!documentId) return stale;
+  const host = policy.normalizeHost(new URL(target.url).hostname);
+  if (!host) return stale;
+  const result = await serialized(async () => {
+    const current = await load();
+    const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true, windowId: target.windowId});
+    if (tab?.id !== target.tabId || tab.pendingUrl || tab.url !== target.url || !current.settings.enabled ||
+        (globalThis.NetwardenFirefox && tab.status !== "complete")) return stale;
+    if (tab.incognito !== false) return {ok: false, error: "sitePrivate"};
+    const settings = current.settings;
+    const match = policy.pausedSite(settings, host);
+    if ((match || null) !== expectedPause || enabled !== Boolean(match)) return stale;
+    if (policy.evaluate(settings, tab.url, tab.url).reason === "blocklist") return {ok: false, error: "siteBlocked"};
+    if (!enabled && settings.pausedSites.length >= 256) return {ok: false, error: "siteFull"};
+    // The popup names the outermost pause. Remove all matching entries so
+    // resuming a child actually works, without disturbing explicit siblings.
+    const pausedSites = enabled ? settings.pausedSites.filter(site => host !== site && !host.endsWith("." + site)) :
+      [...settings.pausedSites, host];
+    await update(current, {pausedSites});
+    return {ok: true, settings: current.settings};
+  });
+  if (result.ok) void reloadPopupDocument(target, documentId, true).catch(() => {});
+  return result;
 }
 
 // Backup parsing can be large. Keep at most one decoder in memory without
@@ -999,7 +1070,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === "getOpaqueSettings" && sender.id === chrome.runtime.id && sender.origin === "null" &&
       Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 && Number.isInteger(sender.frameId) &&
       /^(?:https?:|about:(?:blank|srcdoc)(?:[#?]|$)|data:|blob:)/.test(sender.url)) {
-    serialized(load).then(current => reply({ok: true, settings: current.settings}),
+    serialized(load).then(current => reply({ok: true, settings: documentSettings(current.settings, sender.tab.url)}),
       () => reply({ok: false, error: "storageError"}));
     return true;
   }
@@ -1007,6 +1078,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!source || !message || typeof message !== "object") {
     reply({ ok: false, error: "notAllowed" });
     return false;
+  }
+  if (message.type === "setSiteProtection") {
+    if (!source.popup || sender.tab || source.incognito || typeof message.enabled !== "boolean") {
+      reply({ok: false, error: "notAllowed"});
+      return false;
+    }
+    changePopupSite(message).then(reply, error => reply({ok: false,
+      error: error.message === "ruleLimit" ? "ruleLimit" : "updateError"}));
+    return true;
   }
   if (message.type === "downloadSubscription") {
     if (!source.options || source.incognito) {
@@ -1033,7 +1113,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   // Start the document check at the click. A suspended renderer must not hold up settings writes.
   const originalDocument = source.popup && !sender.tab && message.type === "setPopupProtection" && typeof message.enabled === "boolean" ?
-    visiblePopupDocument(message.target).catch(() => undefined) : undefined;
+    popupDocument(message.target).catch(() => undefined) : undefined;
   dispatchMessage(message, source).then(result => {
     if (result.enabledChanged && originalDocument) {
       // The popup may close on commit. Keep the reload independent of the settings queue.
@@ -1100,7 +1180,7 @@ storageChanges.addListener((changes, area) => {
   void chrome.tabs.query({discarded: false}).then(tabs => {
     if (latestSettingsNotification !== settings) return;
     for (const tab of tabs) {
-      if (Number.isInteger(tab.id)) chrome.tabs.sendMessage(tab.id, {type: "refreshDocumentSettings", settings}).catch(() => {});
+      if (Number.isInteger(tab.id)) chrome.tabs.sendMessage(tab.id, {type: "refreshDocumentSettings", settings: documentSettings(settings, tab.url)}).catch(() => {});
     }
   }).catch(() => {});
   // Includes preferences changed in another extension context, such as split incognito.

@@ -276,15 +276,23 @@ zuerich zw`;
     return recordFrame(next, source, covered, alreadyOwned);
   }
 
-  function addRules(rules, mode, {regular, privateTabs}) {
+  function addRules(rules, mode, {regular, privateTabs}, pausedSites = [], allowed = []) {
     if (mode === "listed") return;
     const base = {resourceTypes: ["main_frame"], regexFilter: "^https?://"};
     if (mode === "external") base.domainType = "thirdParty";
-    rules.push(baseRule(mode, regular));
+    const rule = baseRule(mode, regular);
+    // A protected page still obeys its link mode when going to a paused
+    // destination. Only explicit destination exceptions bypass that mode.
+    const priority = pausedSites.length ? 5 : 1;
+    if (pausedSites.length) {
+      base.excludedInitiatorDomains = pausedSites;
+      if (allowed.length) base.excludedRequestDomains = allowed;
+    }
+    rules.push(pausedSites.length ? {...rule, priority, condition: {...rule.condition, ...base}} : rule);
     const tabIds = Object.keys(privateTabs).map(Number);
     if (tabIds.length) {
       const hosts = [...new Set(Object.values(privateTabs).flat())];
-      if (hosts.length) rules.push({id: 7, priority: 1, action: {type: "block"},
+      if (hosts.length) rules.push({id: 7, priority, action: {type: "block"},
         condition: {...base, initiatorDomains: hosts, tabIds}});
     }
   }

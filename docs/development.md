@@ -10,6 +10,8 @@ npm run lint
 npm test
 ```
 
+The release documentation test compares the manifest version with the package names, privacy coverage, issue template and installation examples. The previous CRX in the update test remains tied to the previous release.
+
 The browser suite requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. On Fedora it finds `chromium-browser` on your path.
 
 ```sh
@@ -18,20 +20,26 @@ node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs t
 
 To use another browser executable or local filter list fixtures, copy [the example environment file](../.env.example) to `.env`, edit the relevant paths and run `node --env-file=.env --test tests/chromium.mjs`. These settings are optional and used only by the development tools.
 
-Run `npm run build` with Python 3 on your path as `python3` to build the extension archive `dist/netwarden-0.1.19.zip` and the WatchCat artwork kit. You can also invoke `python3 scripts/package.py` directly. From the repository root, run `python3 .github/scripts/verify-package.py` to check the local ZIP's version, file list, file contents and manifest permissions.
+Run `npm run build` with Python 3 on your path as `python3` to build the extension archive `dist/netwarden-0.1.20.zip` and the WatchCat artwork kit. You can also invoke `python3 scripts/package.py` directly. From the repository root, run `python3 .github/scripts/verify-package.py` to check the local ZIP's version, file list, file contents and manifest permissions.
 
-Run `python3 scripts/package.py --firefox` to build the desktop Firefox add-on for addons.mozilla.org (AMO). The command writes `dist/netwarden-0.1.19-firefox.zip` from tracked extension and Firefox sources. To reproduce a saved release revision, add `--revision <commit>`. The packager selects `firefox/browser-api.js` for Firefox and `extension/browser-api.js` for Chromium. Both load the adapter before the content guard and toolbar counter. The package uses an event page, declares Firefox 153.0 as its minimum version and targets desktop Firefox. Its isolated content scripts, popup and options use the Firefox WebExtension APIs. The optional authentication data permission covers credentials a user may include in a custom subscription URL. Firefox users can manage this permission in the add-on's Permissions and data settings. For temporary testing, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select the ZIP. AMO issues the Mozilla signature for public distribution. [Mozilla submission guide](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/)
+Run `python3 scripts/package.py --firefox` to build a single Firefox Add-ons (AMO) package for desktop and Android. The command writes `dist/netwarden-0.1.20-firefox.zip` from tracked extension and Firefox sources. To reproduce a saved release revision, add `--revision <commit>`. The packager selects `firefox/browser-api.js` for Firefox and `extension/browser-api.js` for Chromium. Both load the adapter before the content guard and toolbar counter. The package uses an event page. The manifest sets `strict_min_version` to `153.0` under both `browser_specific_settings.gecko` and `browser_specific_settings.gecko_android`. Desktop and Android share the add-on ID `netwarden@data-shield.eu` and the same permissions. Its isolated content scripts, popup and options use the Firefox WebExtension APIs. The optional authentication data permission covers credentials a user may include in a custom subscription URL. Firefox users can manage this permission in the add-on's Permissions and data settings. For temporary testing on desktop Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select the ZIP. AMO issues the Mozilla signature for public distribution. [Mozilla submission guide](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/)
 
-To produce and verify a Linux CRX3 with an existing signing key, run `python3 scripts/sign_crx.py`. The signer needs a checkout owned by the signing user or root and a `dist/` directory owned by the signing user. Both must deny write access to the group and other users. Release signing requires tracked inputs matching HEAD. For a local candidate with pending edits and a disposable test identity, use `python3 scripts/sign_crx.py --working-tree`. Both modes reject untracked extension files. The signer stages regular inputs privately, verifies the package and writes `dist/netwarden-0.1.19.crx`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
+Use an isolated Firefox profile to verify the local package. Set `FIREFOX` to the path of a desktop Firefox executable.
 
 ```sh
-NETWARDEN_CRX=dist/netwarden-0.1.19.crx node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs
-NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.1.18.crx NETWARDEN_CRX=dist/netwarden-0.1.19.crx node --test tests/chromium-update.mjs
+python3 tests/firefox.py --firefox "$FIREFOX" --package dist/netwarden-0.1.20-firefox.zip
+```
+
+To produce and verify a Linux CRX3 with an existing signing key, run `python3 scripts/sign_crx.py`. The signer needs a checkout owned by the signing user or root and a `dist/` directory owned by the signing user. Both must deny write access to the group and other users. Release signing requires tracked inputs matching HEAD. For a local candidate with pending edits and a disposable test identity, use `python3 scripts/sign_crx.py --working-tree`. Both modes reject untracked extension files. The signer stages regular inputs privately, verifies the package and writes `dist/netwarden-0.1.20.crx`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
+
+```sh
+NETWARDEN_CRX=dist/netwarden-0.1.20.crx node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs
+NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.1.19.crx NETWARDEN_CRX=dist/netwarden-0.1.20.crx node --test tests/chromium-update.mjs
 ```
 
 The update test uses two CRX files signed with the same key and a fresh Chromium profile. For a test identity, sign both versions with the same disposable key. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
 
-The toolbar test opens the actual action popup over HTTP, HTTPS and a browser-controlled page. It checks the saved setting, navigation type, document identity and server requests across tabs. The warning tests exercise overlapping imported sources, exceptions, Back and a single permitted visit. They check that a blocked resource keeps its document open and that a subsequent reload or a visit in another tab is filtered again. [Toolbar fixture](../tests/helpers/toolbar-reload.mjs) · [Warning fixture](../tests/helpers/warning-navigation.mjs)
+The Chromium toolbar test opens the actual action popup over HTTP, HTTPS and a browser-controlled page. The Chromium and desktop Firefox suites fetch the same local resource from two sites. They verify that a site pause reloads only the selected page, allows the resource there and keeps it blocked on the other site. Resuming protection removes the pause. The Chromium suite also exercises conflicting settings edits, both restrictive modes and the first requests after a full restart. The warning tests exercise overlapping imported sources, exceptions, Back and a single permitted visit. They check that a blocked resource keeps its document open and that a subsequent reload or a visit in another tab is filtered again. [Toolbar fixture](../tests/helpers/toolbar-reload.mjs) · [Warning fixture](../tests/helpers/warning-navigation.mjs)
 
 The LinkedIn regression test uses a local profile page with upper and lower sponsored slots and an ordinary card between them. It checks that both slots release their space when profiles change, that a regular preview stays visible, and that allowing the host or disabling cosmetic filtering restores the slots. [Chromium fixtures](../tests/helpers/site-cosmetics.mjs)
 
@@ -41,6 +49,35 @@ The browser suite imports each preset on its own and checks a navigation and a r
 
 The bundled public DNS suffixes come from IANA root zone snapshot `2026120900` (December 9, 2026). The upstream file has SHA-256 `3d18e06965f235b5fc7e9a1a1ada361ef04f7827670d4e912b5bdcc408e93243`. When refreshing the snapshot, check its version and digest, keep the ASCII labels, and run the first-click redirect, direct navigation and private-tab tests. The extension makes no network request for this list. [IANA root zone list](https://data.iana.org/TLD/tlds-alpha-by-domain.txt)
 
+## Test Firefox for Android
+
+Use a dedicated emulator or test device with Firefox for Android 153.0 or later. Install Android SDK Platform Tools and Mozilla’s `web-ext` on your computer. Enable USB debugging in Android and remote debugging via USB in Firefox. Authorize the test computer and open a regular web tab. No account is required. [Mozilla’s Android testing guide](https://extensionworkshop.com/documentation/develop/developing-extensions-for-firefox-for-android/) · [web-ext command reference](https://extensionworkshop.com/documentation/develop/web-ext-command-reference/)
+
+Build the Firefox ZIP from the checkout root. Extract it to an empty directory so `web-ext` loads the Firefox manifest and adapter. Replace `emulator-5554` with the authorized device shown by `adb devices`. The package name below selects stable Firefox.
+
+```sh
+python3 scripts/package.py --firefox
+firefox_dir=$(mktemp -d)
+python3 -m zipfile -e dist/netwarden-0.1.20-firefox.zip "$firefox_dir"
+web-ext lint --source-dir "$firefox_dir"
+adb devices
+web-ext run --target firefox-android --source-dir "$firefox_dir" \
+  --adb-device emulator-5554 --firefox-apk org.mozilla.firefox
+```
+
+The local 0.1.20 smoke test used `web-ext run` with Firefox 158.0.2 on an Android 14 emulator. It confirmed global activation without signing in, opening settings, importing a local text file and restoring the list from an exported backup after removing it. Two tabs loaded pages from separate test hosts. Pausing one host allowed a request to the emulator's host loopback alias and revealed the test ad only there. Resuming protection reloaded that tab, blocked the request and hid the ad again. The same-tab link to `github.com.fixture.test` displayed rule 56 and returned to the local page via the back button. The panel was checked in portrait and landscape.
+
+Firefox for Android reports a hidden document while the extension panel covers the page. Only the Firefox build on Android accepts that state. It still checks the focused window, active tab, completed navigation, top frame and exact URL. Reloads also verify the original document ID. A private tab cannot save a site pause.
+
+For release testing, record the Firefox and Android versions, device type and results for each check.
+
+- Open the popup on a narrow screen, check the hostname and open settings. Confirm the controls remain reachable in both orientations.
+- Use two unrelated test sites that fetch the same blocked resource. Pause one site and confirm only its tab reloads, its request succeeds and the other site remains protected. Resume protection and check the resource again.
+- Check that manual blocks retain priority and private tabs cannot edit site pauses. Switch apps, return to Firefox and verify the active tab and protection state.
+- Export settings with fictional data, check that the file exists and restore it in a separate test profile. Check local list import and the prompts for a custom HTTPS subscription.
+
+Stop `web-ext`, remove the temporary extraction directory and turn off debugging when finished.
+
 ## Workflow security checks
 
 On pull requests and merge queue revisions, **Verify workflow security** runs Plumber against the checked-out integration commit. It uses a read-only GitHub token and enforces a score of 100. To update Plumber, authorize the new upstream commit in the repository's Actions policy and check the pull request result. The pinned action supplies its matching CLI version.
@@ -49,7 +86,7 @@ On pushes to `main`, **Plumber Score** publishes the public score and archives t
 
 ## Publish a release
 
-1. Prepare one release commit for Chrome, Chromium and desktop Firefox. Update the manifest version, supported version in `SECURITY.md`, installation examples and download links. Run the Chromium and Firefox checks on that revision.
+1. Prepare one release commit for Chrome, Chromium, desktop Firefox and Firefox for Android. Use `extension/manifest.json` as the version source for both builds. Update the issue template, README, privacy policy, contribution guide, user guide, package verification steps and the previous CRX fixture. Keep the published release in `SECURITY.md` alongside the local candidate until release preparation. For the release commit, replace the candidate marker with the supported release link, check the tag and refresh the download examples and screenshots. Run the Chromium and desktop Firefox suites and the [Firefox for Android checks](#test-firefox-for-android) on that revision.
 2. Run the specialized **Daybreak** repository security scan at **maximum** reasoning effort (`max`) on the release candidate. Record the full commit ID, scan run and outcome in the release PR. Wait for the scan to complete and review its findings before publishing. If a fix changes the candidate, scan the new revision. If Daybreak cannot start or finish the scan, keep the release in draft and report the blocker.
 3. Build both browser packages from the reviewed revision. Prepare **one GitHub draft release** for the signed tag `v<manifest version>`. Attach the Chromium ZIP, signed Linux CRX, Firefox submission ZIP and reproducible Firefox reviewer sources. Label the Firefox ZIP for temporary testing. Include the release public key, detached signatures and a signed SHA-256 checksum file covering both browser editions. Verify the draft downloads against the local builds before publishing. GitHub locks the assets of a published immutable release.
 4. Submit the matching packages and user-facing notes to the Chrome Web Store and Firefox Add-ons. If distributing a signed Firefox installer on GitHub, add the Mozilla-signed XPI to the same draft and finish verifying its checksum and signature before publishing that release. Record each store’s review status independently. Announce availability and update the README once the corresponding version is publicly installable.
@@ -60,11 +97,11 @@ Keep the two official installation badges together in the README. Each badge lin
 
 1. Load the local NETwarden build in a fresh Chromium profile. Confirm that the popup shows **Blocklist only** and protection is off. Enable protection and try ordinary same-origin and external links on a familiar page. Both should open. Choose **External links** in settings and save. The same-origin link should still open and the external link should display a blocked notice, including when you focus it and press Enter.
 2. Open the gear and add the external hostname to **Allowed domains**. Save and try the link again. Add the same hostname to **Blocked domains** and save. It should now be blocked.
-3. Switch to **All links**. On a domain outside your allowlist, try an internal link. Disable protection and confirm it opens.
+3. Switch to **All links**. On a domain outside your allowlist, try an internal link. Select **Disable** on that site and confirm the link opens. Check **Allowed sites on pause** in settings and verify another hostname still blocks links. Select **Enable** on the first site to resume filtering there.
 4. In **Blocklist only** mode, import a text file containing the full HTTPS URL of a link on your test page. Follow that link, try another path on the same host, then remove the list and repeat.
 5. To check a resource block without contacting an advertising service, use a local test page with an image request to your own test server on a different hostname. Add the image hostname to **Blocked domains**, enable **Block ad and tracker requests** and reload. Chromium's Network panel should show a blocked request. Remove that hostname, reload and confirm the image loads.
 6. On a test page containing `<div data-ad-slot="sample">Ad slot</div>` next to ordinary content, toggle **Hide ad spaces**. The slot should collapse and return while the adjacent content stays visible.
-7. With protection off, open a recognized mailbox. Use the reminder to enable protection and confirm the popup shows **Protection on**. Change the interface language and appearance, save and reopen the popup.
+7. Select **Turn off everywhere**. With protection off, open a recognized mailbox. Use the reminder to enable protection and confirm the popup shows **Protection on**. Change the interface language and appearance, save and reopen the popup.
 
 ## WatchCat assets
 

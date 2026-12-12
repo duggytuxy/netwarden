@@ -9,7 +9,7 @@
 
   function defaults() {
     return {
-      enabled: false, mode: "listed", allowlist: [], blocklist: [],
+      enabled: false, mode: "listed", allowlist: [], blocklist: [], pausedSites: [],
       webmailPrompt: true, language: "auto", theme: "auto",
       blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
       blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false
@@ -52,6 +52,7 @@
       mode: modes.includes(raw.mode) ? raw.mode : "external",
       allowlist: normalizeList(raw.allowlist),
       blocklist: normalizeList(raw.blocklist),
+      pausedSites: normalizeList(raw.pausedSites),
       webmailPrompt: raw.webmailPrompt !== false,
       language: languages.includes(raw.language) ? raw.language : "auto",
       theme: themes.includes(raw.theme) ? raw.theme : "auto",
@@ -83,6 +84,7 @@
         case "theme": return themes.includes(value);
         case "allowlist":
         case "blocklist":
+        case "pausedSites":
           return Array.isArray(value) && value.length <= maxListSize &&
             value.every(host => normalizeHost(host) !== null);
         default: return false;
@@ -95,6 +97,23 @@
     for (const host of settings.allowlist) rules.set(host, "allowlist");
     for (const host of settings.blocklist) rules.set(host, "blocklist");
     return rules;
+  }
+
+  // Return the outermost pause so the popup can explain the entire scope
+  // of a resume action. A manual block at any level still wins.
+  function pausedSite(settings, hostname) {
+    if (!Array.isArray(settings.pausedSites) || !settings.pausedSites.length ||
+        typeof hostname !== "string" || hostname.length > 1024) return;
+    let host = normalizeHost(hostname.endsWith(".") ? hostname.replace(/\.+$/, "") : hostname);
+    let matched;
+    while (host) {
+      if (settings.blocklist?.includes(host)) return;
+      if (settings.pausedSites.includes(host)) matched = host;
+      const dot = host.indexOf(".");
+      if (dot === -1) break;
+      host = host.slice(dot + 1);
+    }
+    return matched;
   }
 
   function manualRule(hostname, rules) {
@@ -166,6 +185,6 @@
   }
 
   globalThis.NetwardenPolicy = Object.freeze({
-    defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, evaluate, isWebmail, isLinkedInAdUrl
+    defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, pausedSite, evaluate, isWebmail, isLinkedInAdUrl
   });
 })();

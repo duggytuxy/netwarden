@@ -10,6 +10,8 @@
   <script defer src="locales/interface.js"></script>
   <script defer src="i18n.js"></script>
   <script defer src="ui.js"></script>
+  <script defer src="threats.js"></script>
+  <script defer src="policy.js"></script>
   <script defer src="popup-count.js"></script>
   <script defer src="popup.js"></script>
 </head>
@@ -29,13 +31,13 @@
   <main>
     <section class="status-card" id="status-card" aria-labelledby="status-title">
       <div class="status-copy" role="status">
-        <div class="status-label"><span class="status-dot"></span><span data-i18n="linkFirewall">Link firewall</span></div>
+        <div class="status-label"><span class="status-dot"></span><span id="scope" dir="ltr"></span></div>
         <h1 id="status-title" data-i18n="loading">Loading…</h1>
         <p id="status-description"></p>
       </div>
       <img class="status-mascot" src="icons/warden.svg" width="88" height="88" alt="">
     </section>
-    <div class="switch-actions">
+    <div class="switch-actions" id="primary-actions">
       <button type="button" id="enable" class="button" disabled data-i18n="enable">Enable</button>
       <button type="button" id="disable" class="button" disabled data-i18n="disable">Disable</button>
     </div>
@@ -47,6 +49,7 @@
       <span data-i18n="blockedTab">Blocked in this tab</span>
       <strong id="block-count"></strong>
     </div>
+    <button id="global-toggle" type="button" class="global-toggle" hidden disabled></button>
     <p id="feedback" class="feedback" role="alert"></p>
   </main>
 </body>

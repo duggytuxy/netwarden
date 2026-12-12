@@ -112,6 +112,8 @@ h1, h2 { line-height: 1.12; }
 }
 .status-card[data-enabled="true"] { border-color: var(--mint-line); background: var(--mint); }
 .status-label { gap: 7px; color: var(--muted); font-size: 12px; font-weight: 650; }
+#scope, .status-copy p { overflow-wrap: anywhere; }
+#scope { max-height: 4.5em; overflow-y: auto; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--coral); flex-shrink: 0; }
 [data-enabled="true"] .status-dot { background: var(--green); }
 .status-copy h1 { margin: 7px 0 6px; font-size: 26px; letter-spacing: -.045em; overflow-wrap: break-word; }
@@ -131,6 +133,27 @@ h1, h2 { line-height: 1.12; }
 }
 .button:not(:disabled):hover { background: var(--button-hover); }
 .button:disabled { border-color: var(--line); background: var(--paper); color: var(--muted); }
+.global-toggle {
+  display: block;
+  margin: 14px auto 0;
+  padding: 5px 12px;
+  color: var(--muted);
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+.global-toggle:hover { color: var(--ink); background: var(--selected); }
+.switch-actions[hidden] + .filter-row { margin-top: 14px; }
+.switch-actions[hidden] ~ .global-toggle {
+  background: var(--ink);
+  color: var(--button-text);
+  width: 100%;
+  min-height: 41px;
+}
+#paused-sites-panel { margin-top: 14px; }
+#paused-sites-panel .section-help { margin: 6px 0 10px; }
 .filter-row { gap: 12px; padding-top: 11px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .filter-row strong { text-align: end; color: var(--ink); }
 .feedback, .field-error { color: var(--danger); font-size: 13px; }
@@ -281,3 +304,33 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 #block-count { font-variant-numeric: tabular-nums; }
 .cache-pages { display: flex; justify-content: flex-end; gap: .5rem; margin-block: .5rem; }
 .cache-pages[hidden] { display: none; }
+
+/* Reflow narrow views without hiding hostnames, rule evidence or actions. */
+@media (max-width: 480px) {
+  body, button { overflow-wrap: anywhere; }
+  button { max-width: 100%; }
+  .popup { max-width: 100%; }
+  .settings-heading, .backup-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .settings-heading h1 { margin-bottom: 10px; }
+  .auto-blocks-heading, .imported-lists li { flex-direction: column; align-items: stretch; gap: 8px; }
+  .auto-blocks-table th, .auto-blocks-table td { padding-inline: 5px; }
+  .cache-pages { flex-wrap: wrap; }
+  .cache-pages button, .list-actions button { flex: 1 1 auto; }
+  .warning-page .warning-brand { flex-wrap: wrap; }
+  .warning-page .warning-rule { white-space: normal; }
+}
+@media (max-width: 353px) {
+  .popup { padding-inline: 12px; }
+  .status-card { grid-template-columns: minmax(0, 1fr) 60px; padding: 14px 12px; }
+  .status-mascot { width: 60px; height: 60px; }
+  .switch-actions button { padding-inline: 8px; }
+}
+/* Mobile browsers can report a fine pointer when a mouse is attached. */
+@media (max-width: 760px) and ((pointer: coarse) or (min-height: 480px) or (min-width: 480px)) {
+  .popup { width: min(100%, 480px); margin-inline: auto; }
+  #scope { max-height: none; }
+  .icon-button { width: 44px; height: 44px; }
+  .button, .secondary-button, #global-toggle, .brand-meta a,
+  select, input[type="url"], .warning-page .warning-actions button { min-height: 44px; }
+  select, input[type="url"], textarea { font-size: 16px; }
+}

@@ -2,25 +2,49 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To load the 0.1.19 source release, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.1.20 source, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Enable** in the toolbar popup to apply your blocklists and enabled protections while browsing. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. **Disable** turns filtering off and keeps your preferences.
+On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the 0.1.20 extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
 
-Selecting **Enable** or **Disable** in the toolbar reloads the current accessible HTTP or HTTPS page after the change is saved. Save any unfinished work on that page first. Other tabs keep their place. If you switch tabs or navigate away during the change, the new setting still applies. Saving settings or enabling protection from the webmail reminder leaves open pages in place.
+### Pause one site
+
+With protection on, open NETwarden on an HTTP or HTTPS page in a regular window. Check the hostname above the status and select **Disable**. NETwarden remembers the hostname and its subdomains across visits. For example, pausing `news.example.com` leaves `shop.example.com` protected. Manual blocks still apply. **Enable** removes the matching pause. If a parent domain is involved, the popup shows the wider scope before you resume.
+
+NETwarden reloads the selected web page after saving. Save unfinished work first. Other tabs stay in place. Reload other open pages on the same site to apply all changes there. **Turn off everywhere** stops protection globally and keeps your settings, including site pauses.
+
+Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
+
+![NETwarden 0.1.20 with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
+
+![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
+
+### Language and appearance
 
 **Browser language** uses the first supported language from the browser's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
-![NETwarden popup in light and dark themes](../branding/watchcat/interface-preview.png)
-
 ## Desktop Firefox
 
-The Firefox package requires desktop Firefox 153 or later. Open the Extensions menu, pin NETwarden, and choose **Enable** in its popup to begin filtering. Fresh installations select **Blocklist only**. Give the extension access to the sites you want it to protect. Private windows also require Firefox's separate private browsing permission.
+On a computer, use Firefox 153 or later. Open the Extensions menu, pin NETwarden, and turn protection on globally in its popup to begin filtering. Fresh installations select **Blocklist only**. Give the extension access to the sites you want it to protect. Private windows also require Firefox's separate private browsing permission.
 
 Firefox applies network rules directly. Intercepted same-tab links can show NETwarden's warning with the matching evidence. Firefox uses the same error for several kinds of cancelled navigation. For an ambiguous cancellation, the browser handles the result and NETwarden omits it from blocked-host history and the request counter. The counter can therefore show fewer blocks than the network filter enforces.
 
 In External links and All links modes, Firefox registers a numeric IP initiator after the page guard starts. An early script navigation on a newly opened IP address can precede this step.
 
 Import local text files as snapshots. To refresh one, select the updated file again. The exact built-in HTTPS list presets can refresh automatically. For other HTTPS list addresses, Firefox prompts for the optional authentication information permission because the address can contain an access token. Removing that permission in Firefox stops subsequent custom downloads. Existing imported rules continue to filter.
+
+## Firefox for Android
+
+NETwarden 0.1.20 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+
+1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
+2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
+3. On a fresh installation, tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
+
+Check the hostname in the popup before using the [site controls](#pause-one-site). The site buttons apply to the displayed hostname and its subdomains. **Turn off everywhere** affects all sites.
+
+Tap the gear to open **Firewall settings**. Use the Android file picker to import a local list or restore a saved `.netwarden` file. Local lists are saved copies. Select the file again to import an updated copy.
+
+A misleading link tapped in the same tab can show [Navigation blocked](#navigation-warnings) with an explanation and a back button. Opening a blocked address directly from another app can leave an empty tab. Firefox does not always distinguish these blocks from cancelled requests, so the counter can stay at zero. Close the empty tab or return to the previous page.
 
 ## Choose what to block
 
@@ -119,7 +143,7 @@ An import accepts up to 32 MiB and one million entries, subject to Chromium's ru
 
 ## Toolbar badge
 
-In signed CRX and unpacked installations, WatchCat counts blocked page interactions and observable network requests that match its active rules for each tab while protection is on. The badge appears after the first block, shows the exact count through 1000 and uses **1000+** for higher counts. Reloading a page keeps that tab's total. Closing the tab, restarting the browser or disabling protection clears the extension's session count.
+In signed CRX and unpacked installations, WatchCat counts blocked page interactions and observable network requests that match its active rules for each tab while protection is on. The badge appears after the first block, shows the exact count through 1000 and uses **1000+** for higher counts. Reloading a page keeps that tab's total. Pausing a site keeps that tab’s count. Closing the tab, restarting the browser or turning protection off globally clears the relevant session count.
 
 Chromium gives the toolbar icon a 16 × 16 device-independent pixel slot. WatchCat uses artwork sized for different display scales, with its eyes above the badge. The badge uses compact digits for **¹⁰⁰⁰⁺** so the plus sign fits at standard display scale. The toolbar title and **Blocked in this tab** field show **1000+** at full text size in your chosen interface language. [Chrome toolbar icons and badges](https://developer.chrome.com/docs/extensions/reference/api/action)
 
@@ -133,19 +157,23 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
+Updating from 0.1.19 to 0.1.20 keeps your global protection state, filter mode, domain rules, subscriptions and imported lists. Your site pause list starts empty. Previously allowed destinations remain destination exceptions.
+
 When you update from 0.1.14 to 0.1.15 in the same installation, NETwarden keeps your filter mode and the current on/off state. If you never changed any settings in 0.1.14, you keep its **External links** default.
 
 Chrome handles updates for the Chrome Web Store installation.
 
 To update an unpacked installation, replace the extension files in the original folder, then select **Reload** on its card at `chrome://extensions`. Keeping the folder at the same path preserves the installation ID, preferences, imported lists and unexpired cache entries.
 
-Starting with 0.1.5, NETwarden automatically restores its link guard in open HTTP and HTTPS tabs where Chromium grants site access. Starting with 0.1.8, pages already open during a first installation also receive the guard. Select **Enable** in the popup to turn on protection. You can keep editing an unsent post while the extension updates. The page stays open with its current text and selection. If protection was off, it stays off. Chromium starts the new extension before it can restore the page guard. A discarded tab receives the guard when Chromium loads its document again.
+Starting with 0.1.5, NETwarden automatically restores its link guard in open HTTP and HTTPS tabs where Chromium grants site access. Starting with 0.1.8, pages already open during a first installation also receive the guard. Use **Turn on globally** to start filtering. You can keep editing an unsent post while the extension updates. The page stays open with its current text and selection. If protection was off, it stays off. Chromium starts the new extension before it can restore the page guard. A discarded tab receives the guard when Chromium loads its document again.
 
 For a signed update, download the new CRX, change the file path and version in this JSON file, and restart Chromium. The CRX signing key preserves the extension ID across releases. Other Linux builds may use a system-wide external-extension directory. [Chrome Linux packaging](https://developer.chrome.com/docs/extensions/how-to/distribute/host-on-linux) · [Chrome external installations](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions)
 
-The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
+The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, saved site pauses, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
 In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
+
+A backup containing paused sites uses format 5 and requires NETwarden 0.1.20 or later. A backup with no pauses still uses the earliest compatible format. Restoring a backup in formats 1 through 4 clears any saved pauses.
 
 Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 
@@ -157,9 +185,9 @@ NETwarden filters browser requests by hostname and URL. To help protect LAN devi
 
 - On accessible HTTP and HTTPS pages and eligible frames, NETwarden checks identifiable anchors, image-map links, form submissions and buttons with explicit URL attributes. It handles keyboard activation, middle-clicks and links added after the page loads. It also suppresses the context menu and drag action on blocked links. External and All links modes block identifiable links using other schemes, such as `mailto:`.
 - For page scripts that open a destination without declaring a link, Chromium's network rules cover eligible top-level HTTP and HTTPS navigations. In External links mode these rules use Chromium's third-party site classification. A script-only button that changes subdomain or port within one site can therefore open, even though a normal link to that destination would be stopped. Typed addresses and browser-controlled navigation without a web initiator bypass link modes. Explicitly blocked domains, imported rules and enabled known hostname impersonation rules still apply to direct visits. Manual exceptions keep their usual precedence.
-- The page guard reads preferences asynchronously at document startup. When either stricter mode is active, a native rule covers bundled public DNS suffixes and IPv4 initiators. Chromium clears session rules on restart, and NETwarden restores the mode rule when its background worker starts. This lets Chromium block an eligible external redirect even when the first link is clicked before the page guard receives its settings. Hosts outside the bundled coverage need to register with the extension first, so an early navigation there can precede protection. From 0.1.16, enabled manual, imported and built-in network rules persist across browser restarts. They protect the first requests from restored tabs without waiting for the service worker or the page guard. Turning protection off also removes these rules from future sessions.
+- The page guard reads preferences asynchronously at document startup. When either stricter mode is active, a native rule covers bundled public DNS suffixes and IPv4 initiators. Chromium clears session rules on restart, and NETwarden restores the mode rule when its background worker starts. This lets Chromium block an eligible external redirect even when the first link is clicked before the page guard receives its settings. Hosts outside the bundled coverage need to register with the extension first, so an early navigation there can precede protection. From 0.1.16, enabled manual, imported and built-in network rules persist across browser restarts. They protect the first requests from restored tabs without waiting for the service worker or the page guard. Turning protection off globally removes these rules from future sessions. A site pause keeps the network rules active elsewhere.
 - From 0.1.16, page-generated keyboard, context menu, drag and synthetic submit events receive no filtering verdict. For programmatic links and native form submissions without a user gesture, eligible HTTP and HTTPS requests are filtered by Chromium. A site can still observe a cancelled action when the page guard must enforce a stricter link mode or stop an unsafe password form. It can also observe the result of a real request.
 - Browser-restricted pages and withheld site access limit in-page protection. Webmail recognition uses the page address. Link and network rules use destinations and request URLs. The YouTube player filter processes placement fields inside the tab. Host and URL lists can contain errors or miss new threats. Ads served through unrecognized endpoints and slots can still appear.
-- Preferences and domain lists are stored in the local browser profile. External links and All links use a bundled list of public DNS suffixes. Where session registration is needed, the browser can retain a host suffix, an IPv6 literal or a single-label network name. Private tabs have separate session records that expire on tab closure. Blocklist only mode and disabling protection clear these identifiers. Imported filters are stored locally in the extension database. Importing an HTTPS source and its scheduled updates contact the exact address you chose, including its query string. Requests omit cookies and referrers and reject redirects. Source addresses are stored in the extension database. Page visits do not trigger reputation lookups.
+- Preferences and domain lists are stored in the local browser profile. External links and All links use a bundled list of public DNS suffixes. Where session registration is needed, the browser can retain a host suffix, an IPv6 literal or a single-label network name. Private tabs have separate session records that expire on tab closure. Blocklist only mode and turning protection off globally clear these identifiers. Imported filters are stored locally in the extension database. Importing an HTTPS source and its scheduled updates contact the exact address you chose, including its query string. Requests omit cookies and referrers and reject redirects. Source addresses are stored in the extension database. Page visits do not trigger reputation lookups.
 
 To report a security issue privately, follow the [security policy](../SECURITY.md#report-a-vulnerability).

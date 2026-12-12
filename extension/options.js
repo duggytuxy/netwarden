@@ -9,8 +9,9 @@
   const loadStatus = document.getElementById("load-status");
   const chip = document.getElementById("state-chip");
   const toggles = ["webmailPrompt", "blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords", "blockWebSockets", "restrictBaseUri"];
-  const fields = ["mode", "allowlist", "blocklist", "language", "theme", ...toggles];
-  const lists = ["allowlist", "blocklist"];
+  const lists = ["allowlist", "blocklist", "pausedSites"];
+  const fields = ["mode", ...lists, "language", "theme", ...toggles];
+  let originalSites;
   let stored;
   let busy = false;
 
@@ -74,6 +75,8 @@
   function display(settings, keepDirty = false) {
     const preserve = keepDirty && stored ? dirtyFields() : [];
     stored = settings;
+    if (!preserve.includes("pausedSites")) originalSites = settings.pausedSites;
+    document.getElementById("paused-sites-panel").hidden = !settings.pausedSites.length && !preserve.includes("pausedSites");
     for (const key of fields) {
       if (!preserve.includes(key)) writeField(key, settings);
     }
@@ -127,10 +130,21 @@
     editor.disabled = save.disabled = true;
     status.textContent = translate("saving");
     try {
-      display(await ui.send({ type: "updateSettings", patch }));
+      const previousSites = patch.pausedSites ? originalSites : undefined;
+      display(await ui.send({type: "updateSettings", patch, previousSites}));
       status.textContent = translate("saved");
     } catch (error) {
-      status.textContent = translate(error.message === "invalidSettings" ? "invalidSettings" : "updateError");
+      if (error.message === "siteChanged") {
+        // Refresh only the stale list. Preserve edits to unrelated controls.
+        const latest = await ui.send({type: "getSettings"}).catch(() => undefined);
+        if (latest) {
+          writeField("pausedSites", stored);
+          display(latest, true);
+        }
+      }
+      const known = ["invalidSettings", "sitePrivate", "ruleLimit"];
+      status.textContent = translate(error.message === "siteChanged" ? "pausedListChanged" :
+        known.includes(error.message) ? error.message : "updateError");
     } finally {
       busy = false;
       editor.disabled = false;
