@@ -299,17 +299,36 @@ def exercise(browser, server, origin, screenshots, downloads):
             browser.screenshot(screenshots / f"protections-{language}.png", ".protection-panel")
         browser.set_options({"language": "auto"})
     browser.script("""
-      const form = document.getElementById('settings-form');
-      for (const [name, value] of Object.entries(arguments[0])) {
-        const field = form.elements[name];
-        if (typeof value === 'boolean') field.checked = value;
-        else field.value = value;
-        field.dispatchEvent(new Event('input', {bubbles:true}));
-      }""", {"blocklist": BLOCKED, "blockUnsafePasswords": True, "blockWebSockets": True, "restrictBaseUri": True})
-    browser.click("#save")
-    browser.wait("document.querySelector('#save').disabled && !document.querySelector('#editor').disabled", "saved settings")
+      const field = document.getElementById('blocklist');
+      field.value = arguments[0];
+      field.dispatchEvent(new Event('input', {bubbles:true}));""", BLOCKED)
+    assert not browser.message({"type": "getSettings"})["settings"]["blocklist"]
+    browser.script("document.querySelector('#blocklist').dispatchEvent(new Event('change', {bubbles:true}))")
+    saved = "document.querySelector('#save-status')?.dataset.state === 'saved' && !document.querySelector('#editor').disabled"
+    browser.wait(saved, "automatic blocklist save")
+    for field in ("blockUnsafePasswords", "blockWebSockets", "restrictBaseUri"):
+        browser.click("#" + field)
+        browser.wait(saved, "automatic save for " + field)
+        assert browser.message({"type": "getSettings"})["settings"][field] is True
+    browser.wait("document.querySelector('#preview-panel')?.hidden === false", "local preview")
+    before = browser.message({"type": "getSettings"})["settings"]
+    path = "/preview-fixture?token=private-value"
+    for host, decision in ((BLOCKED, "blocked"), (CONTROL, "unmatched")):
+        browser.script("""
+          const field = document.querySelector('#preview-address');
+          field.value = arguments[0];
+          field.dispatchEvent(new Event('input', {bubbles:true}));""", url(host, path))
+        browser.click("#preview-run")
+        browser.wait(f"document.querySelector('#preview-result:not([hidden])')?.dataset.decision === '{decision}'",
+                     "local preview " + decision)
+        result = browser.script("return document.querySelector('#preview-result').textContent")
+        assert host in result and "preview-fixture" not in result and "private-value" not in result
+    assert browser.message({"type": "getSettings"})["settings"] == before
+    assert not any(route.startswith("/preview-fixture") for _, route in seen)
+    print("Verified automatic saves and local previews without destination requests")
     browser.call("WebDriver:Refresh")
     browser.wait("document.querySelector('#blocklist')?.value === " + json.dumps(BLOCKED), "persisted private settings")
+    assert browser.script("return document.querySelector('#preview-address').value === '' && document.querySelector('#preview-result').hidden")
     assert browser.promise("browser.storage.local.get(null)") == {}
     rules = browser.promise("browser.declarativeNetRequest.getDynamicRules().then(rules => rules.map(r => r.id))")
     assert 3 in rules and 6 in rules

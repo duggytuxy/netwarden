@@ -35,13 +35,15 @@ globalThis.NetwardenBackupPanel = (() => {
     }
   }
 
-  async function transfer(isRestore, restored) {
+  async function transfer(isRestore, restored, prepare) {
     if (busy || !allowed) return;
     const token = crypto.randomUUID();
     busy = true;
     message = "backupWorking";
     render();
+    let unlock;
     try {
+      unlock = await prepare?.(isRestore);
       if (isRestore) {
         const selected = file.files[0];
         if (!selected?.size) throw new Error("invalidBackup");
@@ -78,18 +80,19 @@ globalThis.NetwardenBackupPanel = (() => {
     } catch (error) {
       message = errors.has(error.message) ? error.message : "storageError";
     } finally {
+      unlock?.();
       await NetwardenImportStore.takeTransfer(token).catch(() => {});
       busy = false;
       render();
     }
   }
 
-  async function start(restored) {
+  async function start(restored, prepare) {
     render();
     choose.addEventListener("click", () => file.click());
     file.addEventListener("change", () => { message = ""; render(); });
-    save.addEventListener("click", () => transfer(false, restored));
-    restore.addEventListener("click", () => transfer(true, restored));
+    save.addEventListener("click", () => transfer(false, restored, prepare));
+    restore.addEventListener("click", () => transfer(true, restored, prepare));
     try {
       // Check the options tab before staging a private file in the extension database.
       const tab = await chrome.tabs.getCurrent();

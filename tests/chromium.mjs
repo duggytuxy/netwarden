@@ -522,7 +522,6 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         const select = document.querySelector('option[value="fr"]').parentElement;
         select.value = 'fr';
         select.dispatchEvent(new Event('change', {bubbles:true}));
-        document.querySelector('#settings-form').requestSubmit();
       })()`);
       await until("persisted French UI", async () => (await settings()).settings.language === "fr");
       const reopened = await open(extensionUrl + "/popup.html");
@@ -601,6 +600,35 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`);
     }
 
+    const saved = () => until("completed automatic save", () => options.evaluate(
+      "document.getElementById('save-status')?.dataset.state === 'saved' && !document.getElementById('editor').disabled"));
+
+    await t.test("direct navigation previews keep addresses local even in all-links mode", async () => {
+      const {mode, blocklist, allowlist} = (await settings()).settings;
+      try {
+        await set({mode: "listed", blocklist: ["destination.test"], allowlist: []});
+        await until("preview and filter modes ready", () => options.evaluate(
+          "!document.querySelector('#preview-panel')?.hidden && document.querySelector('input[value=listed]')?.checked"));
+        await options.click('input[name="mode"][value="all"]');
+        await saved();
+        const before = (await settings()).settings;
+        assert.equal(before.mode, "all");
+        for (const [host, decision] of [["destination.test", "blocked"], ["first-load.example", "unmatched"]]) {
+          await selectValue("#preview-address", "https://" + host + "/preview-fixture?token=private-value");
+          await options.click("#preview-run");
+          await until("local preview " + decision, () => options.evaluate(
+            "document.querySelector('#preview-result:not([hidden])')?.dataset.decision === " + JSON.stringify(decision)));
+          const result = await options.evaluate("document.getElementById('preview-result').textContent");
+          assert.ok(result.includes(host));
+          assert.doesNotMatch(result, /preview-fixture|private-value/);
+        }
+        assert.deepEqual((await settings()).settings, before);
+        assert.equal(site.hits.some(hit => hit.path.startsWith("/preview-fixture")), false);
+      } finally {
+        await set({mode, blocklist, allowlist});
+      }
+    });
+
     await t.test("accessible protection switches persist independently with keyboard and pointer input", async () => {
       const expected = {blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
         blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
@@ -609,7 +637,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const readSwitches = () => options.evaluate(
         JSON.stringify(ids) + ".map(id => document.getElementById(id).checked)");
       const ready = () => until("saved settings displayed", () => options.evaluate(
-        "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
+        "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && " +
+        "['saved', 'autosave'].includes(document.querySelector('#save-status')?.dataset.state)"));
       await ready();
       assert.deepEqual(await readSwitches(), Object.values(expected));
       const {nodes} = await options.call("Accessibility.getFullAXTree");
@@ -639,7 +668,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
             await options.click("#" + id);
           }
           expected[id] = !expected[id];
-          await options.click("#save");
+          await saved();
           await until("persisted " + id, async () => {
             const current = (await settings()).settings;
             return ids.every(key => current[key] === expected[key]);
@@ -663,14 +692,13 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const canvas = () => options.evaluate("getComputedStyle(document.documentElement).backgroundColor");
       const dark = await canvas();
       await selectValue("#theme", "light");
-      await options.click("#save");
+      await saved();
       await appearance(options, "light");
       await appearance(popup, "light");
-      await until("completed light theme save", () => options.evaluate(
-        "document.querySelector('#theme').value === 'light' && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
+      assert.equal(await options.evaluate("document.querySelector('#theme').value"), "light");
       assert.notEqual(await canvas(), dark);
       await selectValue("#theme", "dark");
-      await options.click("#save");
+      await saved();
       await appearance(popup, "dark");
       assert.equal((await settings()).settings.theme, "dark");
     });
@@ -1196,18 +1224,20 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           "document.querySelector('.warning-rule')?.checkVisibility() && document.querySelector('#warning-continue')?.checkVisibility()"));
         for (const [tab, name, required] of [
           [popup, "popup", ["#open-settings", "#enable", "#disable"]],
-          [options, "options", ["#save", "#language", ".protection-option", "#import-list", "#restore-backup"]],
+          [options, "options", ["#save-status", "#language", ".protection-option", "#preview-address", "#preview-run", "#import-list", "#restore-backup"]],
           [warning, "warning", ["#warning-host", ".warning-rule", "#warning-back", "#warning-continue"]]
         ]) {
           try {
-            for (const [width, height, touch] of [[320, 740, true], [360, 740, true], [412, 740, true], [640, 300, false]]) {
+            const sizes = [[320, 740, true], [360, 740, true], [412, 740, true], [640, 300, false]];
+            if (tab === popup) sizes.unshift([190, 600, false]);
+            for (const [width, height, touch] of sizes) {
               const label = name + " at " + width + "x" + height;
               await tab.call("Emulation.setTouchEmulationEnabled", {enabled: touch});
               await tab.call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: true});
               await until(label, () => tab.evaluate("document.documentElement.clientWidth === " + width +
                 " && matchMedia('(pointer: coarse)').matches === " + touch));
               const result = await tab.evaluate(`(() => {
-                const controls = 'button, a[href], select, textarea, input[type=url], .choice, .check-option, .protection-option';
+                const controls = 'button, a[href], select, textarea, input[type=url], #preview-address, .choice, .check-option, .protection-option';
                 const invalid = Array.from(document.querySelectorAll(controls)).filter(node => {
                   if (!node.checkVisibility()) return false;
                   const box = node.getBoundingClientRect();
@@ -1329,14 +1359,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       assert.deepEqual(languages.toSorted(), ["de", "en", "es", "fr", "it", "nl", "pl", "pt"]);
       for (const language of languages) {
         await selectValue("#language", language);
+        await saved();
         assert.equal(await options.evaluate("document.documentElement.lang"), language);
-        await options.click("#save");
         await until("localized popup in " + language, () =>
           popup.evaluate("document.documentElement.lang === " + JSON.stringify(language)));
         assert.equal((await settings()).settings.language, language);
         assert.equal(await popup.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth"), true);
-        await until("language preference saved", () => options.evaluate(
-          "document.querySelector('#save').disabled && !document.querySelector('#editor').disabled"));
       }
     });
 

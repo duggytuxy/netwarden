@@ -19,7 +19,7 @@ globalThis.NetwardenWarnings = (() => {
     return chrome.runtime.getURL("warning.html") + "#" + token;
   }
 
-  function sourceName(entry) {
+  function sourceName(entry, publicOnly) {
     const source = entry.source;
     if (source?.restored) return undefined;
     if (source?.type === "https") {
@@ -28,9 +28,11 @@ globalThis.NetwardenWarnings = (() => {
       }
       const category = NetwardenListSources.categoryFor(source.url);
       if (category) return NetwardenListSources.catalog[category].name;
+      if (publicOnly) return undefined;
       // Subscription paths and queries can contain private identifiers.
       try { return new URL(source.url).hostname; } catch { return undefined; }
     }
+    if (publicOnly) return undefined;
     const name = source?.filename || entry.summary.name;
     return /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,95}$/u.test(name) ? name : undefined;
   }
@@ -46,13 +48,25 @@ globalThis.NetwardenWarnings = (() => {
       const brand = NetwardenThreats.misleadingBrand(url.hostname);
       if (brand) found.push(brand);
     }
+    return found.concat(await listEvidence(url, catalog));
+  }
+
+  async function listEvidence(url, catalog, {publicOnly = false, limit = Infinity} = {}) {
+    const found = [];
     const matches = await NetwardenRequestMatcher.navigationEvidence(url, catalog, NetwardenImportStore.read);
     if (matches.length) {
       const byId = new Map(matches.map(match => [match.ruleId, match]));
       for (const entry of catalog.entries) {
         for (const id of entry.ids) {
           const match = byId.get(id);
-          if (match) found.push({kind: "list", source: sourceName(entry), ...(entry.source?.restored ? {restored: true} : {}), sourceId: entry.source?.id, ...match});
+          if (!match) continue;
+          const item = {kind: "list", ...match};
+          const name = sourceName(entry, publicOnly);
+          if (name || !publicOnly) item.source = name;
+          if (!publicOnly) item.sourceId = entry.source?.id;
+          if (entry.source?.restored) item.restored = true;
+          found.push(item);
+          if (found.length === limit) return found;
         }
       }
     }
@@ -320,5 +334,5 @@ globalThis.NetwardenWarnings = (() => {
     }
   }
 
-  return Object.freeze({alarmName, permitIds, native, link, verifyDocument, page, closed, changed, expire, retryFailed, revokeAll, clearOrphans});
+  return Object.freeze({alarmName, permitIds, listEvidence, native, link, verifyDocument, page, closed, changed, expire, retryFailed, revokeAll, clearOrphans});
 })();

@@ -19,7 +19,7 @@ npm test
 
 In Chrome or Chromium 119 or later, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the `extension` directory. After an edit, reload NETwarden and refresh the page under test.
 
-In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.2.1-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+In desktop Firefox 153 or later, build the Firefox ZIP with `python3 scripts/package.py --firefox`. In `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `dist/netwarden-0.2.2-firefox.zip`. Rebuild after an edit and reload the temporary add-on. [Browser test instructions](docs/development.md#test-and-package) · [Mozilla’s temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
 For Firefox for Android 153.0 or later, use the same Firefox ZIP with `web-ext run --target firefox-android`. Record the Firefox and Android versions and whether you used an emulator or a physical device. Keep device serial numbers out of reports. [Android test instructions](docs/development.md#test-firefox-for-android)
 
@@ -48,9 +48,9 @@ Sign your commits with a key registered to your GitHub account. The default bran
 
 NETwarden uses three numbers in the order `MAJOR.MINOR.PATCH`. Increment the major number for incompatible changes, the minor number for backwards-compatible features and the patch number for backwards-compatible fixes. Reset the lower numbers to zero when incrementing a higher number. The initial `0.x.y` series is in active development. [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
-When preparing the next version, build the ZIPs and run `python3 .github/scripts/verify-package.py` without a tag. Keep the supported 0.2.1 link next to the local candidate line in `SECURITY.md` until release preparation.
+For the local 0.2.2 candidate, build the ZIPs and run `python3 .github/scripts/verify-package.py` without a tag. Keep the supported 0.2.1 link next to the local candidate line in `SECURITY.md` until release preparation.
 
-Once a release is approved, replace the candidate line with the new supported release link. For 0.2.1, publish `netwarden-0.2.1.zip`, `netwarden-0.2.1.crx` and `netwarden-0.2.1-firefox.zip` together under the OpenPGP-signed tag `v0.2.1`. Build both ZIPs from that revision with `python3 scripts/package.py` and `python3 scripts/package.py --firefox`. Verify with `python3 .github/scripts/verify-package.py --tag v0.2.1`.
+Once a release is approved, replace the candidate line with the new supported release link. For 0.2.2, publish `netwarden-0.2.2.zip`, `netwarden-0.2.2.crx` and `netwarden-0.2.2-firefox.zip` together under the OpenPGP-signed tag `v0.2.2`. Build both ZIPs from that revision with `python3 scripts/package.py` and `python3 scripts/package.py --firefox`. Verify with `python3 .github/scripts/verify-package.py --tag v0.2.2`.
 
 Use the same manifest version for both stores. Include Firefox reviewer sources, detached signatures and signed checksums in the GitHub release. Mozilla signs the Firefox distribution package. [Release process](docs/development.md#publish-a-release) · [Release verification](docs/verify-releases.md)
 

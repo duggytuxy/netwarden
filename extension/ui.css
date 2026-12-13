@@ -177,9 +177,12 @@ h1, h2 { line-height: 1.12; }
 }
 .state-chip[data-enabled="true"] { background: var(--mint); }
 .settings-main { padding: clamp(24px, 5vw, 52px) 0 30px; }
-.settings-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+.settings-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-bottom: 20px; }
 .settings-heading h1 { font-size: clamp(32px, 4vw, 46px); letter-spacing: -.055em; font-weight: 720; overflow-wrap: anywhere; }
-.settings-heading .save-status { grid-column: 1 / -1; min-height: 29px; padding-block: 4px; text-align: end; }
+.settings-heading .save-status { display: flex; align-items: center; gap: 8px; color: var(--green); }
+.settings-heading .save-status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.settings-heading .save-status[data-state="error"] { color: var(--danger); }
+.settings-heading .save-status[data-state="pending"] { color: var(--muted); }
 .editor, .choices { min-width: 0; border: 0; padding: 0; margin: 0; }
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; }
 .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 19px; padding: clamp(16px, 2.8vw, 25px); }
@@ -195,8 +198,8 @@ input[type="radio"], input[type="checkbox"] { flex-shrink: 0; width: 17px; heigh
 .choice small, .check-option small { margin-top: 2px; }
 .choice .mode-example { margin-top: 5px; color: var(--green); }
 .field-label { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
-select, textarea, input[type="url"], #inspect-site { border: 1px solid var(--input-line); background: var(--input-bg); color: var(--ink); border-radius: 8px; }
-select, input[type="url"], #inspect-site { width: 100%; padding: 8px 10px; min-height: 40px; }
+select, textarea, input[type="url"], #preview-address, #inspect-site { border: 1px solid var(--input-line); background: var(--input-bg); color: var(--ink); border-radius: 8px; }
+select, input[type="url"], #preview-address, #inspect-site { width: 100%; padding: 8px 10px; min-height: 40px; }
 .check-option { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 22px; }
 .domains-panel { grid-column: 1/-1; }
 .domains-panel h2 { margin-bottom: 7px; }
@@ -300,7 +303,18 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 .script-inspector summary { cursor: pointer; color: var(--green); font-size: 14px; font-weight: 650; }
 .script-inspector .field-label { margin-top: 12px; }
 .inspection-controls { display: flex; flex-wrap: wrap; gap: 8px; }
-#inspect-site { flex: 1 1 15rem; min-width: 0; }
+#preview-address, #inspect-site { flex: 1 1 15rem; min-width: 0; }
+.preview-panel { margin-top: 18px; }
+.preview-panel h2 { margin-bottom: 6px; }
+.preview-panel .section-help { margin-bottom: 16px; }
+#preview-address[aria-invalid="true"] { border-color: var(--danger); }
+.preview-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.preview-result { margin-top: 14px; padding: 14px; background: var(--selected); border-radius: 10px; overflow-wrap: anywhere; }
+.preview-result[data-decision="blocked"], .preview-result[data-decision="error"] { background: var(--deny-bg); }
+.preview-result h3 { margin: 0 0 4px; font-size: 16px; }
+.preview-result ul { margin: 8px 0 0; padding-inline-start: 20px; }
+.preview-result li + li { margin-top: 6px; }
+.preview-result bdi { font-family: ui-monospace, monospace; font-size: 14px; }
 #inspect-status:not(:empty) { margin-top: 10px; }
 #inspect-status[data-error="true"] { color: var(--danger); }
 #inspect-suggestion { background: var(--canvas); margin-top: 8px; }
@@ -333,7 +347,6 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
   button { max-width: 100%; }
   .popup { max-width: 100%; }
   .settings-heading, .backup-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .settings-heading h1 { margin-bottom: 10px; }
   .auto-blocks-heading, .imported-lists li { flex-direction: column; align-items: stretch; gap: 8px; }
   .auto-blocks-table th, .auto-blocks-table td { padding-inline: 5px; }
   .cache-pages { flex-wrap: wrap; }
@@ -347,12 +360,30 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
   .status-mascot { width: 60px; height: 60px; }
   .switch-actions button { padding-inline: 8px; }
 }
+@media (max-width: 279px) {
+  .popup { padding: 10px; }
+  .popup-header { gap: 8px; margin-bottom: 10px; }
+  .popup-header > div { min-width: 0; }
+  .popup-header .wordmark { max-width: 100%; }
+  .popup-header .icon-button { flex-shrink: 0; }
+  .status-card { grid-template-columns: minmax(0, 1fr); padding: 12px 10px; }
+  .status-mascot { display: none; }
+  .status-copy h1 { font-size: 19px; }
+  .switch-actions { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .filter-row { flex-wrap: wrap; gap: 2px 6px; }
+  .filter-row strong { margin-inline-start: auto; }
+}
 /* Mobile browsers can report a fine pointer when a mouse is attached. */
 @media (max-width: 760px) and ((pointer: coarse) or (min-height: 480px) or (min-width: 480px)) {
-  .popup { width: min(100%, 480px); margin-inline: auto; }
+  /* Keep the intrinsic width while Chromium measures the toolbar panel.
+     A percentage width here can lock a tall initial viewport at its minimum. */
+  .popup { margin-inline: auto; }
+  @media (min-width: 355px) {
+    .popup { width: 480px; max-width: 100%; }
+  }
   #scope { max-height: none; }
   .icon-button { width: 44px; height: 44px; }
   .button, .secondary-button, #global-toggle, .brand-meta a,
-  select, input[type="url"], #inspect-site, .warning-page .warning-actions button { min-height: 44px; }
-  select, input[type="url"], #inspect-site, textarea { font-size: 16px; }
+  select, input[type="url"], #preview-address, #inspect-site, .warning-page .warning-actions button { min-height: 44px; }
+  select, input[type="url"], #preview-address, #inspect-site, textarea { font-size: 16px; }
 }

@@ -2,9 +2,15 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.1 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.2 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
+On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear and select **External links**. The controls opened in a separate tab apply globally.
+
+### Automatic saving
+
+In the local 0.2.2 candidate, NETwarden saves your filter mode, switches, language and theme as soon as you change them in **Firewall settings**. For domain lists, paused sites and script profiles, finish editing and leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Pausing while typing leaves your existing rules in place. If a line is invalid, correct it before relying on the change. Wait for confirmation before closing settings or reloading a page.
+
+Selecting a category switch still starts or stops its subscription immediately. To import a list, inspect script sources, clear the automatic blocklist, export or restore a backup, or download a report, use the corresponding button.
 
 ### Pause one site
 
@@ -12,7 +18,7 @@ With protection on, open NETwarden on an HTTP or HTTPS page in a regular window.
 
 NETwarden reloads the selected web page after saving. Save unfinished work first. Other tabs stay in place. Reload other open pages on the same site to apply all changes there. **Turn off everywhere** stops protection globally and keeps your settings, including site pauses.
 
-Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
+Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
 ![NETwarden 0.2.1 interface with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
 
@@ -20,7 +26,7 @@ Under **Allowed domains**, **Allowed sites on pause** appears when you have save
 
 ### Protection dashboard
 
-In NETwarden 0.2.1, save your settings in a regular window and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard).
+In a regular window, wait for any pending changes to finish saving and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard).
 
 | Indicator | Calculation and source | What to check |
 | --- | --- | --- |
@@ -44,7 +50,7 @@ See the [control mapping and pilot protocol](web-filter-pilot.md#audit-mapping).
 
 ### Language and appearance
 
-**Browser language** uses the first supported language from the browser's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
+**Browser language** uses the first supported language from the browser's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. You can change the language and theme without reopening settings. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
 ## Desktop Firefox
 
@@ -74,7 +80,7 @@ A misleading link tapped in the same tab can show [Navigation blocked](#navigati
 
 ## Choose what to block
 
-Open **Firewall settings → Filter mode**. The modes are listed from least to most restrictive, each with an example in all eight interface languages. Choose one mode and select **Save changes**.
+Open **Firewall settings → Filter mode**. The modes are listed from least to most restrictive, each with an example in all eight interface languages. Choose a mode to apply it automatically.
 
 | Filter mode | When to use it | What happens when you follow a link |
 | --- | --- | --- |
@@ -83,6 +89,14 @@ Open **Firewall settings → Filter mode**. The modes are listed from least to m
 | **All links** | Read an article without accidentally following a link, even to another page on the same site. | Blocks external and same-origin links, including links to a section of the current page. |
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Use hostnames without a scheme, port, path or wildcard.
+
+## Test a destination
+
+In a regular window, open **Firewall settings → Test a destination**. Enter a domain such as `shop.example` or an HTTP or HTTPS address without a username or password. Select **Test locally**. NETwarden treats a bare domain as an HTTPS address. To check a rule for a particular path or protocol, enter the full address.
+
+The result shows how your saved rules would handle a direct visit. Check the reason, including any manual exception or site pause. If several rules match, the panel may show only the first matches. A site with no matching block can still be unsafe.
+
+This test uses the address you enter, independently of your current tab. It does not simulate clicking a link, apply **External links** or **All links**, or follow redirects. NETwarden does not visit the site, send the address to a provider, read browsing history or add the test to a report. [Privacy details](../PRIVACY.md#destination-tests)
 
 ## Navigation warnings
 
@@ -94,7 +108,7 @@ Enter one hostname per line under **Allowed domains** or **Blocked domains**, up
 
 ## Additional protections
 
-**Additional protections** has nine on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
+**Additional protections** has nine on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it.
 
 The following three protections are on by default and take effect when the firewall is enabled.
 
@@ -110,7 +124,7 @@ The following six protections are off by default.
 
 ### Optional domain, form and script protections
 
-NETwarden 0.1.21 adds three independent settings. They start off on both new and existing installations. Save changes and reload open pages.
+NETwarden 0.1.21 introduced three independent settings. They default to off. Wait for confirmation and reload open pages.
 
 - **Block domain imitations** checks user interactions with links and forms against built-in names and up to 32 additional DNS names, one per line. A protected name embedded before a different domain or a recognized internationalized lookalike can stop the action. Selected spelling changes and mismatched plain link labels naming a protected domain trigger advice. This check covers selected character substitutions and ordinary user interactions. It cannot verify every spelling, redirect, typed address or scripted navigation. An allowed destination can bypass the extra check.
 - **Check password destinations** remembers the form origin and existing submit button overrides when a password field first receives focus. It checks the protocol, hostname and effective port on ordinary form submission. An unchanged origin can use a different path. NETwarden remembers overrides for the first 128 controls in the browser's form collection. Image submitters, later controls and newly added buttons fall back to the original form destination. A legitimate alternate recipient on those buttons may be blocked. Explicitly allowed destinations are exempt. A legitimate sign-in flow that changes providers after focus may need review. Direct JavaScript requests, submissions without a focus event and some late form changes can escape this check. Keep the separate unsafe password protection enabled to cover insecure transport.
@@ -124,7 +138,7 @@ For other protections, if a legitimate widget stops loading, check the hostname 
 
 Enable the firewall and turn on **Hide ad spaces** to collapse recognized sponsored slots at the top and bottom of the right column. Version 0.1.12 also recognizes an ad frame labeled in French or identified by the ad feedback controls beside it. The frame and the space reserved for it collapse even when LinkedIn replaces them as you switch profiles. This works alongside the existing Spotlight and Work With Us filters. Profile links, suggestions between the slots and ordinary embedded previews stay visible.
 
-Cosmetic exceptions apply to each document’s own site. To restore an embedded player’s original layout, allow its hostname as well as the publisher when they differ. To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains** and save. To turn off cosmetic filtering across sites, turn off **Hide ad spaces** and save. An embedded ad without a recognizable marker on the profile page can still leave a gap.
+Cosmetic exceptions apply to each document’s own site. To restore an embedded player’s original layout, allow its hostname as well as the publisher when they differ. To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains**. To turn off cosmetic filtering across sites, turn off **Hide ad spaces**. An embedded ad without a recognizable marker on the profile page can still leave a gap.
 
 ## YouTube
 

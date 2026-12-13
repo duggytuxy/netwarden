@@ -2,7 +2,7 @@
 
 ## Verify a local build
 
-To verify a local Chromium build of NETwarden 0.2.1, run `python3 scripts/package.py` followed by `python3 .github/scripts/verify-package.py` from the checkout root. The verifier rebuilds the Chromium extension ZIP and WatchCat artwork ZIP from tracked inputs and compares the complete archives. In CI or with `--tag`, it uses the selected Git commit. Use the same Python and compression library for this reproducibility check. Build the Firefox ZIP separately with `python3 scripts/package.py --firefox`. The package files are `dist/netwarden-0.2.1.zip` and `dist/netwarden-0.2.1-firefox.zip`. A local test ZIP has no release signature. If you also build `netwarden-0.2.1.crx` with a disposable signing key, follow the [local CRX test instructions](development.md#test-and-package).
+To verify a local Chromium build of the NETwarden 0.2.2 candidate, run `python3 scripts/package.py` followed by `python3 .github/scripts/verify-package.py` from the checkout root. The verifier rebuilds the Chromium extension ZIP and WatchCat artwork ZIP from tracked inputs and compares the complete archives. In CI or with `--tag`, it uses the selected Git commit. Use the same Python and compression library for this reproducibility check. Build the Firefox ZIP separately with `python3 scripts/package.py --firefox`. The package files are `dist/netwarden-0.2.2.zip` and `dist/netwarden-0.2.2-firefox.zip`. A local test ZIP has no release signature. If you also build `netwarden-0.2.2.crx` with a disposable signing key, follow the [local CRX test instructions](development.md#test-and-package).
 
 ## Verify the GitHub downloads
 

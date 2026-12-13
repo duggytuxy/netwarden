@@ -1,6 +1,10 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.2.1 for Chrome and Chromium and 0.1.18 through 0.2.1 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.2.2 for Chrome and Chromium and 0.1.18 through 0.2.2 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. Version 0.2.2 is a local release candidate. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+
+## Destination tests
+
+In 0.2.2, [Test a destination](docs/user-guide.md#test-a-destination) runs only when you request it in a regular window. NETwarden compares the address you enter with saved rules locally. It does not contact the destination or a reputation service, read your browsing history, keep a history of tests or include them in dashboard exports.
 
 ## Protection dashboard
 
@@ -32,7 +36,7 @@ To hide ads, NETwarden checks page elements, including their attributes and labe
 
 | Information | Purpose and retention |
 | --- | --- |
-| Preferences and rules | Your browser profile holds your settings, paused hostnames, manual domain lists and imported filter definitions. An import can contain exact URLs. You can edit manual rules and remove imports in Firewall settings. |
+| Preferences and rules | In 0.2.2, NETwarden saves preferences on change and valid rules when you finish editing a field. Your browser profile holds your settings, paused hostnames, manual domain lists and imported filter definitions. An import can contain exact URLs. You can edit manual rules and remove imports in Firewall settings. |
 | Subscription details | The extension stores the list address or selected filename, its update status and related update information. If you link a file, it retains read access to that file while permission lasts. Removing a list ends its subscription. |
 | Blocked hostnames | The automatic blocklist keeps up to 5,000 hostnames from matching browser-observed request errors, with a reason and expiry. Content scripts have no direct access to this history. Entries expire 24 hours after the first recorded block. Some entries also keep a local rule identifier. This cache excludes private browsing, request paths, queries and credentials. Select Clear list in Firewall settings to empty it. |
 | Block counts | NETwarden keeps a session total for each tab so the toolbar can display it. Closing the tab, restarting the browser or turning protection off globally clears the relevant counts. A site pause keeps the tab’s existing count. |

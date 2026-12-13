@@ -4,7 +4,6 @@
   const ui = NetwardenUI;
   const form = document.getElementById("settings-form");
   const editor = document.getElementById("editor");
-  const save = document.getElementById("save");
   const status = document.getElementById("save-status");
   const loadStatus = document.getElementById("load-status");
   const chip = document.getElementById("state-chip");
@@ -18,13 +17,14 @@
     "guardPasswordDestination", "restrictScriptSources"];
   const lists = ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles"];
   const fields = ["mode", ...lists, "language", "theme", ...toggles];
-  let originalSites;
-  let stored;
-  let busy = false;
+  const drafts = new Map();
+  const pending = new Map();
+  let stored, writing, activeField;
+  let feedback = "autosave";
   let inspectMessage = "";
 
   function language() {
-    return form.elements.language.value;
+    return stored?.language ?? form.elements.language.value;
   }
 
   function translate(key, substitutions) {
@@ -33,7 +33,6 @@
 
   function localize() {
     ui.localize(language());
-    ui.setTheme(form.elements.theme.value);
     NetwardenListsPanel.localize(language());
     NetwardenAutoBlocksPanel.localize(language());
     NetwardenBackupPanel.localize(language());
@@ -42,11 +41,12 @@
     for (const option of form.elements.language.options) {
       if (option.value !== "auto") option.textContent = NetwardenLanguageNames[option.value];
     }
-    if (stored) {
-      chip.hidden = false;
-      chip.dataset.enabled = String(stored.enabled);
-      document.getElementById("current-state").textContent = translate(stored.enabled ? "statusOn" : "statusOff");
-    }
+  }
+
+  function showState() {
+    chip.hidden = false;
+    chip.dataset.enabled = String(stored.enabled);
+    document.getElementById("current-state").textContent = translate(stored.enabled ? "statusOn" : "statusOff");
   }
 
   function asInput(key, settings) {
@@ -64,35 +64,32 @@
     else field.value = asInput(key, settings);
   }
 
-  function dirtyFields() {
-    return fields.filter((key) => valueOf(key) !== asInput(key, stored));
+  function clearError(key) {
+    form.elements[key].removeAttribute("aria-invalid");
+    document.getElementById(key + "-error").textContent = "";
   }
 
-  function clearErrors() {
-    for (const key of lists) {
-      form.elements[key].removeAttribute("aria-invalid");
-      document.getElementById(key + "-error").textContent = "";
-    }
+  function showStatus() {
+    const failed = !["saved", "autosave"].includes(feedback);
+    const message = failed ? feedback : writing ? "saving" : drafts.size ? "unsaved" : feedback;
+    status.dataset.state = failed ? "error" : writing || drafts.size ? "pending" : feedback;
+    status.textContent = translate(message);
+    status.hidden = false;
   }
 
-  function updateDirtyState() {
-    const dirty = dirtyFields().length > 0;
-    status.textContent = dirty ? translate("unsaved") : "";
-    save.disabled = busy || !dirty;
-  }
-
-  function display(settings, keepDirty = false) {
-    const preserve = keepDirty && stored ? dirtyFields() : [];
+  function display(settings) {
+    const previous = stored;
     stored = settings;
-    if (!preserve.includes("pausedSites")) originalSites = settings.pausedSites;
-    document.getElementById("paused-sites-panel").hidden = !settings.pausedSites.length && !preserve.includes("pausedSites");
     for (const key of fields) {
-      if (!preserve.includes(key)) writeField(key, settings);
+      if (!drafts.has(key) && valueOf(key) !== asInput(key, settings)) writeField(key, settings);
     }
-    localize();
-    updateDirtyState();
+    const languageChanged = previous?.language !== settings.language;
+    if (languageChanged) localize();
+    if (previous?.theme !== settings.theme) ui.setTheme(settings.theme);
+    if (languageChanged || previous?.enabled !== settings.enabled) showState();
+    document.getElementById("paused-sites-panel").hidden = !settings.pausedSites.length && !drafts.has("pausedSites");
+    showStatus();
     form.hidden = false;
-    save.hidden = false;
     loadStatus.hidden = true;
   }
 
@@ -142,7 +139,7 @@
 
   async function inspect(event) {
     event.preventDefault();
-    if (busy || inspector.hidden || inspectButton.disabled) return;
+    if (editor.disabled || inspector.hidden || inspectButton.disabled) return;
     const site = NetwardenPolicy.profileHost(inspectSite.value);
     if (!site) {
       showInspection("inspectInvalid");
@@ -180,74 +177,124 @@
     }
     document.getElementById("inspect-form").addEventListener("submit", inspect);
     inspector.hidden = false;
+    NetwardenOptionsPreview.start(waitForWrites);
   }
 
-  async function submit(event) {
-    event.preventDefault();
-    if (busy || !stored) return;
-    clearErrors();
-    const patch = {};
-    for (const key of dirtyFields()) {
-      patch[key] = lists.includes(key) ? listValue(key) : valueOf(key);
-      if (patch[key] === null) {
-        form.elements[key].focus();
-        status.textContent = "";
-        return;
-      }
-    }
-    if (!Object.keys(patch).length) return;
-    busy = true;
-    editor.disabled = save.disabled = true;
-    status.textContent = translate("saving");
-    try {
-      const previousSites = patch.pausedSites ? originalSites : undefined;
-      display(await ui.send({type: "updateSettings", patch, previousSites}));
-      status.textContent = translate("saved");
-    } catch (error) {
-      if (error.message === "siteChanged") {
-        // Refresh only the stale list. Preserve edits to unrelated controls.
-        const latest = await ui.send({type: "getSettings"}).catch(() => undefined);
-        if (latest) {
-          writeField("pausedSites", stored);
-          display(latest, true);
+  // Only one write is in flight. A newer edit to the same field replaces the
+  // queued one, even if the user has switched back to the original value.
+  async function flush() {
+    while (pending.size) {
+      const [key, edit] = pending.entries().next().value;
+      pending.delete(key);
+      activeField = key;
+      const request = {type: "updateSettings", patch: {[key]: edit.value}};
+      if (key === "pausedSites") request.previousSites = edit.base;
+      else if (lists.includes(key)) request.previousList = edit.base;
+      try {
+        const settings = await ui.send(request);
+        if (drafts.get(key) === edit) drafts.delete(key);
+        else drafts.get(key).base = settings[key];
+        display(settings);
+      } catch (error) {
+        const conflict = error.message === "siteChanged" || error.message === "listChanged";
+        const latest = await ui.send({type: "getSettings"}).catch(() => stored);
+        // Never replay an edit based on a superseded list over another tab's changes.
+        if (conflict || drafts.get(key) === edit) {
+          drafts.delete(key);
+          pending.delete(key);
         }
+        const known = ["invalidSettings", "sitePrivate", "ruleLimit", "listChanged"];
+        feedback = error.message === "siteChanged" ? "pausedListChanged" :
+          known.includes(error.message) ? error.message : "updateError";
+        if (lists.includes(key)) document.getElementById(key + "-error").textContent = translate(feedback);
+        display(latest);
       }
-      const known = ["invalidSettings", "sitePrivate", "ruleLimit"];
-      status.textContent = translate(error.message === "siteChanged" ? "pausedListChanged" :
-        known.includes(error.message) ? error.message : "updateError");
-    } finally {
-      busy = false;
-      editor.disabled = false;
-      save.disabled = dirtyFields().length === 0;
     }
+  }
+
+  async function waitForWrites() {
+    while (writing) await writing;
+  }
+
+  function commit(key) {
+    if (!stored || editor.disabled || !fields.includes(key)) return;
+    if (lists.includes(key)) {
+      if (!drafts.has(key) && valueOf(key) === asInput(key, stored)) return;
+      clearError(key);
+    }
+    const value = lists.includes(key) ? listValue(key) : valueOf(key);
+    if (value === null) {
+      drafts.set(key, {base: drafts.get(key)?.base ?? stored[key], value: null});
+      feedback = "invalidSettings";
+      showStatus();
+      return;
+    }
+    const edit = {value, base: drafts.get(key)?.base ?? stored[key]};
+    drafts.set(key, edit);
+    pending.set(key, edit);
+    feedback = "saved";
+    NetwardenOptionsPreview.clear();
+    writing ??= flush().finally(() => {
+      activeField = undefined;
+      writing = undefined;
+      showStatus();
+    });
+    showStatus();
+    return writing;
   }
 
   form.addEventListener("input", event => {
     if (event.target === inspectSite) {
-      // Invalidate any result, including one still in flight.
       showInspection();
       return;
     }
-    if (!stored) return;
-    clearErrors();
-    if (event.target === form.elements.language) localize();
-    if (event.target === form.elements.theme) ui.setTheme(form.elements.theme.value);
-    updateDirtyState();
+    const key = event.target.name;
+    if (!stored || !lists.includes(key)) return;
+    // Do not install a syntactically valid prefix while someone is typing a rule.
+    clearError(key);
+    pending.delete(key);
+    if (activeField !== key && valueOf(key) === asInput(key, stored)) drafts.delete(key);
+    else drafts.set(key, {base: drafts.get(key)?.base ?? stored[key]});
+    feedback = "autosave";
+    showStatus();
   });
-  form.addEventListener("submit", submit);
-  (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
-    if (area === "local" && changes.settings?.newValue && stored && !busy) {
-      display(changes.settings.newValue, true);
+  form.addEventListener("change", event => commit(event.target.name));
+  form.addEventListener("focusout", event => {
+    // After a keyboard commit, returning to the focus-time value can omit change.
+    const key = event.target.name;
+    const draft = drafts.get(key);
+    if (draft && !Object.hasOwn(draft, "value")) return commit(key);
+  });
+  form.addEventListener("keydown", event => {
+    if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey) && lists.includes(event.target.name)) {
+      event.preventDefault();
+      return commit(event.target.name);
     }
+  });
+  form.addEventListener("submit", event => event.preventDefault());
+  (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes.settings || changes.listRefreshRevision) NetwardenOptionsPreview.invalidate();
+    if (changes.settings?.newValue && stored) display(changes.settings.newValue);
   });
 
   NetwardenBackupPanel.start(result => {
+    drafts.clear();
+    for (const key of lists) clearError(key);
+    feedback = "autosave";
+    NetwardenOptionsPreview.clear();
     display(result.settings);
     NetwardenListsPanel.restored(result);
+  }, async isRestore => {
+    if (isRestore) editor.disabled = true;
+    await waitForWrites();
+    return () => { editor.disabled = false; };
   });
-  startInspector();
   localize();
-  ui.send({ type: "getSettings" }).then((settings) => display(settings)).catch(() => {
+  ui.send({type: "getSettings"}).then(settings => {
+    display(settings);
+    startInspector();
+  }).catch(() => {
     loadStatus.textContent = translate("loadError");
   });
 })();

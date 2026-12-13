@@ -10,11 +10,11 @@ const read = file => fs.readFileSync(path.join(__dirname, "..", "extension", fil
 const domains = size => Array.from({length: size}, (_, i) => "source" + i + ".example");
 const submit = {preventDefault() {}};
 
-async function options({tab = {incognito: false}, privateContext = false, inspect} = {}) {
-  const elements = {mode: {}};
+async function options({tab = {incognito: false}, privateContext = false, inspect, beforeWrite} = {}) {
+  const elements = {mode: {name: "mode"}};
   for (const [, id, rest] of read("options.html").matchAll(/ id="([^"]+)"([^>]*)>/g)) {
     elements[id] = {
-      dataset: {}, listeners: {}, value: "", hidden: /\bhidden\b/.test(rest),
+      name: id, dataset: {}, listeners: {}, value: "", hidden: /\bhidden\b/.test(rest),
       addEventListener(type, fn) { this.listeners[type] = fn; },
       setAttribute(key, value) { this[key] = value; },
       removeAttribute(key) { delete this[key]; },
@@ -26,11 +26,12 @@ async function options({tab = {incognito: false}, privateContext = false, inspec
   elements.language.options = [];
   const calls = [];
   let settings, changed;
-  const panel = {localize() {}, start() {}};
+  const panel = {localize() {}, start() {}, clear() {}, invalidate() {}, restored() {}};
+  const backup = {localize() {}, start(restored, prepare) { this.restored = restored; this.prepare = prepare; }};
   const context = vm.createContext({
     URL, document: {getElementById: id => elements[id], documentElement: {dataset: {}}, querySelectorAll: () => []},
     matchMedia: () => ({addEventListener() {}}),
-    NetwardenListsPanel: panel, NetwardenAutoBlocksPanel: panel, NetwardenBackupPanel: panel,
+    NetwardenListsPanel: panel, NetwardenAutoBlocksPanel: panel, NetwardenBackupPanel: backup, NetwardenOptionsPreview: panel,
     chrome: {
       tabs: {getCurrent: async () => tab}, extension: {inIncognitoContext: privateContext},
       storage: {onChanged: {addListener(handler) { changed = handler; }}},
@@ -40,6 +41,8 @@ async function options({tab = {incognito: false}, privateContext = false, inspec
           if (message.type === "getSettings") return {ok: true, settings};
           calls.push(structuredClone(message));
           if (message.type === "inspectScriptSources") return inspect(message);
+          const error = await beforeWrite?.(message);
+          if (error) return {ok: false, error};
           if (!context.NetwardenPolicy.validPatch(message.patch)) return {ok: false, error: "invalidSettings"};
           settings = context.NetwardenPolicy.normalizeSettings({...settings, ...message.patch});
           return {ok: true, settings};
@@ -55,7 +58,7 @@ async function options({tab = {incognito: false}, privateContext = false, inspec
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(form.hidden, false);
   return {
-    elements, calls,
+    elements, calls, backup, defaults: context.NetwardenPolicy.defaults, translate: context.NetwardenI18n.t,
     input(id, value) {
       const target = elements[id];
       if (typeof value === "boolean") target.checked = value;
@@ -66,42 +69,47 @@ async function options({tab = {incognito: false}, privateContext = false, inspec
       settings = {...settings, ...patch};
       changed({settings: {newValue: settings}}, "local");
     },
-    save: () => form.listeners.submit(submit),
+    change: id => form.listeners.change({target: elements[id]}),
+    blur: id => form.listeners.focusout({target: elements[id]}),
+    key: (id, keys) => form.listeners.keydown({target: elements[id], key: "Enter", ...submit, ...keys}),
     inspect: () => elements["inspect-form"].listeners.submit(submit)
   };
 }
 
 test("the three opt-ins persist separately and list edits survive unrelated updates", async () => {
-  const {elements, input, save, calls, refresh} = await options();
+  const {elements, input, change, calls, refresh} = await options();
   for (const id of ["protectDomains", "guardPasswordDestination", "restrictScriptSources"]) {
     assert.equal(elements[id].checked, false);
     input(id, true);
-    await save();
+    await change(id);
     assert.deepEqual(calls.at(-1).patch, {[id]: true});
     assert.equal(elements[id].checked, true);
   }
   input("protectedDomains", "  Bank.example. \n\nshop.example");
   input("scriptProfiles", " SHOP.example    CDN.example\nbank.example ");
   refresh({language: "fr", blocklist: ["manual.example"]});
-  await save();
-  assert.deepEqual(Object.keys(calls.at(-1).patch).sort(), ["protectedDomains", "scriptProfiles"]);
+  assert.equal(calls.length, 3);
+  await change("protectedDomains");
+  await change("scriptProfiles");
+  assert.deepEqual(calls.slice(-2).map(call => Object.keys(call.patch)), [["protectedDomains"], ["scriptProfiles"]]);
   assert.equal(elements.protectedDomains.value, "bank.example\nshop.example");
   assert.equal(elements.scriptProfiles.value, "shop.example cdn.example\nbank.example");
   assert.equal(elements.blocklist.value, "manual.example");
   assert.equal(elements.language.value, "fr");
-  assert.equal(elements.save.disabled, true);
+  assert.equal(elements.save, undefined);
   input("restrictScriptSources", false);
-  await save();
+  await change("restrictScriptSources");
   assert.equal(elements.scriptProfiles.value, "shop.example cdn.example\nbank.example");
   input("scriptProfiles", "");
   input("protectedDomains", "");
-  await save();
-  assert.deepEqual(calls.at(-1).patch, {scriptProfiles: [], protectedDomains: []});
+  await change("scriptProfiles");
+  await change("protectedDomains");
+  assert.deepEqual(calls.slice(-2).map(call => call.patch), [{scriptProfiles: []}, {protectedDomains: []}]);
+  assert.equal(elements["save-status"].dataset.state, "saved");
 });
 
 test("validation points to invalid entries and never submits a partial update", async () => {
-  const {elements, calls, input, save} = await options();
-  input("guardPasswordDestination", true);
+  const {elements, calls, input, change} = await options();
   for (const [id, text, error] of [
     ["protectedDomains", "bank.example\n\n*.example", /3/],
     ["protectedDomains", "https://bank.example", /1/],
@@ -114,19 +122,20 @@ test("validation points to invalid entries and never submits a partial update", 
     ["scriptProfiles", "shop.example " + domains(33).join(" "), /line 1/]
   ]) {
     input(id, text);
-    await save();
+    await change(id);
     assert.equal(elements[id]["aria-invalid"], "true");
-    assert.equal(elements[id].focused, true);
+    assert.equal(elements["save-status"].dataset.state, "error");
     assert.match(elements[id + "-error"].textContent, error);
     assert.equal(calls.length, 0);
     input(id, "");
   }
   input("protectedDomains", domains(32).join("\n"));
   input("scriptProfiles", domains(16).map(site => site + " " + domains(32).map(host => "cdn." + host).join(" ")).join("\n"));
-  await save();
+  await change("protectedDomains");
+  await change("scriptProfiles");
   assert.equal(calls[0].patch.protectedDomains.length, 32);
-  assert.equal(calls[0].patch.scriptProfiles.length, 16);
-  assert.equal(elements.save.disabled, true);
+  assert.equal(calls[1].patch.scriptProfiles.length, 16);
+  assert.equal(elements.save, undefined);
 });
 
 test("inspection returns a review-only line and cannot save any setting", async () => {
@@ -142,11 +151,11 @@ test("inspection returns a review-only line and cannot save any setting", async 
   assert.match(elements["inspect-status"].textContent, /main document/);
   assert.equal(elements.scriptProfiles.value, "");
   assert.equal(elements.restrictScriptSources.checked, false);
-  assert.equal(elements.save.disabled, true);
+  assert.equal(elements.save, undefined);
   input("language", "fr");
+  await page.change("language");
   assert.notEqual(elements["inspect-status"].textContent, "inspectReview");
   assert.doesNotMatch(elements["inspect-status"].textContent, /main document/);
-  await page.save();
   assert.deepEqual(calls.at(-1).patch, {language: "fr"});
   input("inspect-site", "bank.example");
   assert.equal(elements["inspect-suggestion"].value, "");
@@ -194,4 +203,102 @@ test("stale, malformed and refused inspection replies cannot replace a profile",
   }
   assert.equal(elements.scriptProfiles.value, "shop.example trusted.example");
   assert.ok(calls.every(call => call.type === "inspectScriptSources"));
+});
+
+test("rapid reversals, storage notifications and simultaneous changes preserve the last choice", async () => {
+  const gate = Promise.withResolvers();
+  const {input, change, calls, elements, refresh} = await options({beforeWrite: () => gate.promise});
+  input("protectDomains", true);
+  const saving = change("protectDomains");
+  input("protectDomains", false);
+  change("protectDomains");
+  for (const mode of ["external", "listed", "all"]) {
+    input("mode", mode);
+    change("mode");
+  }
+  refresh({protectDomains: true});
+  assert.equal(elements.protectDomains.checked, false);
+  assert.equal(elements["save-status"].dataset.state, "pending");
+  assert.equal(calls.length, 1);
+  gate.resolve();
+  await saving;
+  assert.deepEqual(calls.map(call => call.patch), [{protectDomains: true}, {protectDomains: false}, {mode: "all"}]);
+  assert.equal(elements.protectDomains.checked, false);
+  assert.equal(elements.mode.value, "all");
+  assert.equal(elements["save-status"].dataset.state, "saved");
+});
+
+test("drafts cannot install partial exceptions or clobber another window's changes", async () => {
+  const page = await options({beforeWrite: message => message.previousList && "listChanged"});
+  const {input, change, key, calls, elements, refresh} = page;
+  input("allowlist", "example.org");
+  input("allowlist", "");
+  refresh({allowlist: ["other.example"]});
+  assert.equal(elements.allowlist.value, "other.example");
+  input("allowlist", "draft.example");
+  input("blocklist", "*.bad");
+  await change("blocklist");
+  input("protectDomains", true);
+  await change("protectDomains");
+  assert.deepEqual(calls.map(call => call.patch), [{protectDomains: true}]);
+  assert.equal(elements.blocklist["aria-invalid"], "true");
+  assert.equal(elements["save-status"].dataset.state, "pending");
+  refresh({allowlist: ["new.example"]});
+  await key("allowlist", {ctrlKey: true, isComposing: true});
+  assert.equal(calls.length, 1);
+  await key("allowlist", {ctrlKey: true});
+  assert.deepEqual(calls[1].previousList, ["other.example"]);
+  assert.equal(elements.allowlist.value, "new.example");
+  assert.equal(elements.blocklist.value, "*.bad");
+  assert.match(elements["allowlist-error"].textContent, /changed elsewhere/);
+  assert.equal(elements["save-status"].dataset.state, "error");
+});
+
+test("failed changes roll back and backups wait for all writes before replacing drafts", async () => {
+  const gate = Promise.withResolvers();
+  const {input, change, key, elements, calls, backup, defaults} = await options({
+    beforeWrite: message => message.patch.theme ? "storageError" : gate.promise
+  });
+  input("theme", "dark");
+  await change("theme");
+  assert.equal(elements.theme.value, "auto");
+  assert.equal(elements["save-status"].dataset.state, "error");
+  input("allowlist", "draft.example");
+  input("pausedSites", "one.example");
+  key("pausedSites", {metaKey: true});
+  input("pausedSites", "two.example");
+  change("pausedSites");
+  const ready = backup.prepare(true);
+  assert.equal(elements.editor.disabled, true);
+  gate.resolve();
+  const unlock = await ready;
+  assert.deepEqual(calls.slice(1).map(call => call.previousSites), [[], ["one.example"]]);
+  assert.equal(elements.pausedSites.value, "two.example");
+  backup.restored({settings: {...defaults(), allowlist: ["restored.example"]}});
+  unlock();
+  assert.equal(elements.editor.disabled, false);
+  assert.equal(elements.allowlist.value, "restored.example");
+});
+
+test("leaving a field persists a reversal of a keyboard commit even without another change event", async () => {
+  const {input, key, blur, calls, elements} = await options();
+  input("allowlist", "allowed.example");
+  await key("allowlist", {ctrlKey: true});
+  input("allowlist", "");
+  await blur("allowlist");
+  await blur("allowlist");
+  assert.deepEqual(calls.map(call => call.patch), [{allowlist: ["allowed.example"]}, {allowlist: []}]);
+  assert.equal(elements["save-status"].dataset.state, "saved");
+});
+
+test("a rejected second language change leaves the page in the confirmed language", async () => {
+  const {input, change, elements, translate} = await options({beforeWrite: message => message.patch.language === "de" && "storageError"});
+  input("language", "fr");
+  const saving = change("language");
+  input("language", "de");
+  change("language");
+  await saving;
+  assert.equal(elements.language.value, "fr");
+  assert.equal(elements["save-status"].textContent, translate("fr", "updateError"));
+  assert.equal(elements["current-state"].textContent, translate("fr", "statusOff"));
 });

@@ -2,6 +2,8 @@
 
 ## Supported versions
 
+Local release candidate: **0.2.2**.
+
 NETwarden [0.2.1](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.1) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
@@ -23,6 +25,10 @@ An explicit protection switch in the extension popup can reload one accessible H
 With network protection enabled, the worker also registers a packaged script in the page world on eligible top-level YouTube HTTPS pages. It removes recognized ad arrays from playable video metadata. Player data stays in the page. The script has no extension messaging bridge, and the worker binds each update to a verified Chromium document ID and passes that document a single enablement flag. Disabling protection or allowing the host restores the page hooks for subsequent player responses.
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
+
+## Destination tests in 0.2.2
+
+[Testing a destination](docs/user-guide.md#test-a-destination) is a local simulation of a direct visit in a regular window. It requires no additional browser permission. The test excludes link modes and redirects. A result cannot establish that a site is safe.
 
 ## Protection dashboard
 

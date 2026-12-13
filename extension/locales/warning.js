@@ -1,6 +1,6 @@
 "use strict";
 
-// These messages are loaded only by the extension warning page.
+// The warning page and the destination test share rule explanations.
 {
   const messages = {
     en: {

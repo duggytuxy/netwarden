@@ -48,6 +48,8 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
     try {
       await until("toolbar control ready " + control, () => panel.evaluate(
         "!!document.querySelector(" + JSON.stringify(control + ":enabled") + ")?.getClientRects().length"));
+      await until("full-width toolbar popup without horizontal scrolling", () => panel.evaluate(
+        "document.documentElement.clientWidth >= 350 && document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
       if (tab === tabs[2]) assert.ok(await panel.evaluate("document.getElementById('primary-actions').hidden"));
       await panel.click(control);
       await until("toolbar saved protection state for " + control, async () => {
@@ -118,10 +120,13 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
       change("pausedSites", "stale.example");
       change("blocklist", "draft.example");`);
       await set({pausedSites: ["first-load.example", "new.example"]});
-      await options.click("#save");
+      await options.evaluate("document.getElementById('pausedSites').dispatchEvent(new Event('change', {bubbles:true}))");
       await until("fresh pauses and unsaved blocklist after a conflicting edit", () => options.evaluate(
         "document.querySelector('#pausedSites').value.split('\\n').includes('new.example') && " +
-        "document.querySelector('#blocklist').value === 'draft.example' && !document.querySelector('#save').disabled"));
+        "document.querySelector('#blocklist').value === 'draft.example' && document.querySelector('#save-status').dataset.state === 'error'"));
+      const updated = await driver.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
+      assert.deepEqual(updated.settings.pausedSites, ["first-load.example", "new.example"]);
+      assert.ok(!updated.settings.blocklist.includes("draft.example"));
       await set({pausedSites: ["first-load.example"], allowlist: ["first-load.example"]});
     } finally {
       await options.close();

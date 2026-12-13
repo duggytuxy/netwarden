@@ -400,6 +400,17 @@ function sourceOf(sender) {
   }
 }
 
+// These validated preferences cannot affect the installed rules or the matcher.
+async function updateAppearance(current, patch) {
+  const languageChanged = patch.language !== undefined && patch.language !== current.settings.language;
+  if (!languageChanged && (patch.theme === undefined || patch.theme === current.settings.theme)) return;
+  const settings = {...current.settings, ...patch};
+  await warnings.revokeAll();
+  await localStore.set({settings});
+  current.settings = settings;
+  if (languageChanged) await badges.configure(settings.enabled, settings.language).catch(() => {});
+}
+
 async function update(current, patch, source) {
   const settings = patch ? policy.normalizeSettings({ ...current.settings, ...patch }) : current.settings;
   // Refuse new native slots before changing a full catalog. Previously admitted
@@ -893,7 +904,19 @@ async function handle(message, source, prepared) {
         }
       }
       if (!policy.validPatch(message.patch)) return { ok: false, error: "invalidSettings" };
-      await update(current, message.patch);
+      if (message.previousList !== undefined) {
+        const keys = Object.keys(message.patch);
+        const list = current.settings[keys[0]];
+        if (keys.length !== 1 || !Array.isArray(list) || !Array.isArray(message.previousList) ||
+            message.previousList.length !== list.length || list.some((item, index) => item !== message.previousList[index])) {
+          return {ok: false, error: "listChanged"};
+        }
+      }
+      if (Object.keys(message.patch).every(key => key === "theme" || key === "language")) {
+        await updateAppearance(current, message.patch);
+      } else {
+        await update(current, message.patch);
+      }
       break;
     default:
       return { ok: false, error: "notAllowed" };
@@ -1215,6 +1238,57 @@ async function readDashboard() {
   return response;
 }
 
+// A cold preview must not initialize the worker's rules, migrate the catalog
+// or start subscriptions. Read only the saved configuration, outside the queue.
+async function coldPreviewSnapshot() {
+  await trustedStorage;
+  const [local, catalog] = await Promise.all([localStore.get("settings"), store.snapshot()]);
+  if (catalog.rollback) throw new Error("unavailable");
+  const settings = policy.normalizeSettings(local.settings);
+  return {settings, catalog, rules: rulesFor(settings, navigation.empty, catalog)};
+}
+
+async function previewDecision(url, {settings, catalog, rules}) {
+  const host = url.hostname;
+  const result = (decision, evidence = []) => ({ok: true, host, decision, evidence});
+  if (!settings.enabled) return result("off");
+
+  // Direct requests have no initiating document, click mode or one-visit permit.
+  const ids = NetwardenRequestMatcher.directNavigation(url, rules);
+  const domainMatch = domain => domain === host || host.endsWith("." + domain);
+  if (ids[0] === 3) {
+    return result("blocked", [{kind: "manual", ruleId: 3, domain: settings.blocklist.find(domainMatch)}]);
+  }
+  const pause = policy.pausedSite(settings, host);
+  if (pause) return result("paused", [{kind: "paused", ruleId: 5, domain: pause}]);
+  if (ids[0] === 2) {
+    return result("allowed", [{kind: "allowed", ruleId: 2, domain: settings.allowlist.find(domainMatch)}]);
+  }
+  // With no automatic filters or link restrictions there may be no native allow rule.
+  if (settings.allowlist.some(domainMatch)) return result("allowed");
+
+  const limit = 8;
+  const evidence = ids.map(ruleId => {
+    const brand = (ruleId === 56 || ruleId === 57) && NetwardenThreats.misleadingBrand(host);
+    return brand?.ruleId === ruleId ? brand : {kind: "builtin", ruleId};
+  });
+  if (evidence.length <= limit) {
+    evidence.push(...await warnings.listEvidence(url, catalog, {publicOnly: true, limit: limit + 1 - evidence.length}));
+  }
+  if (!evidence.length) return result("unmatched");
+  const response = result("blocked", evidence.slice(0, limit));
+  if (evidence.length > limit) response.truncated = true;
+  return response;
+}
+
+async function previewNavigation(url) {
+  // Retain identities, since the normal update path mutates the state object.
+  const current = await serialized(() => state && {settings: state.settings, catalog: state.catalog, rules: state.rules});
+  const result = await previewDecision(url, current || await coldPreviewSnapshot());
+  const valid = await serialized(() => state?.settings === current?.settings && state?.catalog === current?.catalog);
+  return valid ? result : {ok: false, error: "unavailable"};
+}
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.type === "getDashboard") {
     if (!Object.hasOwn(message, "type") || Object.keys(message).length !== 1 ||
@@ -1240,6 +1314,21 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!source || !message || typeof message !== "object") {
     reply({ ok: false, error: "notAllowed" });
     return false;
+  }
+  if (message.type === "previewNavigation") {
+    if (!source.options || source.incognito || sender.frameId !== 0 || sender.url !== chrome.runtime.getURL("options.html") ||
+        !Number.isInteger(sender.tab?.id) || sender.tab.id < 0 || sender.tab.incognito !== false ||
+        !Object.hasOwn(message, "type") || !Object.hasOwn(message, "address") || Object.keys(message).length !== 2) {
+      reply({ok: false, error: "notAllowed"});
+      return false;
+    }
+    const url = NetwardenListSources.previewAddress(message.address);
+    if (!url) {
+      reply({ok: false, error: "invalidUrl"});
+      return false;
+    }
+    previewNavigation(url).then(reply, () => reply({ok: false, error: "unavailable"}));
+    return true;
   }
   if (message.type === "inspectScriptSources") {
     const site = policy.profileHost(message.site);
@@ -1292,6 +1381,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       void reloadPopupDocument(message.target, originalDocument, message.enabled).catch(() => {});
     }
     if (result.ok && ["importList", "removeList", "restoreBackup"].includes(message.type)) {
+      // Invalidate destination previews in other open settings tabs as well.
+      void localStore.set({listRefreshRevision: crypto.randomUUID()}).catch(() => {});
       void feedRefresh.schedule(state?.catalog.entries).catch(() => {});
     }
     reply(result);

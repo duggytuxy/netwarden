@@ -304,6 +304,40 @@ test("standard roots cover new documents without a native rule or session storag
   assert.equal(data.sessionRules.some(rule => rule.id === 1), false);
 });
 
+test("preferences skip rule builds and cannot bypass validation or commit a failed storage write", async () => {
+  const w = worker();
+  await w.send(options, patch({enabled: true, blocklist: ["blocked.example"]}));
+  const {builds, rules, payloadReads} = w.counts;
+  for (const edit of [{theme: "dark"}, {language: "fr"}, {language: "en", theme: "light"}]) {
+    const reply = await w.send(options, patch(edit));
+    for (const [key, value] of Object.entries(edit)) {
+      assert.equal(reply.settings[key], value);
+      assert.equal(w.data.local.settings[key], value);
+    }
+  }
+  assert.equal((await w.send(options, patch({theme: "unsafe"}))).error, "invalidSettings");
+  w.failures.local = true;
+  assert.equal((await w.send(options, patch({theme: "dark"}))).error, "storageError");
+  assert.equal((await w.send(options, get)).settings.theme, "light");
+  assert.equal(w.counts.builds, builds);
+  assert.equal(w.counts.rules, rules);
+  assert.equal(w.counts.payloadReads, payloadReads);
+  assert.equal((await w.send(options, patch({theme: "dark", blocklist: []}))).ok, true);
+  assert.ok(w.counts.builds > builds);
+});
+
+test("stale single-field autosaves cannot overwrite another window's list", async () => {
+  const w = worker();
+  for (const field of ["blocklist", "allowlist", "protectedDomains", "scriptProfiles"]) {
+    const update = patch({[field]: ["one.example"]});
+    assert.equal((await w.send(options, {...update, previousList: []})).ok, true);
+    assert.equal((await w.send(options, {...patch({[field]: []}), previousList: []})).error, "listChanged");
+    assert.deepEqual((await w.send(options, get)).settings[field], ["one.example"]);
+    assert.equal((await w.send(options, {...patch({[field]: []}), previousList: ["one.example"]})).ok, true);
+  }
+  assert.equal((await w.send(options, {...patch({mode: "all"}), previousList: []})).error, "listChanged");
+});
+
 test("registering a new initiator replaces only the native navigation rule", async () => {
   const { send, data, chrome, counts } = worker();
   await send(popup, patch({ enabled: true, allowlist: ["trusted.test"], blocklist: ["blocked.test"] }));
@@ -2031,4 +2065,116 @@ test("dashboard reads outside the policy queue and discards a sample during a co
   saved.resolve();
   assert.equal((await off).ok, true);
   assert.deepEqual((await sample).snapshot.sample, {expected: 1, found: null});
+});
+
+const previewTab = {...options, tab: {id: 8, incognito: false}};
+const previewMessage = address => ({type: "previewNavigation", address});
+
+test("navigation previews accept only bounded HTTP addresses from a regular top-level options page", async () => {
+  const {send, chrome, counts} = worker(undefined, true);
+  const request = previewMessage("example.test");
+  const denied = {ok: false, error: "notAllowed"};
+  for (const sender of [website, popup, options, dashboard, {...previewTab, id: "other"}, {...previewTab, origin: "null"},
+    {...previewTab, frameId: 1}, {...previewTab, frameId: undefined}, {...previewTab, url: options.url + "#extra"},
+    {...previewTab, url: options.url + "?debug"}, {...previewTab, tab: {id: -1, incognito: false}},
+    {...previewTab, tab: {id: 7}}, {...previewTab, tab: {id: 9, incognito: true}}]) {
+    assert.deepEqual(await send(sender, request), denied);
+  }
+  assert.deepEqual(await send(previewTab, {...request, detail: true}), denied);
+  for (const address of [null, 1, [], {}, "", "a b.test", "file:///test", "//app.test", "https:///app.test",
+    "https://@app.test/", "http://name:secret@host.test/", "https://app.test./", "https://bad\\path.test",
+    "ht\ttps://example.test", "http://example.test:70000", "https://%61.test", "http://127.1", "127.1",
+    "https://app.test/" + "x".repeat(2048), "https://a.test/" + "é".repeat(350)]) {
+    assert.deepEqual(await send(previewTab, previewMessage(address)), {ok: false, error: "invalidUrl"});
+  }
+  chrome.extension = {inIncognitoContext: true};
+  assert.deepEqual(await send(previewTab, request), denied);
+  assert.equal(counts.payloadReads, 0);
+});
+
+test("direct navigation previews respect manual priority and never inherit a link mode or an initiating tab", async () => {
+  for (const origin of [undefined, "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252"]) {
+    const w = worker(undefined, true, origin);
+    const sender = origin ? {...previewTab, origin, id: w.chrome.runtime.id, url: origin + "/options.html"} : previewTab;
+    const run = address => w.send(sender, previewMessage(address));
+    assert.deepEqual(await run("BÜCHER.test"), {ok: true, host: "xn--bcher-kva.test", decision: "off", evidence: []});
+    assert.equal((await run("http://[::1]:8000/")).host, "[::1]");
+    assert.equal(w.counts.rules, 0);
+    assert.ok((await w.send(sender, patch({enabled: true, mode: "all", blocklist: ["deny.list.test"],
+      allowlist: ["list.test", "allowed.test"], pausedSites: ["list.test"]}))).ok);
+    assert.ok((await w.send(sender, importList("local.txt", "list.test\nallowed.test"))).ok);
+    const before = w.counts.payloadReads;
+    for (const [host, decision, kind, ruleId, domain] of [
+      ["sub.deny.list.test", "blocked", "manual", 3, "deny.list.test"],
+      ["ok.list.test", "paused", "paused", 5, "list.test"],
+      ["a.allowed.test", "allowed", "allowed", 2, "allowed.test"]]) {
+      assert.deepEqual(await run(host), {ok: true, host, decision, evidence: [{kind, ruleId, domain}]});
+    }
+    assert.equal(w.counts.payloadReads, before);
+    for (const host of ["clean.test", "doubleclick.net", "flffetre.net"]) {
+      assert.deepEqual(await run("https://" + host + "/_x/"), {ok: true, host, decision: "unmatched", evidence: []});
+    }
+    assert.deepEqual((await run("https://www.youtube.com/pagead/")).evidence, [{kind: "builtin", ruleId: 54}]);
+    assert.deepEqual((await run("github.com.account.test")).evidence, [{kind: "embeddedBrand", ruleId: 56, domain: "github.com"}]);
+    assert.deepEqual((await run("g\u043eogle.com")).evidence, [{kind: "lookalike", ruleId: 57, domain: "google.com"}]);
+    assert.ok((await w.send(sender, patch({mode: "external", blockDeceptive: false, blockResources: false}))).ok);
+    assert.equal((await run("github.com.account.test")).decision, "unmatched");
+    assert.equal((await run("https://www.youtube.com/pagead/")).decision, "unmatched");
+  }
+});
+
+test("navigation previews reuse the list index without revealing personal source names, URL details or identifiers", async () => {
+  const w = worker(undefined, true);
+  await w.send(options, patch({enabled: true}));
+  const listed = "sub.deny.test";
+  const publicSource = {type: "https", url: "https://hole.cert.pl/domains/v2/domains.txt"};
+  for (const [name, text, source] of [
+    ["private-file.txt", fixture],
+    ["hidden", "deny.test", {type: "https", url: "https://private.test/feed?token=hidden"}],
+    ["category", "deny.test", publicSource],
+    ["preset", "deny.test", {type: "https", url: "https://big.oisd.nl/"}]
+  ]) assert.ok((await w.send(options, {...importList(name, text), source})).ok);
+  w.data.feeds.get("preset").entry.source.restored = true;
+  const run = address => w.send(previewTab, previewMessage(address));
+  const before = {...w.counts};
+  const saved = structuredClone(w.data);
+  const response = await run(listed);
+  assert.equal(response.decision, "blocked");
+  assert.deepEqual(response.evidence, [
+    {kind: "list", ruleId: 100, domain: "deny.test"},
+    {kind: "list", ruleId: 102, domain: "deny.test"},
+    {kind: "list", ruleId: 103, domain: "deny.test", source: "CERT Polska Warning List"},
+    {kind: "list", ruleId: 104, domain: "deny.test", restored: true}
+  ]);
+  assert.equal((await run("except.deny.test")).evidence.length, 3);
+  assert.deepEqual((await run("https://url.test/Path?query=1")).evidence, [{kind: "list", ruleId: 101, exact: true}]);
+  assert.equal((await run("https://url.test/path?query=1")).decision, "unmatched");
+  assert.equal(w.counts.payloadReads, before.payloadReads + 1);
+  assert.equal(w.counts.rules, before.rules);
+  assert.deepEqual(structuredClone(w.data), saved);
+});
+
+test("a navigation preview bounds overlapping evidence and discards results on read failure or a concurrent change", async () => {
+  const w = worker(undefined, true);
+  const run = () => w.send(previewTab, previewMessage("shared.test"));
+  await w.send(options, patch({enabled: true}));
+  for (let i = 0; i < 10; i++) assert.ok((await w.send(options, importList("feed" + i, "shared.test"))).ok);
+  const first = w.data.feeds.get("feed0"), rules = first.rules;
+  const failed = {ok: false, error: "unavailable"};
+  Object.defineProperty(first, "rules", {configurable: true, get() { throw new Error("private filename"); }});
+  assert.deepEqual(await run(), failed);
+  let update;
+  Object.defineProperty(first, "rules", {configurable: true, get() {
+    update = w.send(options, patch({enabled: false}));
+    return rules;
+  }});
+  assert.deepEqual(await run(), failed);
+  assert.ok((await update).ok);
+  Object.defineProperty(first, "rules", {value: rules});
+  assert.equal((await run()).decision, "off");
+  await w.send(options, patch({enabled: true}));
+  const many = await run();
+  assert.equal(many.decision, "blocked");
+  assert.equal(many.evidence.length, 8);
+  assert.equal(many.truncated, true);
 });
