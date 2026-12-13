@@ -334,5 +334,5 @@ globalThis.NetwardenWarnings = (() => {
     }
   }
 
-  return Object.freeze({alarmName, permitIds, listEvidence, native, link, verifyDocument, page, closed, changed, expire, retryFailed, revokeAll, clearOrphans});
+  return Object.freeze({publicSource: entry => sourceName(entry, true), alarmName, permitIds, listEvidence, native, link, verifyDocument, page, closed, changed, expire, retryFailed, revokeAll, clearOrphans});
 })();

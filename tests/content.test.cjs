@@ -140,6 +140,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     return window.emit(type, { target: path[0], composedPath: () => path, ...extra });
   }
   return { document, window, chrome, make, activate, inject, messages, payloads, clock,
+    get cosmetic() { return context.NetwardenCosmetic; },
     receive(message, sender = {id: chrome.runtime.id}) { receive(message, sender); },
     change(patch) {
       settings = { ...settings, ...patch };
@@ -157,6 +158,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
 
 test("overlapping injections register one guard and keep ownership of its cosmetic sheet", async () => {
   const p = page();
+  const engine = p.cosmetic;
   p.inject();
   await settle();
   assert.deepEqual(p.messages, ["getSettings"]);
@@ -164,6 +166,7 @@ test("overlapping injections register one guard and keep ownership of its cosmet
   assert.ok(sheet);
   p.inject();
   await settle();
+  assert.equal(p.cosmetic, engine);
   assert.equal(p.window.listeners.get("click").length, 1);
   assert.deepEqual(p.messages, ["getSettings"]);
   p.change({ mode: "all" });
@@ -443,6 +446,94 @@ test("ad-slot cleanup is reversible, respects document rules and preserves exist
   assert.equal(p.document.adoptedStyleSheets.length, 2);
   p.change({ enabled: false });
   assert.deepEqual([...p.document.adoptedStyleSheets], [existing]);
+});
+
+// Exercise the aggregate accounting separately from CSS matching. Chromium's
+// site fixtures check the selectors against actual elements and live edits.
+function cosmeticFixture() {
+  const pageSheet = {};
+  const document = {adoptedStyleSheets: [pageSheet], body: {}};
+  const fixture = {document, pageSheet, nodes: [], walkers: 0, visited: 0, changes: 0, time: 0};
+  class Sample {
+    constructor(kind = "plain", display = "none") {
+      this.kind = kind;
+      this.display = display;
+    }
+    matches(selector) {
+      return this.kind === "balanced" ? selector.includes("ins.adsbygoogle") :
+        this.kind === "enhanced" && selector.includes("[data-gpt-slot]");
+    }
+    closest() { return this.hidden; }
+    contains(node) { return node.parent === this; }
+    get textContent() { throw new Error("Page text is private"); }
+    get href() { throw new Error("Addresses are private"); }
+  }
+  fixture.node = (...args) => new Sample(...args);
+  document.createTreeWalker = (root, filter) => {
+    assert.equal(root, document.body);
+    assert.equal(filter, 1);
+    fixture.walkers++;
+    let index = 0;
+    return {nextNode() { fixture.visited++; return fixture.nodes[index++]; }};
+  };
+  const location = new URL("https://article.example/");
+  const context = vm.createContext({document, location, URL, NodeFilter: {SHOW_ELEMENT: 1}, Node: Sample, Element: Sample,
+    performance: {now() { return fixture.time++; }},
+    getComputedStyle(node) { return {display: node.display}; },
+    CSSStyleSheet: class { replaceSync(css) { this.css = css; fixture.changes++; } }
+  });
+  for (const file of ["threats", "policy", "cosmetic"]) {
+    vm.runInContext(readFileSync(path.join(__dirname, "..", "extension", file + ".js"), "utf8"), context);
+  }
+  fixture.apply = (filterLevel, patch = {}) => context.NetwardenCosmetic.apply(
+    {...context.NetwardenPolicy.defaults(), enabled: true, filterLevel, ...patch}, location);
+  fixture.summary = () => structuredClone(context.NetwardenCosmetic.summary());
+  fixture.freeze = () => { context.performance.now = () => 0; };
+  return fixture;
+}
+
+test("the cosmetic summary runs on demand, counts each placement once and never returns page data", () => {
+  const f = cosmeticFixture();
+  const blank = {hidden: 0, enhanced: 0, limited: false};
+  const parent = f.node("balanced");
+  f.nodes = [parent, Object.assign(f.node("enhanced"), {parent}), f.node("enhanced"),
+    Object.assign(f.node("balanced"), {hidden: true}), f.node("balanced", "block"),
+    Object.assign(f.node("enhanced"), {style: {display: "none"}}), Object.assign(f.node("plain"), {matches: "shadowed"})];
+  assert.deepEqual(f.summary(), blank);
+  f.apply("balanced");
+  f.apply("balanced", {language: "fr"});
+  assert.equal(f.changes, 1);
+  assert.equal(f.walkers, 0);
+  assert.deepEqual(f.summary(), {hidden: 1, enhanced: 0, limited: false});
+  f.apply("enhanced");
+  assert.equal(f.walkers, 1);
+  assert.equal(f.document.adoptedStyleSheets.length, 2);
+  assert.deepEqual(f.summary(), {hidden: 2, enhanced: 1, limited: false});
+  f.nodes = [];
+  assert.deepEqual(f.summary(), blank);
+  for (const patch of [{allowlist: ["article.example"]}, {enabled: false}, {cosmeticFiltering: false}, {filterLevel: "essential"}]) {
+    f.apply("enhanced");
+    f.apply("enhanced", patch);
+    assert.deepEqual([...f.document.adoptedStyleSheets], [f.pageSheet]);
+    assert.deepEqual(f.summary(), blank);
+  }
+  assert.equal(f.walkers, 3);
+});
+
+test("cosmetic summaries stop at independent document, placement, candidate and time budgets", () => {
+  const f = cosmeticFixture();
+  f.apply("enhanced");
+  f.nodes = Array.from({length: 5000}, () => f.node());
+  assert.deepEqual(f.summary(), {hidden: 0, enhanced: 0, limited: true});
+  assert.ok(f.visited <= 160);
+  f.freeze();
+  f.visited = 0;
+  assert.ok(f.summary().limited);
+  assert.equal(f.visited, 4097);
+  f.nodes = Array.from({length: 170}, () => f.node("enhanced", "block"));
+  assert.deepEqual(f.summary(), {hidden: 0, enhanced: 0, limited: true});
+  f.nodes = Array.from({length: 101}, () => f.node("enhanced"));
+  assert.deepEqual(f.summary(), {hidden: 100, enhanced: 100, limited: true});
 });
 
 test("form submission honors submitter overrides, the base URL and method=dialog", async () => {

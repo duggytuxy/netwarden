@@ -12,9 +12,30 @@ In the local 0.2.2 candidate, NETwarden saves your filter mode, switches, langua
 
 Selecting a category switch still starts or stops its subscription immediately. To import a list, inspect script sources, clear the automatic blocklist, export or restore a backup, or download a report, use the corresponding button.
 
+### Choose a site level
+
+Turn protection on and open the toolbar on an ordinary HTTP or HTTPS page. Check the hostname above the status. Save any unfinished work before selecting a level. The active web tab reloads after a change.
+
+| Level | When to use it | Scope |
+| --- | --- | --- |
+| **Pause** | Temporarily allow a site that needs blocked resources. Manual domain blocks still apply. | This hostname and its subdomains, until you resume. |
+| **Essential** | A page has a broken layout or player. Keep your network and link rules while disabling ad hiding and player adjustments. | Exact hostname, including its embedded documents. |
+| **Balanced** | Everyday use. Apply the existing ad and tracker rules and standard visual filters you enabled. | Default when protection is on. Removes an explicit level for this hostname. |
+| **Enhanced** | Empty ad spaces remain. Apply additional selectors for marked advertising frames and empty containers with several matching signals. | Exact hostname. A reused empty container with new content stops matching the empty-slot rule. |
+
+A level does not turn on a disabled global protection or change **Blocklist only**, **External links** or **All links**. The domain allowlist and manual blocks keep their existing priority. Essential and Enhanced share a limit of 256 saved hostnames. Choose Balanced to free a slot. Private tabs cannot change site levels. An upgrade leaves existing settings and pauses intact.
+
+### Tab diagnostics
+
+In a regular web tab, open **Tab diagnostics**. The main page is sampled only when you open this view. The placement count is an estimate. A site can also hide its own elements. Nested frames are excluded. The enhanced count is part of the total. **Partial count** indicates that an observation or sampling limit was reached.
+
+On Chromium, the breakdown shows recent network errors consistent with active rules. A single rule may cover ads and trackers. For imported rules, recognized public sources can be named. Custom addresses and filenames are omitted. These are observations in this tab, not a complete log or proof that a destination is malicious. Navigation, filtering changes, a list replacement or a background restart can reset the breakdown. The [toolbar badge](#toolbar-badge) has a different lifetime and also counts blocked interactions.
+
+On Firefox, the panel explains why network figures are unavailable. Firefox can report the same error for a blocked request and a cancellation. The main panel shows blocked interactions. The site level and placement count remain available on desktop and Android.
+
 ### Pause one site
 
-With protection on, open NETwarden on an HTTP or HTTPS page in a regular window. Check the hostname above the status and select **Disable**. NETwarden remembers the hostname and its subdomains across visits. For example, pausing `news.example.com` leaves `shop.example.com` protected. Manual blocks still apply. **Enable** removes the matching pause. If a parent domain is involved, the popup shows the wider scope before you resume.
+With protection on, open NETwarden on an HTTP or HTTPS page in a regular window. Check the hostname above the status and select **Pause**. NETwarden remembers the hostname and its subdomains across visits. For example, pausing `news.example.com` leaves `shop.example.com` protected. Manual blocks still apply. Choosing any active level removes the matching pause. If a parent domain is involved, the popup shows the wider scope before you resume.
 
 NETwarden reloads the selected web page after saving. Save unfinished work first. Other tabs stay in place. Reload other open pages on the same site to apply all changes there. **Turn off everywhere** stops protection globally and keeps your settings, including site pauses.
 
@@ -70,7 +91,7 @@ NETwarden 0.2.1 targets Firefox for Android 153 or later. Open the [Firefox Add-
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
 3. On a fresh installation, tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
 
-Check the hostname in the popup before using the [site controls](#pause-one-site). The site buttons apply to the displayed hostname and its subdomains. **Turn off everywhere** affects all sites.
+Check the hostname in the popup before using the [site controls](#pause-one-site). Pause also affects subdomains. Essential and Enhanced apply to the exact hostname. **Turn off everywhere** affects all sites.
 
 Tap the gear to open **Firewall settings**. Use the Android file picker to import a local list or restore a saved `.netwarden` file. Local lists are saved copies. Select the file again to import an updated copy.
 
@@ -259,7 +280,9 @@ The Chrome Web Store installation, the GitHub release CRX and an unpacked copy n
 
 In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. In 0.2.1, Firefox prompts again if the current profile manages the address through one of the 15 new [category switches](#block-by-category). An existing manual subscription to the same address keeps its permission requirements. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
 
-A backup containing the new settings or profiles uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. A backup with no pauses still uses the earliest compatible format. Restoring a backup in formats 1 through 4 clears any saved pauses.
+A backup containing an Essential or Enhanced site choice uses format 7 and requires 0.2.2 or later. Restoring formats 1 through 6 clears these choices. Switching the last override to Balanced restores the earliest compatible export format.
+
+A backup containing domain or script profiles without a site level override uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. Restoring a backup in formats 1 through 4 clears any saved pauses.
 
 Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 

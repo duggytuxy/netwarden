@@ -162,6 +162,7 @@ export async function testSiteCosmetics(open, set) {
       }
       if (host === "first-load.example") {
         await testProviderSlots(page, set);
+        await testEnhancedSlots(page);
         await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
           '<amp-sticky-ad id="sticky" style="display:block;min-height:90px"><style></style>' +
           '<amp-embed type="doubleclick">Ad</amp-embed></amp-sticky-ad><div class="ad-slot">' +
@@ -266,6 +267,70 @@ async function testProviderSlots(page, set) {
   } finally {
     await page.evaluate("document.getElementById('provider-test').remove()");
     await set({blockResources: true});
+  }
+}
+
+async function testEnhancedSlots(page) {
+  // Exercise the real isolated document directly. Only the toolbar can save
+  // a per-site preference; this fixture never writes a preference.
+  const {frameTree} = await page.call("Page.getFrameTree");
+  let contextId;
+  const stop = page.on("Runtime.executionContextCreated", ({context}) => {
+    if (context.auxData?.frameId === frameTree.frame.id && context.origin.startsWith("chrome-extension://")) {
+      contextId = context.id;
+    }
+  });
+  try {
+    await page.call("Runtime.enable");
+    assert.ok(contextId, "NETwarden content script is installed");
+  } finally { stop(); }
+  async function apply(filterLevel, patch = {}) {
+    const settings = {enabled: true, cosmeticFiltering: true, filterLevel, ...patch};
+    const {result, exceptionDetails} = await page.call("Runtime.evaluate", {contextId, returnByValue: true,
+      expression: "NetwardenCosmetic.apply({...NetwardenPolicy.defaults(),..." + JSON.stringify(settings) +
+        "},location);NetwardenCosmetic.summary()"});
+    assert.equal(exceptionDetails, undefined, result.description);
+    return result.value;
+  }
+  const before = await apply("balanced");
+  const markup = '<section id="adaptive-fixture">' +
+    '<div id="adaptive" data-ad-unit-id="rail" data-ad-size="300x250" style="min-height:250px"></div>' +
+    '<div id="one" data-ad-unit-id="rail"></div><div id="two" data-ad-size="300x250"></div>' +
+    '<div id="consent" role="dialog" data-ad-position="sticky" data-ad-format="fluid"></div>' +
+    '<ins id="adaptive-responsive" data-ad-client="ca-pub-demo" data-ad-format="auto"></ins>' +
+    '<div class="ad-banner" id="adaptive-box" style="min-height:180px">' +
+    '<iframe id="adaptive-frame" title="3rd party ad content" data-google-container-id="1"></iframe></div>' +
+    '<iframe id="title-only" title="3rd party ad content"></iframe>' +
+    '<ins class="adsbygoogle" id="ordinary-ad"></ins></section>';
+  const layout = () => page.evaluate("Array.from(document.querySelectorAll('#adaptive-fixture [id]'), n=>n.getClientRects().length>0)");
+  const enhanced = [false, true, true, true, false, false, false, true, false];
+  const balanced = [true, true, true, true, true, true, true, true, false];
+  await page.evaluate("document.body.insertAdjacentHTML('beforeend'," + JSON.stringify(markup) + ")");
+  try {
+    assert.deepEqual(await layout(), balanced);
+    const summary = await apply("enhanced");
+    assert.deepEqual(await layout(), enhanced);
+    assert.deepEqual(summary, {hidden: before.hidden + 4, enhanced: 3, limited: false});
+    await page.evaluate("document.querySelector('#adaptive').innerHTML = '<button>Accept</button>';" +
+      "document.querySelector('#adaptive-frame').srcdoc = 'Player'");
+    assert.deepEqual(await layout(), [true, true, true, true, false, true, true, true, false]);
+    await page.evaluate("document.querySelector('#adaptive').replaceChildren();" +
+      "document.querySelector('#adaptive-frame').removeAttribute('srcdoc')");
+    assert.deepEqual(await layout(), enhanced);
+    await page.evaluate("document.querySelector('#adaptive').removeAttribute('data-ad-unit-id')");
+    assert.equal((await layout())[0], true);
+    await page.evaluate("document.querySelector('#adaptive').setAttribute('data-gpt-slot','top')");
+    assert.deepEqual(await layout(), enhanced);
+    for (const patch of [{allowlist: ["first-load.example"]}, {enabled: false}, {cosmeticFiltering: false}, {filterLevel: "essential"}]) {
+      assert.deepEqual(await apply("enhanced", patch), {hidden: 0, enhanced: 0, limited: false});
+      assert.ok((await layout()).every(Boolean));
+      await apply("enhanced");
+      assert.deepEqual(await layout(), enhanced);
+    }
+  } finally {
+    await apply("balanced");
+    assert.deepEqual(await layout(), balanced);
+    await page.evaluate("document.querySelector('#adaptive-fixture').remove()");
   }
 }
 

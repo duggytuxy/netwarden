@@ -224,7 +224,7 @@ class Marionette:
         path.write_bytes(base64.b64decode(self.call("WebDriver:TakeScreenshot", params), validate=True))
 
 
-def exercise(browser, server, reader, origin, screenshots, downloads):
+def exercise(browser, server, reader, origin, screenshots, downloads, static_rules):
     def url(host, path):
         if host in (READER, READER_EVENTS):
             return f"https://{host}:{reader.server_port}{path}"
@@ -251,6 +251,15 @@ def exercise(browser, server, reader, origin, screenshots, downloads):
     seen = server.receipts
     source = url(SOURCE, "/")
     popup(False)
+    expressions = [rule for rule in static_rules if rule["condition"].get("regexFilter")]
+    assert expressions
+    for rule in expressions:
+        condition = rule["condition"]
+        query = {"regex": condition["regexFilter"], "isCaseSensitive": condition.get("isUrlFilterCaseSensitive", False),
+                 "requireCapturing": False}
+        result = browser.promise("browser.declarativeNetRequest.isRegexSupported(arguments[0])", query)
+        assert result["isSupported"], ("Rejected static rule", rule["id"], result)
+    print("Verified packaged Firefox expressions with their declared case flags", flush=True)
     fresh = browser.message({"type": "getSettings"})["settings"]
     assert fresh["mode"] == "listed" and fresh["enabled"] is False, fresh
     assert browser.message({"type": "getLists"}) == {"ok": False, "error": "notAllowed"}
@@ -617,21 +626,34 @@ def exercise(browser, server, reader, origin, screenshots, downloads):
           throw new Error('The Firefox tab did not finish loading ' + address);
         })()""", tab_id, address, previous)
 
-    def toggle_action(selector, enabled, paused):
+    def toggle_action(selector, enabled, paused, level=None):
         # Keep Marionette on the options tab while the real action panel targets the selected web tab.
         settings = browser.promise("""(async () => {
-          const [selector, enabled, paused] = arguments;
+          const [selector, enabled, paused, level] = arguments;
           const pause = () => new Promise(resolve => setTimeout(resolve, 40));
           await browser.action.openPopup();
           for (let i=0; i<100; ++i) {
             const panel = browser.extension.getViews({type:'popup'})[0];
             const control = panel?.document?.querySelector(selector);
             if (control && !control.disabled && !control.hidden) {
+              if (level) {
+                const doc = panel.document;
+                doc.querySelector('#diagnose').click();
+                for (let j=0; j<80 && doc.querySelector('#report').hidden; ++j) await pause();
+                if (doc.querySelector('#report').hidden || doc.querySelector('#rules li') ||
+                    doc.querySelectorAll('#report-totals dd').length !== 1 ||
+                    !doc.querySelector('.report-note').textContent.includes('Firefox')) {
+                  throw new Error('Firefox must distinguish unavailable network counts from zero');
+                }
+                doc.querySelector('#back').click();
+              }
               control.click();
               for (let j=0; j<100; ++j) {
                 const {settings} = await browser.runtime.sendMessage({type:'getSettings'});
                 if (settings.enabled === enabled && settings.pausedSites.length === paused.length &&
-                    paused.every(host => settings.pausedSites.includes(host))) {
+                    paused.every(host => settings.pausedSites.includes(host)) &&
+                    (!level || (level === 'balanced' ? !settings.siteLevels :
+                      settings.siteLevels?.length === 1 && settings.siteLevels[0] === level))) {
                   panel.close();
                   return settings;
                 }
@@ -642,7 +664,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads):
             await pause();
           }
           throw new Error('The real Firefox toolbar popup did not apply ' + selector);
-        })()""", selector, enabled, paused)
+        })()""", selector, enabled, paused, level)
         assert settings["enabled"] is enabled and settings["pausedSites"] == paused, settings
 
     def fetch_imported(tab_id, expected):
@@ -700,10 +722,20 @@ def exercise(browser, server, reader, origin, screenshots, downloads):
         assert seen[SOURCE, "/toolbar"] == 3 and seen[SECOND, "/inactive"] == 1, seen
         print("Verified site pause and resume with the real Firefox popup and an independent protected tab", flush=True)
 
+        for control, level in [("#essential", SOURCE + " essential"), ("#enhanced", SOURCE + " enhanced"),
+                               ("#enable", "balanced")]:
+            toggle_action(control, True, [], level)
+            active_doc = loaded_document(tab, active_url, active_doc)
+            assert loaded_document(inactive, inactive_url) == inactive_doc
+            fetch_imported(tab, False)
+            fetch_imported(inactive, False)
+        assert seen[CONTROL, "/imported"] == 3
+        print("Verified site levels, diagnostics and independent network filtering on Firefox", flush=True)
+
         toggle_action("#global-toggle", False, [])
         loaded_document(tab, active_url, active_doc)
         assert loaded_document(inactive, inactive_url) == inactive_doc
-        assert seen[SOURCE, "/toolbar"] == 4 and seen[SECOND, "/inactive"] == 1, seen
+        assert seen[SOURCE, "/toolbar"] == 7 and seen[SECOND, "/inactive"] == 1, seen
         fetch_imported(tab, True)
         fetch_imported(inactive, True)
         assert seen[CONTROL, "/imported"] == 5
@@ -747,6 +779,7 @@ def main():
         parser.error("Pass --firefox with the path to the desktop Firefox executable.")
     with zipfile.ZipFile(args.package) as archive:
         manifest = json.loads(archive.read("manifest.json"))
+        static_rules = json.loads(archive.read("legacy-ad-rules.json"))
     addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
     addon_uuid = str(uuid.uuid4())
     if args.screenshots:
@@ -800,7 +833,7 @@ def main():
                                                            "allowPrivateBrowsing": True})
                 assert installed == addon_id
                 browser.call("WebDriver:SetWindowRect", {"width": 1440, "height": 1024})
-                exercise(browser, server, reader, "moz-extension://" + addon_uuid, args.screenshots, downloads)
+                exercise(browser, server, reader, "moz-extension://" + addon_uuid, args.screenshots, downloads, static_rules)
             except Exception:
                 print(log.read_text(errors="replace")[-4500:], flush=True)
                 raise

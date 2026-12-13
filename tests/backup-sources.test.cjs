@@ -193,7 +193,58 @@ test("the header guard accepts every list at capacity in the same backup", async
   const expected = {...settings, pausedSites: hosts(256, "paused"), allowlist: hosts(256, "allow"),
     blocklist: hosts(256, "block"), protectedDomains: hosts(32, "protected"),
     scriptProfiles: hosts(16, "shop").map(site => [site, ...hosts(32, "cdn")].join(" "))};
-  assert.ok(context.NetwardenPolicy.validPatch(expected));
-  const file = await backup.create(expected, [], async () => []);
-  assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings), expected);
+  for (const full of [expected, {...expected, siteLevels: hosts(256, "site").map(host => host + " enhanced")}]) {
+    assert.ok(context.NetwardenPolicy.validPatch(full));
+    const file = await backup.create(full, [], async () => []);
+    assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings), full);
+  }
+});
+
+test("version seven preserves each exact host level independently of its parent and existing defenses", async () => {
+  const maxHost = [63, 63, 63, 61].map(n => "a".repeat(n)).join(".");
+  const siteLevels = ["reader.example essential", "news.reader.example enhanced", maxHost + " essential"];
+  for (const extra of [{}, {enabled: true, pausedSites: ["pause.example"], protectDomains: true,
+    protectedDomains: ["bank.test"], scriptProfiles: ["shop.test cdn.test"]}]) {
+    const expected = {...settings, ...extra, siteLevels};
+    const file = await backup.create(expected, [{summary}], async () => rules);
+    const header = JSON.parse((await file.text()).split("\n")[0]);
+    assert.equal(header.version, 7);
+    assert.deepEqual(header.settings, expected);
+    const restored = await backup.decode(file, capacity);
+    assert.deepEqual(structuredClone(restored.settings), expected);
+    assert.deepEqual(structuredClone(restored.sources[0].entry.summary), summary);
+    const level = host => context.NetwardenPolicy.filterLevel(restored.settings, host);
+    assert.equal(level("reader.example"), "essential");
+    assert.equal(level("news.reader.example"), "enhanced");
+    assert.equal(level("other.reader.example"), "balanced");
+  }
+});
+
+test("version seven rejects absent, empty, duplicate, noncanonical and excessive site overrides", async () => {
+  const {format} = JSON.parse(await (await backup.create(settings, [], async () => [])).text());
+  const valid = "site.test enhanced";
+  for (const siteLevels of [undefined, null, [], {}, valid, [null], [""], [valid, valid], [valid, "site.test essential"],
+    ["site.test balanced"], ["site.test unknown"], ["site.test  essential"], ["site.test enhanced extra"],
+    ["SITE.test enhanced"], ["site.test. enhanced"], ["*.test essential"], ["https://site.test/path essential"],
+    ["site.test\tessential"], ["a".repeat(254) + " essential"],
+    Array.from({length: 257}, (_, i) => "site" + i + ".test enhanced")]) {
+    const row = {format, version: 7, settings: {...settings, siteLevels}, sources: 0};
+    await assert.rejects(backup.decode(new Blob([JSON.stringify(row)]), capacity), /invalidBackup/);
+  }
+});
+
+test("backups without overrides keep the old format and reject injected levels in versions one to six", async () => {
+  for (const [version, extra] of [[1, {}], [2, {}], [3, {blockWebSockets: true}], [4, {restrictBaseUri: true}],
+    [5, {pausedSites: ["paused.example"]}], [6, {protectDomains: true}]]) {
+    const expected = {...settings, ...extra};
+    const file = await backup.create({...expected, siteLevels: []}, [], async () => []);
+    const row = JSON.parse(await file.text());
+    assert.equal(row.version, Math.max(version, 2));
+    assert.ok(!Object.hasOwn(row.settings, "siteLevels"));
+    row.version = version;
+    const decode = () => backup.decode(new Blob([JSON.stringify(row)]), capacity);
+    assert.deepEqual(structuredClone((await decode()).settings), expected);
+    row.settings.siteLevels = ["site.test essential"];
+    await assert.rejects(decode(), /invalidBackup/);
+  }
 });

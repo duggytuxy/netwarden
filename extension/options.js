@@ -203,7 +203,7 @@
           drafts.delete(key);
           pending.delete(key);
         }
-        const known = ["invalidSettings", "sitePrivate", "ruleLimit", "listChanged"];
+        const known = ["invalidSettings", "sitePrivate", "ruleLimit", "unsupportedRule", "listChanged"];
         feedback = error.message === "siteChanged" ? "pausedListChanged" :
           known.includes(error.message) ? error.message : "updateError";
         if (lists.includes(key)) document.getElementById(key + "-error").textContent = translate(feedback);
@@ -294,7 +294,7 @@
   ui.send({type: "getSettings"}).then(settings => {
     display(settings);
     startInspector();
-  }).catch(() => {
-    loadStatus.textContent = translate("loadError");
+  }).catch(error => {
+    loadStatus.textContent = translate(error.message === "unsupportedRule" ? "unsupportedRule" : "loadError");
   });
 })();

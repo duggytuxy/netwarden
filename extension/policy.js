@@ -86,6 +86,29 @@
     return profiles;
   }
 
+  // Retain only explicit deviations from the default, scoped to one canonical host.
+  function validLevels(list) {
+    if (!Array.isArray(list) || list.length > maxListSize) return false;
+    const hosts = new Set();
+    for (const line of list) {
+      if (typeof line !== "string" || line.length > 263) return false;
+      const [host, level] = line.split(" ");
+      if (!["essential", "enhanced"].includes(level) || line !== host + " " + level ||
+          normalizeHost(host) !== host || hosts.has(host)) return false;
+      hosts.add(host);
+    }
+    return true;
+  }
+
+  function filterLevel(settings, host) {
+    if (!settings.siteLevels?.length) return "balanced";
+    const canonical = normalizeHost(host);
+    if (!canonical) return "balanced";
+    const prefix = canonical + " ";
+    const entry = settings.siteLevels.find(line => line.startsWith(prefix));
+    return entry ? entry.slice(prefix.length) : "balanced";
+  }
+
   function normalizeSettings(raw = {}) {
     raw = raw || {};
     return {
@@ -95,6 +118,7 @@
       allowlist: normalizeList(raw.allowlist),
       blocklist: normalizeList(raw.blocklist),
       pausedSites: normalizeList(raw.pausedSites),
+      ...(raw.siteLevels?.length && validLevels(raw.siteLevels) ? {siteLevels: [...raw.siteLevels]} : {}),
       webmailPrompt: raw.webmailPrompt !== false,
       language: languages.includes(raw.language) ? raw.language : "auto",
       theme: themes.includes(raw.theme) ? raw.theme : "auto",
@@ -130,6 +154,7 @@
         case "restrictScriptSources":
         case "webmailPrompt": return typeof value === "boolean";
         case "protectedDomains": return protectedHosts(value) !== null;
+        case "siteLevels": return validLevels(value);
         case "scriptProfiles": return scriptProfiles(value) !== null;
         case "mode": return modes.includes(value);
         case "language": return languages.includes(value);
@@ -238,6 +263,6 @@
 
   globalThis.NetwardenPolicy = Object.freeze({
     maxProtectedDomains, maxScriptProfiles, maxScriptSources, profileHost,
-    defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, pausedSite, evaluate, isWebmail, isLinkedInAdUrl
+    defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, pausedSite, filterLevel, evaluate, isWebmail, isLinkedInAdUrl
   });
 })();

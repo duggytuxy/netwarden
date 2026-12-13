@@ -62,7 +62,8 @@ async function syncYouTubePlayer(settings) {
   const hostRules = policy.compileHostRules(settings);
   const hosts = settings.enabled && settings.blockResources ? playerHosts.filter(host => {
     const url = new URL("https://" + host + "/");
-    return !policy.pausedSite(settings, host) && policy.evaluate(settings, url, url, hostRules).reason !== "allowlist";
+    return !policy.pausedSite(settings, host) && policy.filterLevel(settings, host) !== "essential" &&
+      policy.evaluate(settings, url, url, hostRules).reason !== "allowlist";
   }) : [];
   const matches = hosts.map(host => "https://" + host + "/*");
   if (!playerMatches) {
@@ -98,10 +99,18 @@ function siteDomains(settings, hosts = settings.pausedSites) {
 }
 
 function documentSettings(settings, address) {
-  if (settings.enabled && settings.pausedSites?.length && /^https?:\/\//.test(address)) {
+  if (settings.enabled && (settings.pausedSites?.length || settings.siteLevels?.length) && /^https?:\/\//.test(address)) {
     let url;
     try { url = new URL(address); } catch { /* No valid site to pause. */ }
     if (url && policy.pausedSite(settings, url.hostname)) settings = {...settings, enabled: false, webmailPrompt: false};
+    if (url && settings.enabled && settings.siteLevels?.length) {
+      const filterLevel = policy.filterLevel(settings, url.hostname);
+      settings = {...settings, filterLevel, cosmeticFiltering: settings.cosmeticFiltering && filterLevel !== "essential"};
+    }
+  }
+  if (settings.siteLevels) {
+    settings = {...settings};
+    delete settings.siteLevels;
   }
   // Native script rules and dormant domain lists have no role inside page frames.
   const redact = !settings.enabled || !settings.protectDomains;
@@ -180,6 +189,12 @@ function sharedQuota() {
   return !dnr.MAX_NUMBER_OF_DYNAMIC_RULES && !!dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES;
 }
 
+// Shared-quota browsers may still have the validated dynamic generation
+// after refusing the static copy. Roll back to that same native backend.
+function retainedDynamicAds(current) {
+  return sharedQuota() && !staticAdsEnabled && current?.rules.some(rule => rule.id === 50);
+}
+
 function profileSlots(settings) {
   return (settings.pausedSites?.length ? 1 : 0) + (settings.restrictScriptSources ? settings.scriptProfiles.length : 0);
 }
@@ -191,7 +206,7 @@ function feedCapacity(settings, legacyBackup = false) {
   // Public 0.1.17 backups may contain every entry admitted with its original settings.
   if (legacyBackup) return capacity - builtins.length - reserved;
   if (!sharedQuota()) return capacity - builtins.length - reserved;
-  const dynamicBuiltins = builtins.filter(rule => !legacyAdIds.has(rule.id));
+  const dynamicBuiltins = retainedDynamicAds(state) ? builtins : builtins.filter(rule => !legacyAdIds.has(rule.id));
   return capacity - dynamicBuiltins.length - reserved - sessionCoreIds.length - warnings.permitIds.length - downloadSlots.length;
 }
 
@@ -232,10 +247,47 @@ function ruleDelta(current, desired) {
   return {removeRuleIds: [...previous.keys()], addRules};
 }
 
+// Only core rules reach this check. Imports contain domains or literal URL
+// filters, and one-visit permits belong to the warning broker. Never memoize
+// a URL, a tab or a user-supplied domain here.
+const supportedPatterns = new Set();
+
+async function preflightRules(current, desired) {
+  // Older derivatives without this probe still validate atomic native updates.
+  if (current === desired || !desired.length || typeof dnr.isRegexSupported !== "function") return;
+  const pending = new Map();
+  for (const {id, condition} of desired) {
+    const regex = condition.regexFilter;
+    if (regex === undefined) continue;
+    // isRegexSupported defaults to sensitive, unlike a DNR rule condition.
+    const isCaseSensitive = condition.isUrlFilterCaseSensitive === true;
+    const key = (isCaseSensitive ? "s" : "i") + regex;
+    if (supportedPatterns.has(key) || pending.has(key)) continue;
+    const packaged = legacyAdIds.has(id);
+    if (packaged && staticAdsEnabled) continue;
+    // A cold migration to the packaged ruleset must validate its patterns
+    // before enabling it, even when equivalent dynamic copies still exist.
+    if (!(packaged && sharedQuota()) && current.some(rule => rule.id === id &&
+        rule.condition.regexFilter === regex && (rule.condition.isUrlFilterCaseSensitive === true) === isCaseSensitive)) continue;
+    pending.set(key, {regex, isCaseSensitive, requireCapturing: false});
+  }
+  const checks = [...pending];
+  for (let i = 0; i < checks.length; i += 8) {
+    const batch = checks.slice(i, i + 8);
+    const results = await Promise.all(batch.map(async ([, options]) => {
+      try { return (await dnr.isRegexSupported(options))?.isSupported === true; }
+      catch { return false; }
+    }));
+    if (!results.every(Boolean)) throw new Error("unsupportedRule");
+    for (const [key] of batch) if (supportedPatterns.size < 32) supportedPatterns.add(key);
+  }
+}
+
+// Callers check proposed changes before any side effects. Rollbacks must
+// always be able to reinstall the previous native rules without a new probe.
 async function applyRules(current, desired, removeFeedIds = [], addFeedRules = []) {
   if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
-  const cold = staticAdsEnabled === undefined;
-  if (cold) staticAdsEnabled = (await dnr.getEnabledRulesets()).includes(legacyAds);
+  const cold = !state;
   const wasEnabled = staticAdsEnabled;
   const useStatic = (sharedQuota() || wasEnabled) && desired.some(rule => rule.id === 50);
   if (!useStatic && !wasEnabled) return applyNativeRules(current, desired, removeFeedIds, addFeedRules);
@@ -270,7 +322,7 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
   }
 }
 
-async function applyNativeRules(current, desired, removeFeedIds, addFeedRules) {
+async function applyNativeRules(current, desired, removeFeedIds = [], addFeedRules = []) {
   const isTransient = rule => sessionCoreIds.includes(rule.id);
   const oldSession = current.filter(isTransient);
   const newSession = desired.filter(isTransient);
@@ -296,37 +348,54 @@ async function applyNativeRules(current, desired, removeFeedIds, addFeedRules) {
 async function load() {
   await trustedStorage;
   if (state) return state;
-  const [local, session, durable, transient, catalog] = await Promise.all([
+  const [local, session, durable, transient, catalog, enabledRulesets] = await Promise.all([
     localStore.get(["settings", "autoBlocks"]),
     chrome.storage.session.get(["navigationInitiators", "initiators"]),
     dnr.getDynamicRules({ruleIds: durableCoreIds}),
     dnr.getSessionRules({ruleIds: [...sessionCoreIds, ...durableCoreIds]}),
-    store.snapshot()
+    store.snapshot(), dnr.getEnabledRulesets()
   ]);
+  staticAdsEnabled = enabledRulesets.includes(legacyAds);
   const stored = catalog.rollback ?? local.settings;
   // Firefox has no earlier release with implicit preferences. Its first
   // popup or content message can arrive before runtime.onInstalled.
   const initializeSettings = (freshInstallPending || globalThis.NetwardenFirefox) && stored === undefined;
   const settings = initializeSettings ? policy.defaults() : policy.normalizeSettings(stored);
+  const initiators = await navigation.restore(settings, session.navigationInitiators);
+  let rules = rulesFor(settings, initiators, catalog);
+  const current = [...durable, ...transient.filter(rule => sessionCoreIds.includes(rule.id))];
+  // Recover the previously committed policy first after an interrupted restore.
+  if (!catalog.rollback) {
+    try {
+      await preflightRules(current, rules);
+    } catch (error) {
+      // A refused move to static rules must not lock users out of a valid
+      // dynamic installation. Reuse it only if the entire policy is identical.
+      if (error.message !== "unsupportedRule" || !sharedQuota() || staticAdsEnabled) throw error;
+      const delta = ruleDelta(current, rules);
+      if (delta.addRules.length || delta.removeRuleIds.length) throw error;
+      rules = current;
+    }
+  }
   const migrated = NetwardenFeedRefresh.migrateCatalog(catalog.entries);
   if (migrated.length) await store.updateEntries(migrated);
-  if (initializeSettings || catalog.rollback) await localStore.set({ settings });
+  if (initializeSettings) await localStore.set({ settings });
   freshInstallPending = false;
-  const initiators = await navigation.restore(settings, session.navigationInitiators);
-  const rules = rulesFor(settings, initiators, catalog);
   automaticBlocks.resetRuleCache();
   // The marker changes atomically with the feed version and both resource scopes.
   // An ordinary worker wake can skip even very large persisted domain lists.
-  const current = [...durable, ...transient.filter(rule => sessionCoreIds.includes(rule.id))];
+  const install = catalog.rollback?.dynamicAds === true && !staticAdsEnabled ? applyNativeRules : applyRules;
   const previous = durable.find(rule => rule.id === 4);
   const desired = rules.find(rule => rule.id === 4);
   if (ruleSignature(previous) !== ruleSignature(desired)) {
     const old = previous === undefined ? [] : (await dnr.getDynamicRules()).filter(rule => rule.id >= 100);
     const feeds = desired === undefined || !catalog.entries.length ? [] : await store.read();
-    await applyRules(current, rules, old.map(rule => rule.id), scopedFeeds(feeds, settings));
+    await install(current, rules, old.map(rule => rule.id), scopedFeeds(feeds, settings));
   } else {
-    await applyRules(current, rules);
+    await install(current, rules);
   }
+  // Recover native enforcement even when preference storage is still failing.
+  if (catalog.rollback) await localStore.set({settings});
   // Chromium clears session rules on extension updates. Also retire legacy rules
   // if a build reload kept them, after the durable replacement is installed.
   if (transient.some(rule => durableCoreIds.includes(rule.id))) {
@@ -431,6 +500,7 @@ async function update(current, patch, source) {
     rules = current.rules.filter(rule => rule.id !== 1 && rule.id !== 7);
     navigation.addRules(rules, settings.mode, initiators, siteDomains(settings), settings.allowlist);
   }
+  if (rules !== current.rules) await preflightRules(current.rules, rules);
   const scopeChanged = settings.blockResources !== current.settings.blockResources ||
     settings.blockWebSockets !== current.settings.blockWebSockets;
   const switched = settings.enabled !== current.settings.enabled || (settings.enabled && scopeChanged);
@@ -439,6 +509,7 @@ async function update(current, patch, source) {
   const feeds = affected && settings.enabled ? await store.read() : null;
   const newFeeds = scopedFeeds(feeds || [], settings);
   if (settingsChanged) await warnings.revokeAll();
+  const keepDynamic = retainedDynamicAds(current);
   await applyRules(current.rules, rules, oldIds, newFeeds);
   let sessionChanged = false;
   try {
@@ -456,7 +527,8 @@ async function update(current, patch, source) {
       if (sessionChanged) await chrome.storage.session.set({navigationInitiators: current.initiators});
     } finally {
       const restore = oldIds.length ? scopedFeeds(feeds || await store.read(), current.settings) : [];
-      await applyRules(rules, current.rules, newFeeds.map(rule => rule.id), restore);
+      const rollback = keepDynamic && !staticAdsEnabled ? applyNativeRules : applyRules;
+      await rollback(rules, current.rules, newFeeds.map(rule => rule.id), restore);
       if (settingsChanged) await syncYouTubePlayer(current.settings);
     }
     throw error;
@@ -466,6 +538,7 @@ async function update(current, patch, source) {
   current.rules = rules;
   current.initiators = initiators;
   if (!settings.enabled) NetwardenRequestMatcher.clear();
+  if (settingsChanged) reports.clear();
   if (settingsChanged) await badges.configure(settings.enabled, settings.language).catch(() => {});
 }
 
@@ -607,6 +680,7 @@ async function changeList(current, message, refreshedSource, prepared) {
   };
   const active = current.settings.enabled;
   const rules = rulesFor(current.settings, current.initiators, catalog);
+  await preflightRules(current.rules, rules);
   const oldIds = old?.ids || [];
   await automaticBlocks.pauseNavigation(current.catalog.version);
   let rulesApplied = false;
@@ -626,6 +700,7 @@ async function changeList(current, message, refreshedSource, prepared) {
   }
   invalidateImports(name, old?.source, source);
   current.catalog = catalog;
+  reports.clear();
   current.rules = rules;
   NetwardenRequestMatcher.clear();
   // A failed cache write remains recoverable from the committed catalog version.
@@ -716,11 +791,14 @@ async function restoreBackup(current, message, prepared) {
   const catalog = {version: current.catalog.version % 1000000000 + 1, entries: sources.map(source => source.entry)};
   const initiators = await navigation.update(current.initiators, settings);
   const rules = rulesFor(settings, initiators, catalog);
+  await preflightRules(current.rules, rules);
   const oldIds = current.settings.enabled ? current.catalog.entries.flatMap(entry => entry.ids) : [];
   const newFeeds = settings.enabled ? scopedFeeds(sources.flatMap(source => source.rules), settings) : [];
   // Keep the old catalog until the final IndexedDB commit. A cold worker can use
   // the journal and the native catalog marker to undo an interrupted restore.
-  await store.prepareRestore(current.settings);
+  // Only the private recovery journal carries the backend hint. Normalizing
+  // its settings drops the hint before preferences are saved or exported.
+  await store.prepareRestore(retainedDynamicAds(current) ? {...current.settings, dynamicAds: true} : current.settings);
   try {
     await automaticBlocks.pauseNavigation(current.catalog.version);
     await warnings.revokeAll();
@@ -736,6 +814,7 @@ async function restoreBackup(current, message, prepared) {
   }
   NetwardenRequestMatcher.clear();
   pendingImports.clear();
+  reports.clear();
   state = {settings, initiators, rules, catalog};
   await automaticBlocks.invalidate(catalog.version).catch(() => {});
   if (initiators !== current.initiators) {
@@ -897,6 +976,7 @@ async function handle(message, source, prepared) {
     }
     case "updateSettings":
       if (!source.options && !source.popup) return { ok: false, error: "notAllowed" };
+      if (message.patch?.siteLevels !== undefined) return {ok: false, error: "notAllowed"};
       if (message.patch?.pausedSites !== undefined) {
         if (source.incognito) return {ok: false, error: "sitePrivate"};
         if (message.previousSites && JSON.stringify(message.previousSites) !== JSON.stringify(current.settings.pausedSites)) {
@@ -958,6 +1038,39 @@ serialized(async () => {
 }).catch(() => {});
 // This listener runs after a terminal error. Chromium handles the network decision
 // in DNR without waiting for JavaScript, including when the worker is asleep.
+// These short-lived counters contain no destinations. Identity ties queued
+// observations to one navigation even when an asynchronous lookup finishes late.
+const reports = new Map();
+
+function reportFor(tabId) {
+  if (!reports.has(tabId)) {
+    if (reports.size >= 128) reports.delete(reports.keys().next().value);
+    reports.set(tabId, {rows: new Map(), limited: false, version: state?.catalog.version});
+  }
+  return reports.get(tabId);
+}
+
+function countObservation(item, id, catalog) {
+  const {request, report, count} = item;
+  if (!report || reports.get(request.tabId) !== report) return;
+  // A burst can fill the queue while the first lookup is still pending.
+  report.version ??= catalog.version;
+  if (report.version !== catalog.version) return;
+  const kind = automaticBlocks.kindFor(id, new URL(request.url).hostname);
+  // Only the browser can supply these opaque document IDs. Never retain the URL.
+  const documentId = request.frameId === 0 ? request.documentId :
+    request.parentFrameId === 0 ? request.parentDocumentId : undefined;
+  const key = kind + id + ":" + (documentId || "");
+  const row = report.rows.get(key) || {kind, id, documentId, count: 0};
+  if (!row.count && report.rows.size >= 32) {
+    report.limited = true;
+    return;
+  }
+  if (row.count + count >= 10000) report.limited = true;
+  row.count = Math.min(row.count + count, 10000);
+  report.rows.set(key, row);
+}
+
 const pendingObservations = new Map();
 let drainingObservations = false;
 
@@ -977,11 +1090,13 @@ async function drainObservations() {
         // A slow rule index or tab lookup must not occupy the controls queue.
         const id = await NetwardenRequestMatcher.match(request, current, store.read);
         if (!id) continue;
-        const regular = id >= 50 && !await badges.isPrivate(request.tabId);
+        const regular = item.report && !await badges.isPrivate(request.tabId);
         await serialized(async () => {
           if (state !== current || current.settings !== settings || current.catalog !== catalog) return;
           await badges.increment(request.tabId, serialized, count);
           if (!regular) return;
+          countObservation(item, id, catalog);
+          if (id < 50) return;
           await automaticBlocks.record({ruleId: id, url: request.url, type: request.type,
             incognito: false, version: catalog.version});
           if (request.type === "main_frame" && (id >= 100 || [52, 56, 57].includes(id))) {
@@ -1004,17 +1119,24 @@ function observeNetworkBlock(request) {
     // Keep distinct URLs for all route-specific and imported rules.
     if (NetwardenProtectionRules.dedicatedHost(host)) route = host;
   }
-  const key = JSON.stringify([tabId, type, request.method, request.initiator, route]);
+  const key = JSON.stringify([tabId, request.documentId, type, request.method, request.initiator, route]);
+  const report = request.incognito === true ? null : reportFor(tabId);
   const existing = pendingObservations.get(key);
-  if (existing && existing.settings === state?.settings && existing.catalog === state?.catalog) {
+  if (existing && existing.report === report && existing.settings === state?.settings && existing.catalog === state?.catalog) {
     existing.count = Math.min(10000, existing.count + 1);
     return;
   }
   if (pendingObservations.size >= 128) {
-    if (type !== "main_frame") return;
-    pendingObservations.delete(pendingObservations.keys().next().value);
+    if (type !== "main_frame") {
+      if (report) report.limited = true;
+      return;
+    }
+    const oldest = pendingObservations.keys().next().value;
+    const displaced = pendingObservations.get(oldest).report;
+    if (displaced) displaced.limited = true;
+    pendingObservations.delete(oldest);
   }
-  pendingObservations.set(key, {request, settings: state?.settings, catalog: state?.catalog, count: 1});
+  pendingObservations.set(key, {request, report, settings: state?.settings, catalog: state?.catalog, count: 1});
   void drainObservations();
 }
 
@@ -1046,11 +1168,15 @@ chrome.tabs.onCreated.addListener(tab => {
 });
 chrome.tabs.onRemoved.addListener(id => {
   warningCandidates.delete(id);
+  reports.delete(id);
   serialized(() => Promise.allSettled([updatePrivateTab({tabId: id, closed: true}).catch(() => { state = undefined; }),
     badges.forget(id), warnings.closed(id)])).catch(() => {});
 });
 chrome.tabs.onUpdated.addListener((id, change) => {
-  if (change.url || change.status === "loading") warningCandidates.delete(id);
+  if (change.url || change.status === "loading") {
+    warningCandidates.delete(id);
+    reports.delete(id);
+  }
   warnings.changed(id, change, serialized);
   // A new document resets Chromium's toolbar text independently of session storage.
   if (change.status === "loading" || change.status === "complete") serialized(async () => {
@@ -1101,13 +1227,64 @@ async function reloadPopupDocument(target, originalDocument, enabled) {
   }
 }
 
+async function siteDiagnostics(target) {
+  const stale = {ok: false, error: "siteChanged"};
+  const documentId = await popupDocument(target);
+  if (!documentId) return stale;
+  const active = async () => {
+    const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true, windowId: target.windowId});
+    return tab?.id === target.tabId && !tab.pendingUrl && tab.url === target.url && tab.incognito === false;
+  };
+  if (!await active()) return stale;
+  const current = await serialized(load);
+  const {settings, catalog} = current;
+  if (!settings.enabled) return stale;
+  const [frame] = await chrome.scripting.executeScript({
+    target: {tabId: target.tabId, documentIds: [documentId]}, world: "ISOLATED", injectImmediately: true,
+    func: () => globalThis.NetwardenCosmetic?.summary()
+  });
+  if (frame?.frameId !== 0 || frame.documentId !== documentId ||
+      await popupDocument(target, documentId) !== documentId || !await active() ||
+      state?.settings !== settings || state?.catalog !== catalog) return stale;
+  const result = frame.result;
+  const valid = Number.isInteger(result?.hidden) && result.hidden >= 0 && result.hidden <= 100 &&
+    Number.isInteger(result.enhanced) && result.enhanced >= 0 && result.enhanced <= result.hidden;
+  const cosmetic = valid ? {hidden: result.hidden, enhanced: result.enhanced, limited: result.limited === true} : null;
+  const report = reports.get(target.tabId);
+  const rows = [];
+  const usable = report && (report.version === undefined || report.version === catalog.version);
+  if (usable) {
+    for (const row of report.rows.values()) {
+      if (row.documentId && row.documentId !== documentId) continue;
+      const {id, kind, count} = row;
+      const existing = rows.find(item => item.kind === kind && item.id === id);
+      if (existing) {
+        existing.count += count;
+        continue;
+      }
+      const entry = id >= 100 && catalog.entries.find(item => item.ids.includes(id));
+      const source = entry && warnings.publicSource(entry);
+      rows.push(source ? {id, kind, count, source} : {id, kind, count});
+    }
+  }
+  return {ok: true, rows, cosmetic, network: !globalThis.NetwardenFirefox, limited: Boolean(usable && report.limited)};
+}
+
 // A stale toolbar panel must never turn a failed site edit into a global toggle.
-async function changePopupSite({target, enabled, expectedPause}) {
+async function changePopupSite(message) {
+  const {target, expectedPause, expectedLevel} = message;
+  const level = message.type === "setSiteLevel" ? message.level : undefined;
+  const enabled = level ? level !== "pause" : message.enabled;
   const stale = {ok: false, error: "siteChanged"};
   const documentId = await popupDocument(target).catch(() => undefined);
   if (!documentId) return stale;
   const host = policy.normalizeHost(new URL(target.url).hostname);
   if (!host) return stale;
+  // Do not wait for a renderer while holding the shared settings queue.
+  if (level) {
+    await serialized(load);
+    if (await popupDocument(target, documentId).catch(() => undefined) !== documentId) return stale;
+  }
   const result = await serialized(async () => {
     const current = await load();
     const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true, windowId: target.windowId});
@@ -1116,14 +1293,36 @@ async function changePopupSite({target, enabled, expectedPause}) {
     if (tab.incognito !== false) return {ok: false, error: "sitePrivate"};
     const settings = current.settings;
     const match = policy.pausedSite(settings, host);
-    if ((match || null) !== expectedPause || enabled !== Boolean(match)) return stale;
+    if ((match || null) !== expectedPause ||
+        (level && policy.filterLevel(settings, host) !== expectedLevel) ||
+        ((!level || !enabled) && enabled !== Boolean(match))) return stale;
     if (policy.evaluate(settings, tab.url, tab.url).reason === "blocklist") return {ok: false, error: "siteBlocked"};
     if (!enabled && settings.pausedSites.length >= 256) return {ok: false, error: "siteFull"};
     // The popup names the outermost pause. Remove all matching entries so
     // resuming a child actually works, without disturbing explicit siblings.
     const pausedSites = enabled ? settings.pausedSites.filter(site => host !== site && !host.endsWith("." + site)) :
       [...settings.pausedSites, host];
-    await update(current, {pausedSites});
+    const patch = {};
+    if (match || !enabled) patch.pausedSites = pausedSites;
+    if (enabled && level && level !== expectedLevel) {
+      const entries = (settings.siteLevels || []).filter(line => !line.startsWith(host + " "));
+      if (level !== "balanced") entries.push(host + " " + level);
+      if (entries.length > 256) return {ok: false, error: "levelFull"};
+      patch.siteLevels = entries;
+    }
+    if (patch.pausedSites) await update(current, patch);
+    else if (patch.siteLevels) {
+      // Changing only presentation does not require rebuilding any network rules.
+      const next = policy.normalizeSettings({...settings, ...patch});
+      try {
+        await syncYouTubePlayer(next);
+        await localStore.set({settings: next});
+      } catch (error) {
+        await syncYouTubePlayer(settings);
+        throw error;
+      }
+      current.settings = next;
+    } else return stale;
     return {ok: true, settings: current.settings};
   });
   if (result.ok) void reloadPopupDocument(target, documentId, true).catch(() => {});
@@ -1340,13 +1539,23 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     inspectScriptSources(site).then(reply, () => reply({ok: false}));
     return true;
   }
-  if (message.type === "setSiteProtection") {
-    if (!source.popup || sender.tab || source.incognito || typeof message.enabled !== "boolean") {
+  if (message.type === "getSiteDiagnostics") {
+    if (!source.popup || sender.tab || source.incognito) {
+      reply({ok: false, error: "notAllowed"});
+      return false;
+    }
+    siteDiagnostics(message.target).then(reply, () => reply({ok: false, error: "siteChanged"}));
+    return true;
+  }
+  if (message.type === "setSiteProtection" || message.type === "setSiteLevel") {
+    const valid = message.type === "setSiteLevel" ?
+      ["pause", "essential", "balanced", "enhanced"].includes(message.level) : typeof message.enabled === "boolean";
+    if (!source.popup || sender.tab || source.incognito || !valid) {
       reply({ok: false, error: "notAllowed"});
       return false;
     }
     changePopupSite(message).then(reply, error => reply({ok: false,
-      error: error.message === "ruleLimit" ? "ruleLimit" : "updateError"}));
+      error: ["ruleLimit", "unsupportedRule"].includes(error.message) ? error.message : "updateError"}));
     return true;
   }
   if (message.type === "downloadSubscription") {
@@ -1387,6 +1596,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     }
     reply(result);
   }, error => {
+    if (error?.message === "unsupportedRule") return reply({ok: false, error: "unsupportedRule"});
     const capacity = /ruleLimit|quota|limit exceeded|too many rules|too large/i.test(error?.message);
     reply({ ok: false, error: capacity ? "ruleLimit" : "storageError" });
   });

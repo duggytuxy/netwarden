@@ -244,6 +244,16 @@ globalThis.NetwardenAutoBlocks = (() => {
     return true;
   }
 
+  function kindFor(ruleId, host) {
+    if (ruleId >= 100) return "imported";
+    if (ruleId < 50) return "other";
+    let kind = "ad";
+    if (deceptiveRuleIds.has(ruleId)) kind = "deceptive";
+    else if (trackerRuleIds.has(ruleId) || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain))) ||
+        (ruleId === 55 && (host === "arclight.vimeo.com" || host === "lensflare.vimeo.com"))) kind = "tracker";
+    return kind;
+  }
+
   function record({ruleId, url: input, type, incognito, version}) {
     if (privateContext(incognito) || !Number.isInteger(ruleId) ||
         (ruleId < 100 && !adRuleIds.has(ruleId) && !trackerRuleIds.has(ruleId) && !deceptiveRuleIds.has(ruleId))) return Promise.resolve(false);
@@ -263,11 +273,7 @@ globalThis.NetwardenAutoBlocks = (() => {
         const evidence = await importedEvidence(ruleId, url, host, type);
         return evidence ? remember(host, evidence) : false;
       }
-      let kind = "ad";
-      if (deceptiveRuleIds.has(ruleId)) kind = "deceptive";
-      else if (trackerRuleIds.has(ruleId) || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain))) ||
-          (ruleId === 55 && (host === "arclight.vimeo.com" || host === "lensflare.vimeo.com"))) kind = "tracker";
-      return remember(host, {kind});
+      return remember(host, {kind: kindFor(ruleId, host)});
     });
   }
 
@@ -343,5 +349,5 @@ globalThis.NetwardenAutoBlocks = (() => {
     ruleCache.clear();
   }
 
-  return Object.freeze({record, list, page, prune, clear, invalidate, pauseNavigation, projection, resetRuleCache});
+  return Object.freeze({kindFor, record, list, page, prune, clear, invalidate, pauseNavigation, projection, resetRuleCache});
 })();

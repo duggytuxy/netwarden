@@ -133,6 +133,71 @@ h1, h2 { line-height: 1.12; }
 }
 .button:not(:disabled):hover { background: var(--button-hover); }
 .button:disabled { border-color: var(--line); background: var(--paper); color: var(--muted); }
+#level-title, #matched { font-size: 13px; font-weight: 700; margin: 15px 0 8px; }
+.site-levels { margin-top: 0; gap: 7px; }
+.site-levels .button {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--line);
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  min-height: 44px;
+  gap: 8px;
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+}
+.site-levels .button::before {
+  content: "";
+  flex: 0 0 13px;
+  height: 13px;
+  border: 1.5px solid var(--input-line);
+  border-radius: 50%;
+}
+.site-levels .button:not(:disabled):hover, .inspect-tab:hover, #back:hover { background: var(--selected); border-color: var(--green); }
+.site-levels .button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--button-text); }
+.site-levels .button[aria-pressed="true"]::before { border-color: currentColor; background: radial-gradient(circle, currentColor 42%, transparent 48%); }
+.site-levels .button:disabled[aria-pressed="false"] { color: var(--muted); }
+.inspect-tab, #back {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--paper);
+  color: var(--ink);
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 650;
+  gap: 8px;
+}
+.inspect-tab { margin-top: 13px; width: 100%; }
+.inspect-tab svg { width: 19px; height: 19px; flex-shrink: 0; }
+.inspect-tab svg:last-child { margin-inline-start: auto; }
+.inspect-tab:not([hidden]) + .global-toggle { margin-top: 6px; }
+#back { border: 0; background: transparent; padding: 0 8px; margin: -8px 0 6px -6px; }
+#back span:first-child { font-size: 23px; }
+#report { overflow-wrap: anywhere; }
+#report-title { font-size: 21px; letter-spacing: -.035em; }
+#report-host { font-size: 13px; color: var(--green); margin: 4px 0 12px; }
+#exception, #sample, .report-note { font-size: 12px; color: var(--muted); }
+#sample { color: var(--coral); font-weight: 650; }
+#report-totals {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid var(--mint-line);
+  border-radius: 14px;
+  background: var(--mint);
+  font-size: 13px;
+  margin: 10px 0;
+}
+#report-totals dd { margin: 0; font-weight: 700; text-align: end; }
+#rules { margin: 0 0 10px; padding: 0; max-height: 126px; overflow-y: auto; }
+#rules li { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-block: 7px; font-size: 13px; }
+#rules strong { white-space: nowrap; }
+#rules strong, #report-totals dd { font-variant-numeric: tabular-nums; }
 .global-toggle {
   display: block;
   margin: 14px auto 0;
@@ -341,6 +406,17 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 .cache-pages { display: flex; justify-content: flex-end; gap: .5rem; margin-block: .5rem; }
 .cache-pages[hidden] { display: none; }
 
+/* Leave room for the action panel on shorter desktop displays. */
+@media (max-height: 540px) {
+  .popup { padding-block: 10px 8px; }
+  .popup-header { margin-bottom: 10px; }
+  .status-card { padding-block: 12px; }
+  .status-copy h1 { font-size: 23px; margin-block: 5px; }
+  #level-title { margin-top: 12px; }
+  .site-levels { margin-bottom: 10px; }
+  .inspect-tab { margin-top: 10px; }
+  .inspect-tab:not([hidden]) + .global-toggle { margin-top: 2px; }
+}
 /* Reflow narrow views without hiding hostnames, rule evidence or actions. */
 @media (max-width: 480px) {
   body, button { overflow-wrap: anywhere; }
@@ -378,7 +454,7 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
   /* Keep the intrinsic width while Chromium measures the toolbar panel.
      A percentage width here can lock a tall initial viewport at its minimum. */
   .popup { margin-inline: auto; }
-  @media (min-width: 355px) {
+  @media (min-width: 355px) and (pointer: coarse) {
     .popup { width: 480px; max-width: 100%; }
   }
   #scope { max-height: none; }

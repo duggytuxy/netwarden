@@ -291,6 +291,18 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       assert.equal(installType, "sideload");
     }
 
+    await t.test("Chromium accepts all packaged static expressions with their declared case flags", async () => {
+      const packaged = JSON.parse(await readFile(join(extension, "legacy-ad-rules.json"), "utf8"));
+      const expressions = packaged.filter(rule => rule.condition.regexFilter);
+      assert.ok(expressions.length);
+      for (const {id, condition} of expressions) {
+        const query = {regex: condition.regexFilter, isCaseSensitive: condition.isUrlFilterCaseSensitive === true,
+          requireCapturing: false};
+        const result = await popup.evaluate("chrome.declarativeNetRequest.isRegexSupported(" + JSON.stringify(query) + ")");
+        assert.equal(result.isSupported, true, "Rejected static rule " + id + " (" + result.reason + ")");
+      }
+    });
+
     await t.test("a fresh French Chromium profile localizes the popup, settings and inbox prompt automatically", async () => {
       await enabled(false);
       assert.equal((await settings()).settings.language, "auto");

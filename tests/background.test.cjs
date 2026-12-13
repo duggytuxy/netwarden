@@ -489,8 +489,8 @@ test("failed DNR or preference writes preserve the previous setting and its netw
   assert.equal((await send(popup, patch({ enabled: false }))).settings.enabled, false);
 });
 
-function popupReloadFixture(firefoxOrigin) {
-  const instance = worker(undefined, false, firefoxOrigin);
+function popupReloadFixture(firefoxOrigin, builtins = false) {
+  const instance = worker(undefined, builtins, firefoxOrigin);
   const { chrome, data } = instance;
   const target = { tabId: 8, windowId: 2, url: "https://mail.test/inbox" };
   const tab = { id: target.tabId, windowId: target.windowId, url: target.url, active: true };
@@ -507,7 +507,8 @@ function popupReloadFixture(firefoxOrigin) {
     const window = {};
     window.top = window;
     const result = vm.runInNewContext("(" + func.toString() + ")(...args)", {
-      args, window, document: { visibilityState: document.visible ? "visible" : "hidden" }, location: { href: tab.url }
+      args: args || [], window, NetwardenCosmetic: {summary: () => document.sample},
+      document: { visibilityState: document.visible ? "visible" : "hidden" }, location: { href: tab.url }
     });
     return [{ documentId: document.id, frameId: 0, result }];
   };
@@ -2177,4 +2178,321 @@ test("a navigation preview bounds overlapping evidence and discards results on r
   assert.equal(many.decision, "blocked");
   assert.equal(many.evidence.length, 8);
   assert.equal(many.truncated, true);
+});
+
+test("native pattern checks use the engine's case flags, bounded batches and no browsing data", async () => {
+  for (const origin of [undefined, "moz-extension://56789adc-3021-4119-afa6-84eacfe074cf"]) {
+    const w = worker(undefined, true, origin);
+    const sender = origin ? {...options, id: w.chrome.runtime.id, origin, url: origin + "/options.html"} : options;
+    const calls = [];
+    let active = 0, peak = 0;
+    w.chrome.declarativeNetRequest.isRegexSupported = async query => {
+      calls.push(structuredClone(query));
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return {isSupported: true};
+    };
+    const update = settings => w.send(sender, patch(settings));
+    assert.ok((await update({mode: "external", blocklist: ["private.test"]})).ok);
+    assert.equal(calls.length, 0);
+    assert.ok((await update({enabled: true})).ok);
+    assert.ok(peak > 1 && peak <= 8);
+    const expected = new Set();
+    for (const {condition} of [...w.data.rules, ...w.data.sessionRules]) {
+      if (condition.regexFilter) expected.add(JSON.stringify({regex: condition.regexFilter,
+        isCaseSensitive: !!condition.isUrlFilterCaseSensitive, requireCapturing: false}));
+    }
+    assert.equal(calls.length, expected.size);
+    assert.deepEqual(new Set(calls.map(call => JSON.stringify(call))), expected);
+    assert.equal(calls.some(call => call.regex.startsWith("^(?!")), !!origin);
+    assert.ok((await update({theme: "dark", language: "fr"})).ok);
+    assert.ok((await update({mode: "all", blocklist: ["other.test"]})).ok);
+    assert.ok((await w.send(sender, importList("Local", "https://private.test/path?token=private"))).ok);
+    assert.ok((await update({enabled: false})).ok);
+    assert.ok((await update({enabled: true})).ok);
+    assert.equal(calls.length, expected.size);
+    assert.ok(!JSON.stringify(calls).includes("private"));
+  }
+});
+
+test("a failed native check preserves session and durable rules before reading or rescoping a feed", async () => {
+  const w = worker(undefined, true);
+  await w.send(options, patch({enabled: true, mode: "external", blockResources: false, blockDeceptive: false}));
+  assert.ok((await w.send(options, importList("Saved", "retained.test"))).ok);
+  const saved = structuredClone(w.data);
+  const before = {...w.counts};
+  const change = patch({blockResources: true, mode: "listed"});
+  const dnr = w.chrome.declarativeNetRequest;
+  for (const check of [() => ({isSupported: false, reason: "memoryLimitExceeded"}), () => ({}),
+    () => { throw new Error("private diagnostic"); }]) {
+    dnr.isRegexSupported = check;
+    assert.deepEqual(await w.send(options, change), {ok: false, error: "unsupportedRule"});
+    assert.deepEqual(structuredClone(w.data), saved);
+    assert.deepEqual(w.counts, before);
+  }
+  dnr.isRegexSupported = async () => ({isSupported: true});
+  assert.ok((await w.send(options, change)).ok);
+  assert.ok(w.data.rules.some(rule => rule.id === 50));
+});
+
+test("a refused static migration leaves the dynamic generation in place and can be retried", async () => {
+  const first = worker(undefined, true);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed"}))).ok);
+  const saved = structuredClone(first.data);
+  const w = worker(first.data, true);
+  const dnr = w.chrome.declarativeNetRequest;
+  dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
+  let transitions = 0;
+  const enable = dnr.updateEnabledRulesets;
+  dnr.updateEnabledRulesets = async change => { transitions++; await enable(change); };
+  dnr.isRegexSupported = async query => ({isSupported: !query.regex.includes("initplayback")});
+  assert.deepEqual((await w.send(options, get)).settings, saved.local.settings);
+  assert.deepEqual(structuredClone(w.data), saved);
+  assert.equal(w.counts.rules + transitions, 0);
+  assert.equal((await w.send(website, get)).settings.enabled, true);
+  const allowStatic = dnr.updateEnabledRulesets;
+  dnr.updateEnabledRulesets = async () => { transitions++; throw new Error("Static rules unavailable"); };
+  w.failures.local = true;
+  assert.equal((await w.send(popup, patch({enabled: false}))).error, "storageError");
+  assert.deepEqual(w.data.rules, saved.rules);
+  assert.equal(w.data.local.settings.enabled, true);
+  const token = "b9c9ad66-0df1-48d0-bfe5-fec3a4edf905";
+  const backup = worker(undefined, true);
+  await backup.send(options, patch({enabled: false, mode: "listed"}));
+  assert.ok((await backup.send(options, {type: "exportBackup", token})).ok);
+  w.data.transfer = backup.data.transfer;
+  w.failures.store = true;
+  assert.equal((await w.send(options, {type: "restoreBackup", token})).error, "storageError");
+  assert.deepEqual(w.data.rules, saved.rules);
+  assert.deepEqual(w.data.local.settings, saved.local.settings);
+  assert.equal(w.data.rollback, undefined);
+  assert.equal(transitions, 0);
+  dnr.updateEnabledRulesets = allowStatic;
+  assert.equal((await w.send(popup, patch({enabled: false}))).ok, true);
+  assert.equal(w.data.rules.length, 0);
+  assert.equal((await w.send(popup, patch({enabled: true}))).error, "unsupportedRule");
+  assert.equal(w.data.local.settings.enabled, false);
+  dnr.isRegexSupported = async () => ({isSupported: true});
+  assert.ok((await w.send(options, patch({enabled: true}))).ok);
+  assert.equal(transitions, 1);
+  assert.equal(w.data.staticAds, true);
+  assert.ok(!w.data.rules.some(rule => rule.id === 50));
+});
+
+test("restore preflight runs before the journal and storage rollback needs no second probe", async () => {
+  const token = "b9c9ad66-0df1-48d0-bfe5-fec3a4edf903";
+  const backup = worker(undefined, true);
+  await backup.send(options, patch({enabled: true, mode: "external", blocklist: ["blocked.test"]}));
+  assert.ok((await backup.send(options, {type: "exportBackup", token})).ok);
+  const w = worker(undefined, true);
+  await w.send(options, patch({enabled: true, mode: "listed", blockResources: false, blockDeceptive: false,
+    blockWebSockets: true, blocklist: ["original.test"]}));
+  assert.ok((await w.send(options, importList("Previous", "saved.test"))).ok);
+  const prior = structuredClone(w.data);
+  const writes = w.counts.rules;
+  const restore = async () => {
+    w.data.transfer = backup.data.transfer;
+    return w.send(options, {type: "restoreBackup", token});
+  };
+  const dnr = w.chrome.declarativeNetRequest;
+  dnr.isRegexSupported = async () => ({isSupported: false});
+  assert.deepEqual(await restore(), {ok: false, error: "unsupportedRule"});
+  assert.deepEqual(structuredClone(w.data), prior);
+  assert.equal(w.counts.rules, writes);
+  dnr.isRegexSupported = async query => ({isSupported: !query.regex.includes("wss?")});
+  w.failures.store = true;
+  assert.equal((await restore()).error, "storageError");
+  assert.deepEqual(w.data.local.settings, prior.local.settings);
+  assert.deepEqual([...w.data.rules].sort((a, b) => a.id - b.id), prior.rules.sort((a, b) => a.id - b.id));
+  assert.deepEqual(structuredClone(w.data.feeds), prior.feeds);
+  assert.equal(w.data.rollback, undefined);
+});
+
+test("site levels keep link modes, frame isolation, security switches and native rules intact", async () => {
+  const w = popupReloadFixture();
+  const target = w.toggle(true).target;
+  const change = {type: "setSiteLevel", target, expectedPause: null, level: "essential", expectedLevel: "balanced"};
+  const page = {...website, tab: w.tab, url: target.url, origin: "https://mail.test"};
+  w.tab.incognito = false;
+  await w.send(options, patch({enabled: true, mode: "external", blockUnsafePasswords: true}));
+  const counts = {...w.counts};
+  assert.equal((await w.send(popup, change)).ok, true);
+  assert.deepEqual(w.data.local.settings.siteLevels, ["mail.test essential"]);
+  assert.equal(w.counts.rules, counts.rules);
+  assert.equal(w.counts.builds, counts.builds);
+  assert.equal(w.counts.payloadReads, counts.payloadReads);
+  for (const sender of [page, {...website, frameId: 2, tab: w.tab}]) {
+    const {settings} = await w.send(sender, get);
+    assert.equal(settings.filterLevel, "essential");
+    assert.equal(settings.cosmeticFiltering, false);
+    assert.equal(settings.blockResources, true);
+    assert.equal(settings.mode, "external");
+    assert.equal(settings.blockUnsafePasswords, true);
+    assert.equal(Object.hasOwn(settings, "siteLevels"), false);
+  }
+  for (const sender of [website, localPage("news.mail.test")]) {
+    const {settings} = await w.send(sender, get);
+    assert.equal(settings.filterLevel, "balanced");
+    assert.equal(settings.cosmeticFiltering, true);
+    assert.equal(Object.hasOwn(settings, "siteLevels"), false);
+  }
+  assert.equal((await w.send(popup, change)).error, "siteChanged");
+  const upgrade = {...change, expectedLevel: "essential", level: "enhanced"};
+  w.failures.local = true;
+  assert.equal((await w.send(popup, upgrade)).ok, false);
+  assert.equal((await w.send(page, get)).settings.filterLevel, "essential");
+  assert.equal((await w.send(popup, upgrade)).ok, true);
+  assert.equal((await w.send(page, get)).settings.filterLevel, "enhanced");
+  const pause = {...change, expectedLevel: "enhanced", level: "pause"};
+  assert.equal((await w.send(popup, pause)).ok, true);
+  assert.equal((await w.send(page, get)).settings.enabled, false);
+  assert.equal((await w.send(popup, {...pause, expectedPause: "mail.test", level: "balanced"})).ok, true);
+  assert.equal(Object.hasOwn(w.data.local.settings, "siteLevels"), false);
+  assert.deepEqual(w.data.local.settings.pausedSites, []);
+});
+
+test("site controls require the trusted active toolbar, regular current document and known choices", async () => {
+  const w = popupReloadFixture();
+  w.tab.incognito = false;
+  await w.send(options, patch({enabled: true, blocklist: ["mail.test"]}));
+  const target = w.toggle(true).target;
+  const level = {type: "setSiteLevel", target, expectedPause: null, expectedLevel: "balanced", level: "enhanced"};
+  const inspect = {type: "getSiteDiagnostics", target};
+  assert.equal((await w.send(options, patch({siteLevels: ["mail.test essential"]}))).error, "notAllowed");
+  assert.equal((await w.send(popup, level)).error, "siteBlocked");
+  for (const value of ["__proto__", "off", "ENHANCED", null, []]) {
+    assert.equal((await w.send(popup, {...level, level: value})).error, "notAllowed");
+  }
+  for (const request of [level, inspect]) {
+    for (const source of [options, website, {...popup, tab: w.tab}, {...popup, id: "another-extension"}]) {
+      assert.equal((await w.send(source, request)).error, "notAllowed");
+    }
+    w.tab.incognito = true;
+    assert.equal((await w.send(popup, request)).ok, false);
+    w.tab.incognito = false;
+    w.tab.active = false;
+    assert.equal((await w.send(popup, request)).ok, false);
+    w.tab.active = true;
+    assert.equal((await w.send(popup, {...request, target: {...target, url: target.url + "?other"}})).ok, false);
+  }
+  assert.equal(Object.hasOwn(w.data.local.settings, "siteLevels"), false);
+  assert.equal(w.reloads.length, 0);
+});
+
+test("tab diagnostics omit URLs, file names, private data, stale documents and stale list IDs", async () => {
+  const w = popupReloadFixture(undefined, true);
+  const target = w.toggle(true).target;
+  const read = () => w.send(popup, {type: "getSiteDiagnostics", target});
+  w.tab.incognito = false;
+  w.chrome.tabs.get = async () => w.tab;
+  w.document.sample = {hidden: 2, enhanced: 1, limited: false, text: "private-page"};
+  await w.send(options, importList("private-feed", "example.test"));
+  await w.send(options, patch({enabled: true, mode: "listed"}));
+  function observe(host, extra = {}) {
+    w.chrome.webRequest.onErrorOccurred.emit({error: "net::ERR_BLOCKED_BY_CLIENT", tabId: w.tab.id,
+      type: "image", method: "GET", frameId: 0, documentId: w.document.id, initiator: "https://mail.test",
+      url: "https://" + host + "/pixel?token=private", ...extra});
+  }
+  observe("script.hotjar.com");
+  observe("script.hotjar.com", {incognito: true});
+  observe("script.hotjar.com", {documentId: "other"});
+  observe("doubleclick.net");
+  observe("example.test");
+  await new Promise(resolve => setImmediate(resolve));
+  const result = await read();
+  assert.equal(result.network, true);
+  assert.deepEqual(result.cosmetic, {hidden: 2, enhanced: 1, limited: false});
+  assert.deepEqual(result.rows.map(row => [row.kind, row.count]), [["tracker", 1], ["ad", 1], ["imported", 1]]);
+  assert.ok(result.rows.every(row => Number.isInteger(row.id)));
+  assert.doesNotMatch(JSON.stringify(result), /private|example|https|hotjar|doubleclick|documentId/);
+  await w.send(options, removeList("private-feed"));
+  assert.deepEqual((await read()).rows, []);
+  w.document.sample = {hidden: 101, enhanced: -1};
+  observe("doubleclick.net");
+  w.chrome.tabs.onUpdated.emit(w.tab.id, {status: "loading"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await read()).rows, []);
+  assert.equal((await read()).cosmetic, null);
+});
+
+test("the first congested observation queue marks both sampled and entirely dropped tabs as partial", async () => {
+  const w = popupReloadFixture(undefined, true);
+  w.tab.incognito = false;
+  w.chrome.tabs.get = async id => ({id, incognito: false});
+  await w.send(options, patch({enabled: true, mode: "listed"}));
+  const read = () => w.send(popup, {type: "getSiteDiagnostics", target: {...w.toggle(true).target, tabId: w.tab.id}});
+  for (let i = 0; i < 141; i++) {
+    w.chrome.webRequest.onErrorOccurred.emit({error: "net::ERR_BLOCKED_BY_CLIENT", tabId: i === 140 ? 9 : 8,
+      type: "image", method: "GET", frameId: 0, documentId: w.document.id, initiator: "https://mail.test",
+      url: "https://www.youtube.com/pagead/pixel?id=" + i});
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  const result = await read();
+  assert.ok(result.rows[0].count > 0 && result.rows[0].count < 140);
+  assert.equal(result.limited, true);
+  w.tab.id = 9;
+  assert.equal((await read()).limited, true);
+  w.chrome.tabs.onUpdated.emit(9, {status: "loading"});
+  assert.equal((await read()).limited, false);
+});
+
+test("a sleeping renderer cannot hold up an unrelated settings read during a level change", async () => {
+  const w = popupReloadFixture();
+  w.tab.incognito = false;
+  await w.send(options, patch({enabled: true}));
+  const request = {type: "setSiteLevel", target: w.toggle(true).target,
+    expectedPause: null, level: "enhanced", expectedLevel: "balanced"};
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const execute = w.chrome.scripting.executeScript;
+  w.chrome.scripting.executeScript = async script => {
+    if (script.target.documentIds) {
+      started.resolve();
+      await resume.promise;
+    }
+    return execute(script);
+  };
+  const pending = w.send(popup, request);
+  await started.promise;
+  try {
+    const read = w.send(website, get);
+    const result = await Promise.race([read, new Promise(resolve => setImmediate(resolve))]);
+    assert.ok(result?.ok);
+  } finally {
+    w.document.id = "replacement";
+    resume.resolve();
+  }
+  assert.equal((await pending).error, "siteChanged");
+  assert.equal(w.data.local.settings.siteLevels, undefined);
+});
+
+test("cold preflight refuses a previous generation that differs from the requested rules", async () => {
+  const first = worker(undefined, true);
+  await first.send(options, patch({enabled: true, mode: "listed"}));
+  first.data.rules = first.data.rules.filter(rule => rule.id !== 50);
+  const saved = structuredClone(first.data);
+  const w = worker(first.data, true);
+  const dnr = w.chrome.declarativeNetRequest;
+  dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
+  dnr.isRegexSupported = async () => ({isSupported: false});
+  assert.equal((await w.send(popup, get)).error, "unsupportedRule");
+  assert.deepEqual(w.data, saved);
+});
+
+test("cold recovery restores the old dynamic rules before retrying a failed preference write", async () => {
+  const prior = worker(undefined, true);
+  await prior.send(options, patch({enabled: true, mode: "listed"}));
+  const saved = prior.data.local.settings;
+  const journal = {...saved, dynamicAds: true};
+  const w = worker({local: {settings: {...saved, enabled: false}}, rules: [], session: {}, rollback: journal}, true);
+  const dnr = w.chrome.declarativeNetRequest;
+  dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
+  dnr.updateEnabledRulesets = async () => { throw new Error("Static rules unavailable"); };
+  w.failures.local = true;
+  assert.equal((await w.send(options, get)).error, "storageError");
+  assert.deepEqual(w.data.rules, prior.data.rules);
+  assert.deepEqual(w.data.rollback, journal);
+  assert.deepEqual((await w.send(options, get)).settings, saved);
+  assert.deepEqual(w.data.local.settings, saved);
+  assert.equal(w.data.rollback, undefined);
 });

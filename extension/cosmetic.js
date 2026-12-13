@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  // The popup must query the same engine that owns this document's sheet.
+  // Static injection and update recovery can overlap in one isolated world.
+  if (globalThis[Symbol.for("NETwarden.content")]) return;
+
   // Only an exact ad endpoint or its query is a frame signature. An article
   // with an ad URL in a parameter, a lookalike hostname or a player must stay.
   const adFrames = ["securepubads.g.doubleclick.net/gampad/ads", "googleads.g.doubleclick.net/pagead/ads"]
@@ -62,6 +66,9 @@
   const css = flatten + " { display: contents !important; }" +
     [frameEndpoint, inventory, shell + ":empty", guarded].join(", ") + collapseSlot;
   let sheet;
+  let activeCss;
+  let enhanced = false;
+  let summaryIndex;
   let stopWatchingFrame;
   let stopWatchingCreatives;
   const videoSite = /(^|\.)you-?porn\.com$/;
@@ -868,12 +875,79 @@
     }
   }
 
+  // Let the browser track changes to the attributes and children. No DOM scan,
+  // persistent element references or observer is needed to maintain these rules.
+  function enhancedRules() {
+    const identity = ":is([data-ad-unit-id], [data-adunit], [data-adunit-path], [data-ad-slot-id], [data-gpt-slot], [data-ad-position])";
+    const format = ":is([data-ad-size], [data-ad-sizes], [data-ad-format], [data-ad-width][data-ad-height])";
+    const container = ":is(.ad-banner, .ad-unit, .ad-slot-wrapper, .ad-placement, .ad-placeholder, .ad-leaderboard, .ad-space)";
+    // A name alone is ambiguous. Even two signals only identify empty space.
+    // Text, a new control or a replacement player stops this match immediately.
+    const blank = "div" + neutral + identity + ":is(" + format + ", " + container + "):empty";
+    const responsive = 'ins[data-ad-client^="ca-pub-"][data-ad-format]' + neutral + ":empty";
+    const frames = 'iframe:not([srcdoc]):is([src^="https://securepubads.g.doubleclick.net/gampad/ad?"], ' +
+      '[src^="//securepubads.g.doubleclick.net/gampad/ad?"], [src^="https://securepubads.g.doubleclick.net/gampad/adx?"], ' +
+      '[src^="//securepubads.g.doubleclick.net/gampad/adx?"], [data-google-container-id]' +
+      ':is([title="3rd party ad content" i], [aria-label="Advertisement" i]):is(:not([src]), [src=""], [src="about:blank" i]))';
+    // Only flatten a neutral shell while its sole child is confirmed inventory.
+    // Direct text stays in flow and a sibling control restores the original box.
+    const frame = ":is(" + [frames, frameEndpoint, adFrame].join(", ") + ")";
+    const holder = "div" + neutral + ":is(" + [container, wrappers, reserved, identity].join(", ") + ")";
+    const compact = holder + ":has(> " + frame + ":only-child)";
+    return compact + " { display: contents !important; }" + [blank, responsive, frames].join(", ") + collapseSlot;
+  }
+
+  // Index only the hide rules in our own packaged CSS, including this site's
+  // selectors. A page may edit an adopted sheet, so never parse its CSSOM.
+  function hiddenSelectors(source) {
+    const selectors = [];
+    for (const rule of source.split("}")) {
+      const start = rule.indexOf("{ display: none !important;");
+      if (start > 0) selectors.push(rule.slice(0, start).trim());
+    }
+    return selectors.join(", ");
+  }
+
+  function summary() {
+    const result = {hidden: 0, enhanced: 0, limited: false};
+    if (!sheet || !document.body || !document.adoptedStyleSheets.includes(sheet)) return result;
+    // This bounded, one-off sample never materializes a page-wide node list.
+    // Skip nested placements, boxes hidden by the page and layout-only shells.
+    const deadline = performance.now() + 10;
+    summaryIndex ??= {balanced: hiddenSelectors(activeCss), extra: enhanced && hiddenSelectors(enhancedRules())};
+    const cursor = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    // A named control can shadow methods on its form. Call the isolated DOM
+    // prototypes directly rather than looking them up on page-supplied nodes.
+    const {matches, closest} = Element.prototype;
+    let visited = 0, candidates = 0, previous;
+    for (let node = cursor.nextNode(); node; node = cursor.nextNode()) {
+      if (++visited > 4096 || result.hidden >= 100 || (visited % 16 === 0 && performance.now() >= deadline)) {
+        result.limited = true;
+        break;
+      }
+      if (previous && Node.prototype.contains.call(previous, node)) continue;
+      const extra = !matches.call(node, summaryIndex.balanced);
+      if (extra && (!summaryIndex.extra || !matches.call(node, summaryIndex.extra))) continue;
+      if (++candidates > 160 || performance.now() >= deadline) {
+        result.limited = true;
+        break;
+      }
+      if (node.style?.display === "none" || closest.call(node, "[hidden]")) continue;
+      const style = getComputedStyle(node);
+      if (style.display !== "none" && !(style.visibility === "hidden" && style.opacity === "0" && style.position === "fixed")) continue;
+      previous = node;
+      result.hidden++;
+      if (extra) result.enhanced++;
+    }
+    return result;
+  }
+
   function apply(settings, sourceURL, hostRules) {
     const parentOrigin = location.ancestorOrigins?.[0];
     const linkedInParent = linkedInOrigin.test(parentOrigin);
     const policy = globalThis.NetwardenPolicy;
     const streaming = streamingSite.test(location.hostname);
-    const active = settings.enabled && settings.cosmeticFiltering &&
+    const active = settings.enabled && settings.cosmeticFiltering && settings.filterLevel !== "essential" &&
       policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
     if (!active && !sheet) return;
     const installed = document.adoptedStyleSheets;
@@ -904,9 +978,16 @@
             stopWatchingFrame = watchProfileFrame(window.frameElement, ads.workCard);
           }
         }
-        sheet.replaceSync(css + extra);
+        activeCss = css + extra;
       }
-      if (!installed.includes(sheet)) document.adoptedStyleSheets = [...installed, sheet];
+      const next = settings.filterLevel === "enhanced";
+      const installedAlready = installed.includes(sheet);
+      if (enhanced !== next || !installedAlready) {
+        enhanced = next;
+        summaryIndex = undefined;
+        sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
+      }
+      if (!installedAlready) document.adoptedStyleSheets = [...installed, sheet];
     } else {
       stopWatchingFrame?.();
       stopWatchingFrame = undefined;
@@ -914,8 +995,11 @@
       stopWatchingCreatives = undefined;
       document.adoptedStyleSheets = installed.filter(item => item !== sheet);
       sheet = undefined;
+      activeCss = undefined;
+      summaryIndex = undefined;
+      enhanced = false;
     }
   }
 
-  globalThis.NetwardenCosmetic = Object.freeze({ apply });
+  globalThis.NetwardenCosmetic = Object.freeze({ apply, summary });
 })();
