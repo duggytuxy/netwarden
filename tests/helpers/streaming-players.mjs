@@ -180,6 +180,7 @@ async function mountMedia(ad) {
 
 async function playFixture(page, ad, skip) {
   await until("local video fixture", () => page.evaluate("document.title === 'Local inbox fixture'"));
+  await page.call("Page.bringToFront");
   await page.evaluate("(" + mountMedia + ")(" + JSON.stringify(ad) + ")");
   await until("seekable media and loaded WebVTT tracks", () => page.evaluate(
     "media.seekable.length > 0 && media.seekable.end(0) === 40 && media.textTracks.length === 2" +
@@ -192,15 +193,36 @@ async function playFixture(page, ad, skip) {
   await until("ordinary video and captions advance", () => page.evaluate(
     "media.currentTime > 0.15 && media.videoWidth > 0 && [...media.textTracks].every(t => t.activeCues?.length === 1)"));
   assert.deepEqual(await page.evaluate("window.seekEvents"), [], "an editorial title and sponsored subtitle must keep playing");
-  // Cross the boundary through normal playback, never while a slow seek is still pending.
-  await page.evaluate("media.pause(); media.currentTime = 3.8");
+  // Wait for the decoder's event on this video, not just the synchronous time assignment.
+  await page.evaluate(`(() => {
+    media.pause();
+    media.addEventListener("seeked", () => { window.openingSeek = media.currentTime; }, {once: true});
+    media.currentTime = 3.8;
+  })()`);
   await until("seek settled in the opening chapter", () => page.evaluate(
-    "media.paused && !media.seeking && media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA" +
+    "Math.abs(window.openingSeek - 3.8) < 0.1 && media.paused && !media.seeking" +
+    " && media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA" +
     " && [...media.textTracks].some(t => t.kind === 'chapters' && t.activeCues?.[0]?.startTime === 0)"));
-  await page.click("#play");
+  // The trusted first click already activated playback. Resume the same media
+  // without a second coordinate click while the native controls are moving.
+  await page.evaluate(`(() => {
+    media.addEventListener("playing", () => { window.resumed = true; }, {once: true});
+    media.play().catch(error => { window.playError = error.name; });
+  })()`);
+  await until("playback resumed after the opening seek", () => page.evaluate("window.resumed || window.playError"));
+  assert.equal(await page.evaluate("window.playError || (!media.paused && window.resumed)"), true);
   if (skip) {
-    await until("active sponsor chapter skipped to the next chapter", () => page.evaluate(
-      "window.seekEvents.some(time => Math.abs(time - 12) < 0.25) && media.currentTime > 12.1"));
+    try {
+      await until("active sponsor chapter skipped to the next chapter", () => page.evaluate(
+        "window.seekEvents.some(time => Math.abs(time - 12) < 0.25) && media.currentTime > 12.1"));
+    } catch (error) {
+      const state = await page.evaluate(`({
+        host: location.hostname, paused: media.paused, seeking: media.seeking, time: media.currentTime,
+        ready: media.readyState, seeks: window.seekEvents.slice(-6),
+        chapter: [...media.textTracks].find(t => t.kind === "chapters")?.activeCues?.[0]?.startTime
+      })`);
+      throw new Error(error.message + " " + JSON.stringify(state), {cause: error});
+    }
     await page.evaluate("media.currentTime = 5");
     await until("manual replay advances", () => page.evaluate("media.currentTime > 5.3"));
     assert.ok(await page.evaluate("media.currentTime < 7"), "the viewer can intentionally revisit the same chapter");
