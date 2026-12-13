@@ -507,9 +507,16 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     def badge():
         return browser.promise("browser.action.getBadgeText({tabId:arguments[0]})", tab_id)
 
+    def wait_for_guard():
+        browser.wait("location.href === " + json.dumps(source) + " && document.readyState === 'complete' && "
+                     "document.querySelector('#guard-probe') && "
+                     "getComputedStyle(document.querySelector('#guard-probe')).display === 'none'",
+                     "active protection on the current fixture document")
+
     assert badge() == ""
     browser.set_options({"blockUnsafePasswords": False})
     browser.navigate(source)
+    wait_for_guard()
     # With password-root discovery off, the first trusted click must find the closed root itself.
     link = browser.script("""
       const host = document.createElement('div');
@@ -532,6 +539,11 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
 
     browser.set_options({"blockUnsafePasswords": True})
     browser.navigate(source)
+    wait_for_guard()
+    # The page-world relay installs independently of the content settings.
+    # Synchronize only on this local fixture, before creating the first root.
+    browser.wait("Element.prototype[Symbol.for('NETwarden.formRoots')]?.wrapped === Element.prototype.attachShadow",
+                 "closed-root notification relay on the password fixture")
     # requestSubmit fires inside the closed root. The fixture cancels both submissions before navigation.
     results = browser.script("""
       const host = document.createElement('section');
@@ -555,6 +567,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
 
     browser.navigate(source)
     assert fetch(CONTROL, "/fetch") and not fetch(BLOCKED, "/fetch")
+    wait_for_guard()
     assert seen[CONTROL, "/fetch"] == 1 and seen[BLOCKED, "/fetch"] == 0
     for host in (BLOCKED, CONTROL):
         browser.script("""
@@ -582,11 +595,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     print("Verified native HTTP, responsive image, beacon, WebSocket, form, base URI and click protections", flush=True)
 
     def click_warning_link():
-        # Wait for the current document and its content script settings before each single click.
-        browser.wait("location.href === " + json.dumps(source) + " && document.readyState === 'complete' && "
-                     "document.querySelector('#guard-probe') && "
-                     "getComputedStyle(document.querySelector('#guard-probe')).display === 'none'",
-                     "active page guard on the warning fixture")
+        wait_for_guard()
         browser.click("#misleading")
 
     options()
@@ -637,6 +646,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         session = browser.promise("browser.declarativeNetRequest.getSessionRules().then(rules => rules.map(r => r.id))")
         assert 1 in session
         browser.navigate(source)
+        wait_for_guard()
         browser.click(selector)
         browser.wait("document.querySelector('[data-netwarden-notice=blocked]')", mode + " click guard")
         assert browser.script("return location.href") == source
