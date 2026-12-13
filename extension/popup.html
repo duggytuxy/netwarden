@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="ui.css">
   <script defer src="locale-data.js"></script>
   <script defer src="locales/interface.js"></script>
+  <script defer src="locales/warning.js"></script>
   <script defer src="i18n.js"></script>
   <script defer src="ui.js"></script>
   <script defer src="threats.js"></script>
@@ -29,27 +30,58 @@
     </button>
   </header>
   <main>
-    <section class="status-card" id="status-card" aria-labelledby="status-title">
-      <div class="status-copy" role="status">
-        <div class="status-label"><span class="status-dot"></span><span id="scope" dir="ltr"></span></div>
-        <h1 id="status-title" data-i18n="loading">Loading…</h1>
-        <p id="status-description"></p>
+    <div id="controls">
+      <section class="status-card" id="status-card" aria-labelledby="status-title">
+        <div class="status-copy" role="status">
+          <div class="status-label"><span class="status-dot"></span><span id="scope" dir="ltr"></span></div>
+          <h1 id="status-title" data-i18n="loading">Loading…</h1>
+          <p id="status-description"></p>
+        </div>
+        <img class="status-mascot" src="icons/warden.svg" width="88" height="88" alt="">
+      </section>
+      <h2 id="level-title" data-i18n="levelTitle" hidden>Site protection</h2>
+      <div class="switch-actions" id="primary-actions" role="group" aria-labelledby="level-title">
+        <button type="button" id="disable" class="button" disabled data-i18n="disable">Disable</button>
+        <button type="button" id="essential" class="button" data-i18n="essential" hidden disabled>Essential</button>
+        <button type="button" id="enable" class="button" disabled data-i18n="enable">Enable</button>
+        <button type="button" id="enhanced" class="button" data-i18n="enhanced" hidden disabled>Enhanced</button>
       </div>
-      <img class="status-mascot" src="icons/warden.svg" width="88" height="88" alt="">
+      <div class="filter-row">
+        <span data-i18n="modeTitle">Filter mode</span>
+        <strong id="active-mode"></strong>
+      </div>
+      <div class="filter-row count-row" id="block-count-row" hidden>
+        <span data-i18n="blockedTab">Blocked in this tab</span>
+        <strong id="block-count"></strong>
+      </div>
+      <button id="diagnose" class="inspect-tab" type="button" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">
+          <path d="M4 20V10m6 10V4m6 16v-7m5 7H2"/>
+        </svg>
+        <span data-i18n="diagnostics">Tab diagnostics</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
+          <path d="m9 6 6 6-6 6"/>
+        </svg>
+      </button>
+      <button id="global-toggle" type="button" class="global-toggle" hidden disabled></button>
+    </div>
+    <section id="report" hidden aria-labelledby="report-title">
+      <button id="back" type="button">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m10 3-5 5 5 5"/>
+        </svg>
+        <span data-i18n="diagnosticBack">Back</span>
+      </button>
+      <h1 id="report-title" tabindex="-1" data-i18n="diagnostics">Tab diagnostics</h1>
+      <p id="report-host" dir="ltr"></p>
+      <p id="exception"></p>
+      <dl id="report-totals"></dl>
+      <h2 id="matched" data-i18n="matchedRules">Matching rules</h2>
+      <ul id="rules"></ul>
+      <p id="sample" data-i18n="partialSample" hidden>Partial count</p>
+      <p class="report-note" data-i18n="diagnosticScope"></p>
     </section>
-    <div class="switch-actions" id="primary-actions">
-      <button type="button" id="enable" class="button" disabled data-i18n="enable">Enable</button>
-      <button type="button" id="disable" class="button" disabled data-i18n="disable">Disable</button>
-    </div>
-    <div class="filter-row">
-      <span data-i18n="modeTitle">Filter mode</span>
-      <strong id="active-mode"></strong>
-    </div>
-    <div class="filter-row count-row" id="block-count-row" hidden>
-      <span data-i18n="blockedTab">Blocked in this tab</span>
-      <strong id="block-count"></strong>
-    </div>
-    <button id="global-toggle" type="button" class="global-toggle" hidden disabled></button>
     <p id="feedback" class="feedback" role="alert"></p>
   </main>
 </body>

@@ -2,25 +2,52 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.1 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.2 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
+On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear and select **External links**. The controls opened in a separate tab apply globally.
+
+### Automatic saving
+
+NETwarden 0.2.2 saves your filter mode, switches, language and theme as soon as you change them in **Firewall settings**. For domain lists, paused sites and script profiles, finish editing and leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Pausing while typing leaves your existing rules in place. If a line is invalid, correct it before relying on the change. Wait for confirmation before closing settings or reloading a page.
+
+Selecting a category switch still starts or stops its subscription immediately. To import a list, inspect script sources, clear the automatic blocklist, export or restore a backup, or download a report, use the corresponding button.
+
+### Choose a site level
+
+Turn protection on and open the toolbar on an ordinary HTTP or HTTPS page. Check the hostname above the status. Save any unfinished work before selecting a level. The active web tab reloads after a change.
+
+| Level | When to use it | Scope |
+| --- | --- | --- |
+| **Pause** | Temporarily allow a site that needs blocked resources. Manual domain blocks still apply. | This hostname and its subdomains, until you resume. |
+| **Essential** | A page has a broken layout or player. Keep your network and link rules while disabling ad hiding and player adjustments. | Exact hostname, including its embedded documents. |
+| **Balanced** | Everyday use. Apply the existing ad and tracker rules and standard visual filters you enabled. | Default when protection is on. Removes an explicit level for this hostname. |
+| **Enhanced** | Empty ad spaces remain. Apply additional selectors for marked advertising frames and empty containers with several matching signals. | Exact hostname. A reused empty container with new content stops matching the empty-slot rule. |
+
+A level does not turn on a disabled global protection or change **Blocklist only**, **External links** or **All links**. The domain allowlist and manual blocks keep their existing priority. Essential and Enhanced share a limit of 256 saved hostnames. Choose Balanced to free a slot. Private tabs cannot change site levels. An upgrade leaves existing settings and pauses intact.
+
+### Tab diagnostics
+
+In a regular web tab, open **Tab diagnostics**. The main page is sampled only when you open this view. The placement count is an estimate. A site can also hide its own elements. Nested frames are excluded. The enhanced count is part of the total. **Partial count** indicates that an observation or sampling limit was reached.
+
+On Chromium, the breakdown shows recent network errors consistent with active rules. A single rule may cover ads and trackers. For imported rules, recognized public sources can be named. Custom addresses and filenames are omitted. These are observations in this tab, not a complete log or proof that a destination is malicious. Navigation, filtering changes, a list replacement or a background restart can reset the breakdown. The [toolbar badge](#toolbar-badge) has a different lifetime and also counts blocked interactions.
+
+On Firefox, the panel explains why network figures are unavailable. Firefox can report the same error for a blocked request and a cancellation. The main panel shows blocked interactions. The site level and placement count remain available on desktop and Android.
 
 ### Pause one site
 
-With protection on, open NETwarden on an HTTP or HTTPS page in a regular window. Check the hostname above the status and select **Disable**. NETwarden remembers the hostname and its subdomains across visits. For example, pausing `news.example.com` leaves `shop.example.com` protected. Manual blocks still apply. **Enable** removes the matching pause. If a parent domain is involved, the popup shows the wider scope before you resume.
+With protection on, open NETwarden on an HTTP or HTTPS page in a regular window. Check the hostname above the status and select **Pause**. NETwarden remembers the hostname and its subdomains across visits. For example, pausing `news.example.com` leaves `shop.example.com` protected. Manual blocks still apply. Choosing any active level removes the matching pause. If a parent domain is involved, the popup shows the wider scope before you resume.
 
 NETwarden reloads the selected web page after saving. Save unfinished work first. Other tabs stay in place. Reload other open pages on the same site to apply all changes there. **Turn off everywhere** stops protection globally and keeps your settings, including site pauses.
 
-Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
+Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.1 interface with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.2 toolbar popup with site protection controls](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
 ### Protection dashboard
 
-In NETwarden 0.2.1, save your settings in a regular window and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard).
+In a regular window, wait for any pending changes to finish saving and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard).
 
 | Indicator | Calculation and source | What to check |
 | --- | --- | --- |
@@ -44,7 +71,7 @@ See the [control mapping and pilot protocol](web-filter-pilot.md#audit-mapping).
 
 ### Language and appearance
 
-**Browser language** uses the first supported language from the browser's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
+**Browser language** uses the first supported language from the browser's interface language, preferred languages and default browser language, in that order. Regional variants use their base language, so Belgian Dutch selects Dutch and Brazilian Portuguese selects the Portuguese interface. English is the fallback. Choose a language explicitly under **Preferences** to override automatic selection. You can change the language and theme without reopening settings. The popup, settings and in-page notices follow the system theme by default, with **Light** and **Dark** overrides. [Supported interface languages by version](../README.md#interface-languages)
 
 ## Desktop Firefox
 
@@ -58,13 +85,13 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.2.1 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.2 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
 3. On a fresh installation, tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
 
-Check the hostname in the popup before using the [site controls](#pause-one-site). The site buttons apply to the displayed hostname and its subdomains. **Turn off everywhere** affects all sites.
+Check the hostname in the popup before using the [site controls](#pause-one-site). Pause also affects subdomains. Essential and Enhanced apply to the exact hostname. **Turn off everywhere** affects all sites.
 
 Tap the gear to open **Firewall settings**. Use the Android file picker to import a local list or restore a saved `.netwarden` file. Local lists are saved copies. Select the file again to import an updated copy.
 
@@ -74,7 +101,7 @@ A misleading link tapped in the same tab can show [Navigation blocked](#navigati
 
 ## Choose what to block
 
-Open **Firewall settings → Filter mode**. The modes are listed from least to most restrictive, each with an example in all eight interface languages. Choose one mode and select **Save changes**.
+Open **Firewall settings → Filter mode**. The modes are listed from least to most restrictive, each with an example in all eight interface languages. Choose a mode to apply it automatically.
 
 | Filter mode | When to use it | What happens when you follow a link |
 | --- | --- | --- |
@@ -83,6 +110,28 @@ Open **Firewall settings → Filter mode**. The modes are listed from least to m
 | **All links** | Read an article without accidentally following a link, even to another page on the same site. | Blocks external and same-origin links, including links to a section of the current page. |
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Use hostnames without a scheme, port, path or wildcard.
+
+## Advertising requests and page layout
+
+NETwarden 0.2.2 adds 24 dedicated hosts to the packaged network rule. Nine handle analytics or conversion reporting, seven accept advertising bids and eight match advertising identifiers across services. These rules cover HTTP and HTTPS subresources, including supported pixels, scripts, beacons and frames. They leave the address bar and the parent domains of those services outside this rule. Use **Automatic blocklist** to investigate observed blocks. **Test a destination** checks direct visits, so it cannot reproduce an embedded request.
+
+Blocking a request before transmission also prevents that response from setting a cookie. NETwarden does not inspect cookie values, erase existing cookies or make a consent choice. Browser privacy settings still apply. The rules do not cover every tracking method or server-to-server exchange.
+
+**Hide ad spaces** recognizes specific combinations of provider attributes, frame addresses and surrounding markup, including slots inserted by page scripts after scrolling. A class such as `banner` or `sticky` is insufficient on its own. If a reader or consent control appears in a shared reservation, the layout can change back automatically. To isolate a display issue, disable **Hide ad spaces** while keeping **Block ad and tracker requests** on.
+
+## Reader ads and privacy
+
+On Scribd, **Hide ad spaces** removes identified bottom and sidebar ads and marked promotional cards inserted between pages. It also hides a specific promotional ad blocker notice on supported video pages. The filter leaves reader controls, access requirements and cookie choices in place. To see the original layout again, pause protection for the site or turn off **Hide ad spaces**.
+
+**Block ad and tracker requests** separately filters requests to the dedicated Scribd measurement host and a recognized ad measurement script path. It does not delete cookies, select consent options or block all analytics.
+
+## Test a destination
+
+In a regular window, open **Firewall settings → Test a destination**. Enter a domain such as `shop.example` or an HTTP or HTTPS address without a username or password. Select **Test locally**. NETwarden treats a bare domain as an HTTPS address. To check a rule for a particular path or protocol, enter the full address.
+
+The result shows how your saved rules would handle a direct visit. Check the reason, including any manual exception or site pause. If several rules match, the panel may show only the first matches. A site with no matching block can still be unsafe.
+
+This test uses the address you enter, independently of your current tab. It does not simulate clicking a link, apply **External links** or **All links**, or follow redirects. NETwarden does not visit the site, send the address to a provider, read browsing history or add the test to a report. [Privacy details](../PRIVACY.md#destination-tests)
 
 ## Navigation warnings
 
@@ -94,7 +143,7 @@ Enter one hostname per line under **Allowed domains** or **Blocked domains**, up
 
 ## Additional protections
 
-**Additional protections** has nine on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it. Choose **Save changes** to apply your settings.
+**Additional protections** has nine on/off switches. Click a switch or its label, or use Tab to focus it and Space to toggle it.
 
 The following three protections are on by default and take effect when the firewall is enabled.
 
@@ -110,7 +159,7 @@ The following six protections are off by default.
 
 ### Optional domain, form and script protections
 
-NETwarden 0.1.21 adds three independent settings. They start off on both new and existing installations. Save changes and reload open pages.
+NETwarden 0.1.21 introduced three independent settings. They default to off. Wait for confirmation and reload open pages.
 
 - **Block domain imitations** checks user interactions with links and forms against built-in names and up to 32 additional DNS names, one per line. A protected name embedded before a different domain or a recognized internationalized lookalike can stop the action. Selected spelling changes and mismatched plain link labels naming a protected domain trigger advice. This check covers selected character substitutions and ordinary user interactions. It cannot verify every spelling, redirect, typed address or scripted navigation. An allowed destination can bypass the extra check.
 - **Check password destinations** remembers the form origin and existing submit button overrides when a password field first receives focus. It checks the protocol, hostname and effective port on ordinary form submission. An unchanged origin can use a different path. NETwarden remembers overrides for the first 128 controls in the browser's form collection. Image submitters, later controls and newly added buttons fall back to the original form destination. A legitimate alternate recipient on those buttons may be blocked. Explicitly allowed destinations are exempt. A legitimate sign-in flow that changes providers after focus may need review. Direct JavaScript requests, submissions without a focus event and some late form changes can escape this check. Keep the separate unsafe password protection enabled to cover insecure transport.
@@ -124,7 +173,7 @@ For other protections, if a legitimate widget stops loading, check the hostname 
 
 Enable the firewall and turn on **Hide ad spaces** to collapse recognized sponsored slots at the top and bottom of the right column. Version 0.1.12 also recognizes an ad frame labeled in French or identified by the ad feedback controls beside it. The frame and the space reserved for it collapse even when LinkedIn replaces them as you switch profiles. This works alongside the existing Spotlight and Work With Us filters. Profile links, suggestions between the slots and ordinary embedded previews stay visible.
 
-Cosmetic exceptions apply to each document’s own site. To restore an embedded player’s original layout, allow its hostname as well as the publisher when they differ. To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains** and save. To turn off cosmetic filtering across sites, turn off **Hide ad spaces** and save. An embedded ad without a recognizable marker on the profile page can still leave a gap.
+Cosmetic exceptions apply to each document’s own site. To restore an embedded player’s original layout, allow its hostname as well as the publisher when they differ. To restore the layout on LinkedIn, add `www.linkedin.com` to **Allowed domains**. To turn off cosmetic filtering across sites, turn off **Hide ad spaces**. An embedded ad without a recognizable marker on the profile page can still leave a gap.
 
 ## YouTube
 
@@ -179,7 +228,7 @@ An import accepts up to 32 MiB and one million entries, subject to Chromium's ru
 
 ### Block by category
 
-In a regular window, open **Settings → Block by category**. NETwarden 0.2.1 offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
+In a regular window, open **Settings → Block by category**. NETwarden 0.2.2 offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
 
 | Group in settings | Categories |
 | --- | --- |
@@ -211,6 +260,8 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
+Updating from 0.2.1 to 0.2.2 keeps your protection state, filter mode, site pauses, rules and subscriptions. Sites without a pause use [Balanced](#choose-a-site-level) when protection is on. The update adds no browser permissions.
+
 Updating from 0.2.0 to 0.2.1 keeps your mode, protection state, site pauses, manual rules and imported lists. A previously subscribed URL that now matches a new category stays under **Imported filter lists**. On Firefox, check the [custom subscription permission](#desktop-firefox) if updates are unavailable.
 
 NETwarden 0.2.0 uses the existing 0.1.21 settings and backup formats. An update from 0.1.21 retains the global state, mode, site pauses, domain rules and imported lists. It does not subscribe to new categories. A matching existing HTTPS subscription stays under Imported filter lists. The PDF and JSON reports are separate from configuration backups.
@@ -229,9 +280,11 @@ For a signed update, download the new CRX, change the file path and version in t
 
 The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, saved site pauses, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
-In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. In 0.2.1, Firefox prompts again if the current profile manages the address through one of the 15 new [category switches](#block-by-category). An existing manual subscription to the same address keeps its permission requirements. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
+In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. Since 0.2.1, Firefox prompts again if the current profile manages the address through one of the 15 [category switches](#block-by-category) added in that release. An existing manual subscription to the same address keeps its permission requirements. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
 
-A backup containing the new settings or profiles uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. A backup with no pauses still uses the earliest compatible format. Restoring a backup in formats 1 through 4 clears any saved pauses.
+A backup containing an Essential or Enhanced site choice uses format 7 and requires 0.2.2 or later. Restoring formats 1 through 6 clears these choices. Switching the last override to Balanced restores the earliest compatible export format.
+
+A backup containing domain or script profiles without a site level override uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. Restoring a backup in formats 1 through 4 clears any saved pauses.
 
 Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 

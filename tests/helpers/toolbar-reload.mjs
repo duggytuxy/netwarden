@@ -38,7 +38,7 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
       "performance.getEntriesByType('navigation')[0]?.type === 'reload'"));
   }
 
-  async function toggle(tab, control, enabled, pausedSites = []) {
+  async function toggle(tab, control, enabled, pausedSites = [], level, expectedHidden) {
     await tab.call("Page.bringToFront");
     const existing = new Set((await targets()).map(target => target.targetId));
     await driver.evaluate("chrome.action.openPopup()");
@@ -48,11 +48,31 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
     try {
       await until("toolbar control ready " + control, () => panel.evaluate(
         "!!document.querySelector(" + JSON.stringify(control + ":enabled") + ")?.getClientRects().length"));
+      await until("full-width toolbar popup without horizontal scrolling", () => panel.evaluate(
+        "document.documentElement.clientWidth >= 350 && document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
       if (tab === tabs[2]) assert.ok(await panel.evaluate("document.getElementById('primary-actions').hidden"));
+      if (level) {
+        assert.equal(await panel.evaluate("document.querySelectorAll('.site-levels .button').length"), 4);
+        await panel.click("#diagnose");
+        await until("diagnostic in the active toolbar", () => panel.evaluate(
+          "!document.querySelector('#report').hidden && document.querySelectorAll('#report-totals dd').length >= 3"));
+        assert.ok(await panel.evaluate("document.activeElement.id === 'report-title' && !document.querySelector('#back').matches(':focus')"));
+        await panel.call("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8});
+        await panel.call("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8});
+        assert.ok(await panel.evaluate("document.querySelector('#back').matches(':focus-visible') && getComputedStyle(document.querySelector('#back')).outlineStyle !== 'none'"));
+        const stats = await panel.evaluate("Array.from(document.querySelectorAll('#report-totals dd'), e => e.textContent)");
+        assert.ok(Number(stats[1]) >= 1, "observed tracker");
+        assert.equal(Number(stats[2]), expectedHidden);
+        assert.ok(await panel.evaluate("document.querySelector('#rules li')?.textContent.includes('50')"));
+        await panel.click("#back");
+        await until("level control restored", () => panel.evaluate("!document.querySelector('#controls').hidden && document.activeElement.id === 'diagnose'"));
+      }
       await panel.click(control);
       await until("toolbar saved protection state for " + control, async () => {
         const {settings} = await driver.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
-        return settings.enabled === enabled && JSON.stringify(settings.pausedSites) === JSON.stringify(pausedSites);
+        const wanted = !level || level === "balanced" ? [] : ["first-load.example " + level];
+        return settings.enabled === enabled && JSON.stringify(settings.pausedSites) === JSON.stringify(pausedSites) &&
+          (!level || JSON.stringify(settings.siteLevels || []) === JSON.stringify(wanted));
       });
     } finally {
       if ((await targets()).some(target => target.targetId === entry.targetId)) {
@@ -118,10 +138,13 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
       change("pausedSites", "stale.example");
       change("blocklist", "draft.example");`);
       await set({pausedSites: ["first-load.example", "new.example"]});
-      await options.click("#save");
+      await options.evaluate("document.getElementById('pausedSites').dispatchEvent(new Event('change', {bubbles:true}))");
       await until("fresh pauses and unsaved blocklist after a conflicting edit", () => options.evaluate(
         "document.querySelector('#pausedSites').value.split('\\n').includes('new.example') && " +
-        "document.querySelector('#blocklist').value === 'draft.example' && !document.querySelector('#save').disabled"));
+        "document.querySelector('#blocklist').value === 'draft.example' && document.querySelector('#save-status').dataset.state === 'error'"));
+      const updated = await driver.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
+      assert.deepEqual(updated.settings.pausedSites, ["first-load.example", "new.example"]);
+      assert.ok(!updated.settings.blocklist.includes("draft.example"));
       await set({pausedSites: ["first-load.example"], allowlist: ["first-load.example"]});
     } finally {
       await options.close();
@@ -141,6 +164,17 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
     await checkTracker(false, false);
     const {settings} = await driver.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
     assert.deepEqual(settings.allowlist, ["first-load.example"]);
+    await set({allowlist: [], cosmeticFiltering: true});
+    for (const [choice, level, before] of [["#essential", "essential", 1], ["#enhanced", "enhanced", 0], ["#enable", "balanced", 2]]) {
+      const prior = await documents();
+      await tabs[0].evaluate('document.body.innerHTML = \'<div data-ad-unit-id="rail" data-ad-size="300x250" style="min-height:250px"></div><ins class="adsbygoogle"></ins>\'');
+      await until("site level applied", () => tabs[0].evaluate(
+        "Array.from(document.querySelectorAll('div,ins')).filter(e => getComputedStyle(e).display === 'none').length === " + before));
+      await checkTracker(false, false);
+      await toggle(tabs[0], choice, true, [], level, before);
+      await reloaded(tabs[0], prior[0]);
+      assert.deepEqual((await documents()).slice(1), prior.slice(1));
+    }
   } finally {
     for (const tab of tabs) await tab.close();
     server.closeAllConnections();

@@ -12,7 +12,13 @@
   const actions = document.getElementById("primary-actions");
   const scope = document.getElementById("scope");
   const policy = NetwardenPolicy;
-  let target, current, pause;
+  const levels = {pause: disable, essential: document.getElementById("essential"),
+    balanced: enable, enhanced: document.getElementById("enhanced")};
+  const diagnose = document.getElementById("diagnose");
+  const controls = document.getElementById("controls");
+  const report = document.getElementById("report");
+  const back = document.getElementById("back");
+  let target, current, pause, level;
   let version = 0;
   const modeNames = { external: "modeExternal", all: "modeAll", listed: "modeListed" };
   let language = "auto";
@@ -27,14 +33,24 @@
     const site = settings.enabled && target;
     pause = site && policy.pausedSite(settings, site.host);
     const active = settings.enabled && !pause;
-    const blocked = site && policy.evaluate(settings, site.url, site.url).reason === "blocklist";
+    const reason = site && policy.evaluate(settings, site.url, site.url).reason;
+    const blocked = reason === "blocklist";
+    level = site && policy.filterLevel(settings, site.host);
+    report.hidden = true;
+    controls.hidden = false;
     const locked = site && (site.incognito || blocked);
     scope.textContent = site ? site.host : translate("globalScope");
     scope.title = scope.textContent;
     card.dataset.enabled = String(active);
     heading.textContent = translate(pause ? "sitePauseTitle" : active ? "statusOn" : "statusOff");
     let help = active ? "activeDescription" : "inactiveDescription";
-    if (site) help = site.incognito ? "sitePrivate" : blocked ? "siteBlocked" : pause ? "sitePaused" : "siteActive";
+    if (site) {
+      help = site.incognito ? "sitePrivate" : blocked ? "siteBlocked" : pause ? "sitePaused" :
+        reason === "allowlist" ? "previewAllowed" :
+        !settings.blockResources || (!settings.cosmeticFiltering && level !== "essential") ? "limitedSettings" : level + "Help";
+    }
+    document.getElementById("exception").textContent = ["previewAllowed", "sitePaused", "siteBlocked", "limitedSettings"].includes(help) ?
+      translate(help) : "";
     description.textContent = pause && pause !== site.host && !locked ?
       NetwardenI18n.t(language, "siteResumeParent", {host: pause}) : translate(help);
     // A real toolbar panel has only an explicitly global command when
@@ -45,14 +61,27 @@
     globalToggle.textContent = translate(settings.enabled ? "globalDisable" : "globalEnable");
     actions.hidden = !standalone && !site;
     document.getElementById("active-mode").textContent = translate(modeNames[settings.mode]);
-    enable.disabled = busy || locked || active;
-    disable.disabled = busy || locked || !active;
-    enable.setAttribute("aria-pressed", String(active));
-    disable.setAttribute("aria-pressed", String(!active));
+    actions.classList.toggle("site-levels", Boolean(site));
+    document.getElementById("level-title").hidden = !site;
+    diagnose.hidden = !site || site.incognito;
+    if (globalThis.NetwardenFirefox) {
+      document.querySelector("#block-count-row span").textContent = translate("blockedInteractions");
+    }
+    diagnose.disabled = busy;
+    levels.essential.hidden = levels.enhanced.hidden = !site;
+    for (const [name, button] of Object.entries(levels)) {
+      const selected = site ? name === (pause ? "pause" : level) : button === (active ? enable : disable);
+      if (site) {
+        button.textContent = translate(name);
+        button.title = translate(name === "pause" ? "sitePaused" : name + "Help");
+      } else button.removeAttribute("title");
+      button.disabled = busy || locked || selected;
+      button.setAttribute("aria-pressed", String(selected));
+    }
   }
 
   function showError(error) {
-    const known = ["siteChanged", "sitePrivate", "siteBlocked", "siteFull", "ruleLimit"];
+    const known = ["siteChanged", "sitePrivate", "siteBlocked", "siteFull", "levelFull", "ruleLimit", "unsupportedRule"];
     feedback.textContent = NetwardenI18n.t(language, known.includes(error?.message) ? error.message : "updateError");
   }
 
@@ -66,17 +95,18 @@
     return {tabId: tab.id, windowId: tab.windowId, url: tab.url, host, incognito: tab.incognito !== false};
   }
 
-  async function setEnabled(enabled, global = false) {
+  async function setEnabled(enabled, choice) {
     if (busy || !current) return;
-    const site = !global && target;
-    if (!global && target !== null && (!site || !current.enabled)) return;
+    const site = choice && target;
+    if (choice && target !== null && (!site || !current.enabled)) return;
     busy = true;
     version++;
-    enable.disabled = disable.disabled = globalToggle.disabled = true;
+    for (const button of Object.values(levels)) button.disabled = true;
+    globalToggle.disabled = diagnose.disabled = true;
     feedback.textContent = "";
     try {
       const next = await ui.send(site ?
-        {type: "setSiteProtection", enabled, target, expectedPause: pause || null} :
+        {type: "setSiteLevel", level: choice, target, expectedLevel: level, expectedPause: pause || null} :
         {type: "setPopupProtection", enabled, target});
       busy = false;
       display(next);
@@ -87,6 +117,42 @@
     }
   }
 
+  function displayReport({rows, cosmetic, network, limited}) {
+    const translate = key => NetwardenI18n.t(language, key);
+    const reasons = {ad: "reasonAds", tracker: "reasonTrackers", deceptive: "reasonDeceptive",
+      imported: "reasonFilterList", other: "reasonOther"};
+    const totals = document.getElementById("report-totals");
+    const rules = document.getElementById("rules");
+    document.getElementById("report-host").textContent = target.host;
+    document.getElementById("sample").hidden = !limited && !cosmetic?.limited;
+    document.querySelector(".report-note").textContent = translate(network ? "diagnosticScope" : "diagnosticFirefox");
+    totals.replaceChildren();
+    rules.replaceChildren();
+    function metric(key, count) {
+      const label = document.createElement("dt");
+      label.textContent = translate(key);
+      const value = document.createElement("dd");
+      value.textContent = String(count);
+      totals.append(label, value);
+    }
+    for (const [kind, label] of Object.entries(reasons)) {
+      const count = rows.reduce((sum, row) => sum + (row.kind === kind ? row.count : 0), 0);
+      if (network && (count || kind === "ad" || kind === "tracker")) metric(label, count);
+    }
+    metric("hiddenSlots", cosmetic?.hidden ?? translate("unavailable"));
+    if (cosmetic?.enhanced) metric("ofWhichEnhanced", cosmetic.enhanced);
+    document.getElementById("matched").hidden = !rows.length;
+    for (const row of rows.sort((a, b) => b.count - a.count)) {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = NetwardenI18n.t(language, "warningRule", {id: row.id}) + " · " + (row.source || translate(reasons[row.kind]));
+      const value = document.createElement("strong");
+      value.textContent = "× " + row.count;
+      item.append(label, value);
+      rules.append(item);
+    }
+  }
+
   async function refresh() {
     const stamp = ++version;
     try {
@@ -94,20 +160,44 @@
       if (stamp !== version) return;
       target = tab;
       display(settings);
-    } catch {
+    } catch (error) {
       if (stamp !== version) return;
       current = undefined;
       globalToggle.disabled = true;
       heading.textContent = NetwardenI18n.t(language, "unavailable");
-      description.textContent = NetwardenI18n.t(language, "loadError");
-      enable.disabled = disable.disabled = true;
+      description.textContent = NetwardenI18n.t(language, error.message === "unsupportedRule" ? "unsupportedRule" : "loadError");
+      for (const button of Object.values(levels)) button.disabled = true;
+      diagnose.disabled = true;
     }
   }
 
   ui.localize(language);
-  globalToggle.addEventListener("click", () => setEnabled(!current?.enabled, true));
-  enable.addEventListener("click", () => setEnabled(true));
-  disable.addEventListener("click", () => setEnabled(false));
+  globalToggle.addEventListener("click", () => setEnabled(!current?.enabled));
+  for (const [name, button] of Object.entries(levels)) {
+    button.addEventListener("click", () => setEnabled(name !== "pause", name));
+  }
+  diagnose.addEventListener("click", async () => {
+    if (busy || !target || !current || target.incognito) return;
+    const stamp = version;
+    diagnose.disabled = true;
+    feedback.textContent = "";
+    try {
+      const result = await chrome.runtime.sendMessage({type: "getSiteDiagnostics", target});
+      if (stamp !== version) return;
+      if (!result?.ok) throw new Error("siteChanged");
+      displayReport(result);
+      controls.hidden = true;
+      report.hidden = false;
+      document.getElementById("report-title").focus();
+    } catch (error) {
+      if (stamp === version) showError(error);
+    } finally { if (stamp === version) diagnose.disabled = false; }
+  });
+  back.addEventListener("click", () => {
+    controls.hidden = false;
+    report.hidden = true;
+    diagnose.focus();
+  });
   document.getElementById("open-settings").addEventListener("click", async () => {
     try {
       await chrome.runtime.openOptionsPage();

@@ -1,15 +1,34 @@
 (() => {
   "use strict";
 
+  // The popup must query the same engine that owns this document's sheet.
+  // Static injection and update recovery can overlap in one isolated world.
+  if (globalThis[Symbol.for("NETwarden.content")]) return;
+
+  // Only an exact ad endpoint or its query is a frame signature. An article
+  // with an ad URL in a parameter, a lookalike hostname or a player must stay.
+  const adFrames = ["securepubads.g.doubleclick.net/gampad/ads", "googleads.g.doubleclick.net/pagead/ads"]
+    .flatMap(path => ["https://", "//"].flatMap(prefix => {
+      const url = prefix + path;
+      return ['iframe[src="' + url + '"]', 'iframe[src^="' + url + '?"]'];
+    }));
+  // A srcdoc document takes precedence over the frame URL.
+  const frameEndpoint = ":is(" + adFrames.join(", ") + "):not([srcdoc])";
+  const adFrame = 'iframe:is([id^="google_ads_iframe_"], [name^="google_ads_iframe_"], [id^="aswift_"]):not([srcdoc])';
+  const providerSlots = [
+    'ins[data-ad-client^="ca-pub-"][data-ad-status="unfilled"]',
+    "ins[data-revive-zoneid][data-revive-id]", 'div[id^="yandex_rtb_R-A-"]',
+    'div[data-ea-publisher]:is([data-ea-type="text"], [data-ea-type="image"], [data-ea-type="logo-large-v1"])',
+    'amp-embed[type="adskeeper"][data-widget]:is([data-website], [data-publisher])'
+  ].join(", ");
   // Match explicit ad inventory, including Ezoic's separate marker and space
   // reservation. Either node can arrive first or appear without its sibling.
-  const slots = [
-    "ins.adsbygoogle", 'ins[data-ad-client^="ca-pub-"][data-ad-slot]',
-    "amp-ad", 'amp-embed:is([type="doubleclick"], [type="adsense"])', "div[data-ad-slot]", "div[data-ad-unit]",
+  const inventory = [
+    adFrame, "ins.adsbygoogle", 'ins[data-ad-client^="ca-pub-"][data-ad-slot]',
+    "amp-ad", 'amp-embed:is([type="doubleclick"], [type="adsense"])',
     "div[data-google-query-id]", 'div[id^="div-gpt-ad-"]',
     'div[id^="google_ads_iframe_"][id$="__container__"]',
-    'iframe[id^="google_ads_iframe_"]', 'iframe[name^="google_ads_iframe_"]',
-    'iframe[id^="aswift_"]', ':is(span, div)[data-ez-ph-id]',
+    ':is(span, div)[data-ez-ph-id]',
     ':is(span, div)[id^="ezoic-pub-ad-placeholder-"]',
     ':is(span, div).ezoic-adpicker-ad[data-inserter="adpicker"]'
   ].join(", ");
@@ -22,11 +41,34 @@
     pointer-events: none !important; overflow: clip !important;
     min-width: 0 !important; min-height: 0 !important; width: 0 !important; height: 0 !important;
     padding: 0 !important; border: 0 !important; }`;
+  const slots = inventory + ", " + providerSlots;
   const slot = ":is(" + slots + ")";
-  const adShell = wrappers + ":not([hidden], " + slot + "):not(:empty):not(:has(> :not(" + slots + ", script, style, template)))";
-  // Flatten whitespace-only and ad-only shells. Any direct text stays in flow.
-  const css = slot + ", " + wrappers + ":empty" + collapseSlot + adShell + " { display: contents !important; }";
+  // Reserved space must not take a recycled control or privacy prompt with it.
+  // Keep relational guards outside "slots", which is also used inside :has().
+  const interactive = ':is(button, input, select, textarea, form, video, audio, dialog, article, main, nav, ' +
+    '[contenteditable], [role="alert"], [role="status"], [role="button"], [role="dialog"], [role="alertdialog"], [role="toolbar"], [aria-live])';
+  function preserveContent(link = "a[href]") {
+    return ":not(" + interactive + "):not(:has(" + interactive + ", " + link + ", iframe:not(" + adFrame + ")))";
+  }
+  const noControls = preserveContent();
+  const reserved = ":is(div[data-ad-slot], div[data-ad-unit], aside.ad-slot-container[data-ad-slot])";
+  const guarded = ":is(" + providerSlots + ", " + reserved + ")" + noControls;
+  const neutral = ":not([role], [tabindex], [aria-label], [aria-labelledby], [aria-live], [hidden], [contenteditable])";
+  const shell = ":is(div, span, amp-sticky-ad)" + wrappers + neutral;
+  const adShell = shell + ":not(:empty):not(:has(> :not(" + slots + ", " + reserved + ", script, style, template)))";
+  const placement = "div:is(.ad-placeholder, .ad-placement, .google-auto-placed)" + neutral;
+  // Flatten at most one neutral wrapper around a confirmed placement.
+  // Keep the text, original controls and any sibling link in the page flow.
+  const inner = "div:only-child" + neutral;
+  const singleSlot = ":is(" + placement + ", " + placement + " > " + inner + "):has(> " + slot + ":only-child)";
+  const nested = placement + ":has(> " + inner + " > " + slot + ":only-child)";
+  const flatten = ":is(" + [adShell, singleSlot, nested].join(", ") + "):not(" + slot + ", " + reserved + ")" + noControls;
+  const css = flatten + " { display: contents !important; }" +
+    [frameEndpoint, inventory, shell + ":empty", guarded].join(", ") + collapseSlot;
   let sheet;
+  let activeCss;
+  let enhanced = false;
+  let summaryIndex;
   let stopWatchingFrame;
   let stopWatchingCreatives;
   const videoSite = /(^|\.)you-?porn\.com$/;
@@ -702,7 +744,72 @@
     };
   }
 
+  function readerAds() {
+    // Reader controls and recommendations also use sticky wrappers. Only a
+    // dedicated ad header or a promoted inter-page card identifies a placement.
+    const header = '[data-e2e^="dismissible-ad-header-"]';
+    const controls = ':is(.outer_page, video, audio, form, input, dialog, [role="dialog"], [role="alertdialog"], ' +
+      '[role="toolbar"], [data-e2e="doc-reader-toolbar"], [data-e2e="recommender-list"])';
+    const keepControls = ":not(" + controls + "):not(:has(" + controls +
+      ', :is(button, [role="button"]):not(' + header + ' *)))';
+    const portal = "#document_container .outer_page_container > .between_page_portal_root";
+    const promotion = 'a[data-google-interstitial][data-google-vignette][href*="/oauth/signup"]';
+    const between = portal + keepControls + ":has(" + header + ", " + slot + ", " + promotion + ")";
+    // Do not collapse a sticky wrapper shared with document links or a consent dialog.
+    const adOnly = keepControls + ":not(:has(a[href]:not(" + header + " a), main, nav, article))";
+    // Check the direct child before walking the candidate's descendants.
+    const bottom = 'div[class]:has(> [data-e2e="dismissible-ad-header-scribd_adhesion"])' + adOnly;
+    const rail = "#sidebar > div" + adOnly + ":has(> div:only-child > " + header + ")";
+    const inline = "#sidebar > div > div" + adOnly + ":has(> " + header + ")";
+    return [between, bottom, rail, inline].join(", ") + collapseSlot;
+  }
+
+  function detectionNotice() {
+    // Match the exact pair, and collapse its tooltip only if nothing else is inside.
+    const message = "#adblock_detected_message:first-child";
+    const controls = ':is(form, dialog, [role="dialog"], [role="alertdialog"], input, video, audio, button)';
+    const protectedContent = ":not(" + controls + "):not(:has(" + controls + "))";
+    const notice = (container, path) => container + ":has(> " + path + message + " > .detected-message-header)" +
+      ":has(> " + path + message + " + #adblock_close_button:last-child)" + protectedContent;
+    return [notice("div.warning_block", ""), notice("#adblock_tooltip", "div.warning_block:only-child > ")].join(", ") + collapseSlot;
+  }
+
+  // Publisher reservations use separate labels and empty containers even
+  // when the network request was blocked. Do not select by "sticky" or size.
+  function publisherSlots(host) {
+    switch (host) {
+      case "www.lemonde.fr":
+        return ".ds-ad-slot-ctn:has(> .dfp-slot.ds-ad-slot[data-format])";
+      case "www.lefigaro.fr":
+        return ".fig-ad-content[data-format]:has(> .fig-ad-content__ad-placeholder-content, > [data-figtag])";
+      case "www.7sur7.be":
+        return ".advertising-container-top:has(> div:only-child > .dfp-space > .dfp[data-advert-orig-id])";
+      case "www.clubic.com":
+        return ".ad-container:has(> .ad-content[data-slot]:only-child > [data-optidigital-slot])";
+      case "www.theverge.com":
+        return ".m-ad.m-ad__dynamic_ad_unit[data-concert-ads-name]";
+      case "www.theguardian.com":
+        return ":is(.top-banner-ad-container, .top-fronts-banner-ad-container):has(> aside.ad-slot-container[data-ad-slot]:only-child)";
+      case "www.marmiton.org":
+        return ".adslot__container:has(> .adslot__content[data-ad])";
+      case "www.allocine.fr":
+        return ":is(#dfp-masthead.ad-masthead.ad-item:empty, .main-banner:has(> #dfp-masthead.ad-masthead.ad-item:only-child:empty))";
+      case "global.techradar.com":
+      case "www.techradar.com":
+        return ".widget-ads[data-widget-type]:has(> [data-ads-type])";
+      default:
+        return "";
+    }
+  }
+
   function siteRules(host) {
+    const placement = publisherSlots(host);
+    if (placement) {
+      // The ad vendor adds its own logo link even to an unfilled slot.
+      const keep = host === "www.clubic.com" ? preserveContent("a[href]:not(.optidigital-brand-logo-link)") : noControls;
+      return placement + keep + collapseSlot;
+    }
+    if (host === "scribd.com" || host.endsWith(".scribd.com")) return readerAds();
     switch (videoSite.test(host) ? "youporn.com" : host) {
       case "dailymotion.com":
       case "www.dailymotion.com":
@@ -768,12 +875,79 @@
     }
   }
 
+  // Let the browser track changes to the attributes and children. No DOM scan,
+  // persistent element references or observer is needed to maintain these rules.
+  function enhancedRules() {
+    const identity = ":is([data-ad-unit-id], [data-adunit], [data-adunit-path], [data-ad-slot-id], [data-gpt-slot], [data-ad-position])";
+    const format = ":is([data-ad-size], [data-ad-sizes], [data-ad-format], [data-ad-width][data-ad-height])";
+    const container = ":is(.ad-banner, .ad-unit, .ad-slot-wrapper, .ad-placement, .ad-placeholder, .ad-leaderboard, .ad-space)";
+    // A name alone is ambiguous. Even two signals only identify empty space.
+    // Text, a new control or a replacement player stops this match immediately.
+    const blank = "div" + neutral + identity + ":is(" + format + ", " + container + "):empty";
+    const responsive = 'ins[data-ad-client^="ca-pub-"][data-ad-format]' + neutral + ":empty";
+    const frames = 'iframe:not([srcdoc]):is([src^="https://securepubads.g.doubleclick.net/gampad/ad?"], ' +
+      '[src^="//securepubads.g.doubleclick.net/gampad/ad?"], [src^="https://securepubads.g.doubleclick.net/gampad/adx?"], ' +
+      '[src^="//securepubads.g.doubleclick.net/gampad/adx?"], [data-google-container-id]' +
+      ':is([title="3rd party ad content" i], [aria-label="Advertisement" i]):is(:not([src]), [src=""], [src="about:blank" i]))';
+    // Only flatten a neutral shell while its sole child is confirmed inventory.
+    // Direct text stays in flow and a sibling control restores the original box.
+    const frame = ":is(" + [frames, frameEndpoint, adFrame].join(", ") + ")";
+    const holder = "div" + neutral + ":is(" + [container, wrappers, reserved, identity].join(", ") + ")";
+    const compact = holder + ":has(> " + frame + ":only-child)";
+    return compact + " { display: contents !important; }" + [blank, responsive, frames].join(", ") + collapseSlot;
+  }
+
+  // Index only the hide rules in our own packaged CSS, including this site's
+  // selectors. A page may edit an adopted sheet, so never parse its CSSOM.
+  function hiddenSelectors(source) {
+    const selectors = [];
+    for (const rule of source.split("}")) {
+      const start = rule.indexOf("{ display: none !important;");
+      if (start > 0) selectors.push(rule.slice(0, start).trim());
+    }
+    return selectors.join(", ");
+  }
+
+  function summary() {
+    const result = {hidden: 0, enhanced: 0, limited: false};
+    if (!sheet || !document.body || !document.adoptedStyleSheets.includes(sheet)) return result;
+    // This bounded, one-off sample never materializes a page-wide node list.
+    // Skip nested placements, boxes hidden by the page and layout-only shells.
+    const deadline = performance.now() + 10;
+    summaryIndex ??= {balanced: hiddenSelectors(activeCss), extra: enhanced && hiddenSelectors(enhancedRules())};
+    const cursor = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    // A named control can shadow methods on its form. Call the isolated DOM
+    // prototypes directly rather than looking them up on page-supplied nodes.
+    const {matches, closest} = Element.prototype;
+    let visited = 0, candidates = 0, previous;
+    for (let node = cursor.nextNode(); node; node = cursor.nextNode()) {
+      if (++visited > 4096 || result.hidden >= 100 || (visited % 16 === 0 && performance.now() >= deadline)) {
+        result.limited = true;
+        break;
+      }
+      if (previous && Node.prototype.contains.call(previous, node)) continue;
+      const extra = !matches.call(node, summaryIndex.balanced);
+      if (extra && (!summaryIndex.extra || !matches.call(node, summaryIndex.extra))) continue;
+      if (++candidates > 160 || performance.now() >= deadline) {
+        result.limited = true;
+        break;
+      }
+      if (node.style?.display === "none" || closest.call(node, "[hidden]")) continue;
+      const style = getComputedStyle(node);
+      if (style.display !== "none" && !(style.visibility === "hidden" && style.opacity === "0" && style.position === "fixed")) continue;
+      previous = node;
+      result.hidden++;
+      if (extra) result.enhanced++;
+    }
+    return result;
+  }
+
   function apply(settings, sourceURL, hostRules) {
     const parentOrigin = location.ancestorOrigins?.[0];
     const linkedInParent = linkedInOrigin.test(parentOrigin);
     const policy = globalThis.NetwardenPolicy;
     const streaming = streamingSite.test(location.hostname);
-    const active = settings.enabled && settings.cosmeticFiltering &&
+    const active = settings.enabled && settings.cosmeticFiltering && settings.filterLevel !== "essential" &&
       policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
     if (!active && !sheet) return;
     const installed = document.adoptedStyleSheets;
@@ -784,6 +958,7 @@
       if (!sheet) {
         sheet = new CSSStyleSheet();
         let extra = siteRules(location.hostname);
+        if (/(^|\.)you(?:r|-)?porn\.com$/.test(location.hostname)) extra += detectionNotice();
         if (videoSite.test(location.hostname)) stopWatchingCreatives = watchInlineCreatives();
         if (youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
         if (streaming) {
@@ -803,9 +978,16 @@
             stopWatchingFrame = watchProfileFrame(window.frameElement, ads.workCard);
           }
         }
-        sheet.replaceSync(css + extra);
+        activeCss = css + extra;
       }
-      if (!installed.includes(sheet)) document.adoptedStyleSheets = [...installed, sheet];
+      const next = settings.filterLevel === "enhanced";
+      const installedAlready = installed.includes(sheet);
+      if (enhanced !== next || !installedAlready) {
+        enhanced = next;
+        summaryIndex = undefined;
+        sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
+      }
+      if (!installedAlready) document.adoptedStyleSheets = [...installed, sheet];
     } else {
       stopWatchingFrame?.();
       stopWatchingFrame = undefined;
@@ -813,8 +995,11 @@
       stopWatchingCreatives = undefined;
       document.adoptedStyleSheets = installed.filter(item => item !== sheet);
       sheet = undefined;
+      activeCss = undefined;
+      summaryIndex = undefined;
+      enhanced = false;
     }
   }
 
-  globalThis.NetwardenCosmetic = Object.freeze({ apply });
+  globalThis.NetwardenCosmetic = Object.freeze({ apply, summary });
 })();

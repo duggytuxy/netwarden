@@ -86,6 +86,20 @@ globalThis.NetwardenListSources = (() => {
     }
   }
 
+  // A direct-navigation preview never needs credentials. Check the original
+  // authority before URL can silently repair separators or numeric hostnames.
+  function previewAddress(input) {
+    if (typeof input !== "string" || !input || input.length > 2048 || /[\s\p{C}\\]/u.test(input)) return null;
+    const absolute = /^https?:\/\//i.test(input);
+    const authority = absolute ? input.split("/")[2].split(/[?#]/, 1)[0] : input;
+    const host = NetwardenPolicy.normalizeHost(absolute ? authority.replace(/:[0-9]+$/, "") : authority);
+    if (!host) return null;
+    try {
+      const url = new URL(absolute ? input : "https://" + input);
+      return url.hostname === host && !url.username && !url.password && url.href.length <= 2048 ? url : null;
+    } catch { return null; }
+  }
+
   function normalizeUrl(input, limit = 16384) {
     // URL can silently repair missing slashes, controls and backslashes.
     // A recurring download must keep the address the user actually selected.
@@ -165,5 +179,5 @@ globalThis.NetwardenListSources = (() => {
     return readText(file.stream(), file.size, signal);
   }
 
-  return Object.freeze({ presets, categories, catalog, categoryFor, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
+  return Object.freeze({ presets, categories, catalog, categoryFor, previewAddress, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
 })();

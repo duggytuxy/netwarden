@@ -19,14 +19,23 @@ globalThis.NetwardenProtectionRules = (() => {
     "pebed.dm-event.net", "secure-gl.imrworldwide.com",
     "ep1.adtrafficquality.google", "ep2.adtrafficquality.google",
     "fresnel.vimeocdn.com", "fresnel-events.vimeocdn.com", "player-telemetry.vimeo.com",
-    "analytics.m7g.twitch.tv", "spade.twitch.tv"
+    "analytics.m7g.twitch.tv", "spade.twitch.tv", "wa.scribd.com",
+    "analytics.tiktok.com", "tr.snapchat.com", "pixel.wp.com", "pixel.quantserve.com",
+    "logx.optimizely.com", "collector.github.com", "sb.scorecardresearch.com", "static.cloudflareinsights.com",
+    // Advertising ID matching pixels and frames. Keep consent and opt-out services separate.
+    "idsync.rlcdn.com", "ssp-sync.criteo.com", "ssbsync-global.smartadserver.com",
+    "ssum.casalemedia.com", "ssum-sec.casalemedia.com", "prebid-match.dotomi.com",
+    "match.sharethrough.com", "sync.1rx.io"
   ]);
   const resourceHosts = [
     ...trackerHosts,
     "adnxs.com", "adsrvr.org", "ads-twitter.com", "amazon-adsystem.com", "ads.trafficjunky.net",
     "ads.exoclick.com", "syndication.exosrv.com", "ads.juicyads.com",
     "bidr.io", "criteo.net", "doubleclick.net", "edge.ads.twitch.tv", "googleadservices.com",
-    "googlesyndication.com", "googletagservices.com", "pixel.rubiconproject.com"
+    "googlesyndication.com", "googletagservices.com", "pixel.rubiconproject.com",
+    // Dedicated auction endpoints. Parent domains can also host privacy controls.
+    "fastlane.rubiconproject.com", "prebid-server.rubiconproject.com", "hbopenbid.pubmatic.com",
+    "grid-bidder.criteo.com", "rtb.openx.net", "htlb.casalemedia.com", "tlx.3lift.com"
   ];
   const dedicatedHosts = new Set(resourceHosts);
   function dedicatedHost(host) {
@@ -94,12 +103,16 @@ globalThis.NetwardenProtectionRules = (() => {
         condition: { initiatorDomains: videoSites, requestDomains: ["flffetre.net"],
           resourceTypes: ["main_frame", ...resourceTypes], regexFilter: "^https?://[^/?#]+/_[xz]/", isUrlFilterCaseSensitive: true }
       }, {
-        // Conversion tags also send events directly, without their loader script.
+        // Match conversion pixels and ad measurements at endpoint boundaries.
+        // Only a port can follow these canonical hosts. The compact suffix
+        // keeps the expression within Chromium's compiled pattern budget.
         id: 60, priority: 2, action: { type: "block" },
-        condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com"],
+        condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com",
+          "pub.dv.tech"],
           resourceTypes: ["sub_frame", ...imageTypes, ...pingTypes, "script", "xmlhttprequest"],
-          regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
-            "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
+          regexFilter: "^https?://(pub[.]dv[.]tech/dvtag/|((px|dc)[.]ads[.]linkedin[.]com[:0-9]*/collect/?|" +
+            "ct[.]pinterest[.]com[:0-9]*/v3/?|s[.]pinimg[.]com[:0-9]*/ct/core[.]js)([?]|$))",
+          isUrlFilterCaseSensitive: true }
       }, {
         // Quality reports share a path with other player calls. Match the named streaming statistics event.
         id: 61, priority: 2, action: { type: "block" },

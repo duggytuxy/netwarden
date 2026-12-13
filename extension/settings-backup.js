@@ -12,7 +12,8 @@ globalThis.NetwardenSettingsBackup = (() => {
   const version5Keys = [...version4Keys, "pausedSites"];
   const version6Keys = [...version5Keys, "protectDomains", "protectedDomains", "guardPasswordDestination",
     "restrictScriptSources", "scriptProfiles"];
-  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, version5Keys, version6Keys];
+  const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, version5Keys, version6Keys,
+    [...version6Keys, "siteLevels"]];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -46,6 +47,7 @@ globalThis.NetwardenSettingsBackup = (() => {
     if (settings.pausedSites?.length) version = 5;
     if (settings.protectDomains || settings.guardPasswordDestination || settings.restrictScriptSources ||
         settings.protectedDomains?.length || settings.scriptProfiles?.length) version = 6;
+    if (settings.siteLevels?.length) version = 7;
     const saved = Object.fromEntries(settingsKeys[version].map(key => [key, settings[key]]));
     add({format, version, settings: saved, sources: entries.length});
     for (const {summary, source} of entries) {
@@ -71,7 +73,7 @@ globalThis.NetwardenSettingsBackup = (() => {
   // string elements. Reserve room for all three legacy host lists plus both
   // optional profile lists and the bounded field names and scalar strings.
   function recordGuard(header) {
-    const stringLimit = header ? 3 * 256 + NetwardenPolicy.maxProtectedDomains +
+    const stringLimit = header ? 4 * 256 + NetwardenPolicy.maxProtectedDomains +
       NetwardenPolicy.maxScriptProfiles + 40 : 1_000_040;
     const stack = [];
     let quoted = false, escaped = false, inArray = false, length = 0;
@@ -154,7 +156,8 @@ globalThis.NetwardenSettingsBackup = (() => {
           if ((row.version === 5 && !sites.length) || new Set(sites).size !== sites.length ||
               sites.some(host => NetwardenPolicy.normalizeHost(host) !== host)) invalid();
         }
-        if (row.version === 6) {
+        if (row.version === 7 && !row.settings.siteLevels.length) invalid();
+        if (row.version >= 6) {
           const canonical = NetwardenPolicy.normalizeSettings(row.settings);
           for (const key of ["protectedDomains", "scriptProfiles"]) {
             if (row.settings[key].some((value, i) => canonical[key][i] !== value)) invalid();

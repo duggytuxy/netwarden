@@ -6,8 +6,8 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup(preferences = {}) {
-  const ctx = vm.createContext({URL});
+function setup(preferences = {}, firefox = false) {
+  const ctx = vm.createContext({URL, NetwardenFirefox: firefox});
   for (const file of ["threats.js", "policy.js", "protection-rules.js", "import-rules.js", "request-matcher.js"]) {
     vm.runInContext(readFileSync(path.join(__dirname, "../extension", file), "utf8"), ctx, {filename: file});
   }
@@ -34,7 +34,7 @@ function setup(preferences = {}) {
   const request = (url, patch = {}) => ({url, error: "net::ERR_BLOCKED_BY_CLIENT", tabId: 7, type: "image", method: "GET",
     initiator: "https://source.test", ...patch});
   const match = (url, patch, reader = read) => ctx.NetwardenRequestMatcher.match(request(url, patch), state, reader);
-  return {state, match, reads: () => reads, replace: rules => { state.catalog = {entries: [1], version: state.catalog.version + 1}; feedRules = rules; },
+  return {state, match, protection: ctx.NetwardenProtectionRules, reads: () => reads, replace: rules => { state.catalog = {entries: [1], version: state.catalog.version + 1}; feedRules = rules; },
     first: a, second: b, third: c};
 }
 
@@ -73,6 +73,8 @@ test("path, port, resource type and source checks retain native scope", async ()
 test("conversion pixels and their loader match only the published tracking paths and resource types", async () => {
   const {match} = setup();
   for (const [url, type] of [
+    ["https://pub.dv.tech/dvtag/sample/pub.js", "script"], ["https://px.ads.linkedin.com:8443/collect", "ping"],
+    ["https://ct.pinterest.com:123/v3/", "image"], ["https://s.pinimg.com:443/ct/core.js", "script"],
     ["https://px.ads.linkedin.com/collect/?pid=test", "image"], ["https://dc.ads.linkedin.com/collect", "ping"],
     ["https://ct.pinterest.com/v3/?event=pagevisit", "xmlhttprequest"], ["https://s.pinimg.com/ct/core.js", "script"]
   ]) {
@@ -80,10 +82,70 @@ test("conversion pixels and their loader match only the published tracking paths
     assert.equal(await match(url, {type: "main_frame", initiator: undefined}), null);
     assert.equal(await setup({blockResources: false}).match(url, {type}), null);
   }
-  for (const url of ["https://px.ads.linkedin.com/collection", "https://ct.pinterest.com/v30/",
+  for (const url of ["https://pub.dv.tech/dvtag-preview/", "https://pub.dv.tech/editor", "https://pub.dv.tech/collect",
+    "https://news.pub.dv.tech/dvtag/fixture", "https://pub.dv.tech.example/dvtag/fixture", "https://px.ads.linkedin.com/collection", "https://ct.pinterest.com/v30/",
     "https://s.pinimg.com/ct/core.js.map", "https://cdn.pinimg.com/ct/core.js", "https://s.pinimg.com/media/photo.jpg"]) {
     assert.equal(await match(url), null);
   }
+});
+
+test("reader telemetry is distinct from documents, identity, consent and billing", async () => {
+  const {match} = setup();
+  const off = setup({blockResources: false});
+  for (const [type, path] of [["ping", "/log/dd"], ["xmlhttprequest", "/api/v1/events"]]) {
+    const url = "https://wa.scribd.com" + path;
+    assert.equal(await match(url, {type}), 50);
+    assert.equal(await match(url, {type: "main_frame", initiator: undefined}), null);
+    assert.equal(await off.match(url, {type}), null);
+  }
+  for (const host of ["fr.scribd.com", "html.scribdassets.com", "wa.scribd.com.example", "accounts.google.com",
+    "cmp.osano.com", "consent.api.osano.com", "js.stripe.com"]) {
+    assert.equal(await match("https://" + host + "/log/dd", {type: "xmlhttprequest"}), null);
+  }
+});
+
+test("dedicated measurements, advertising ID syncs and auctions retain native rule precedence", async () => {
+  const measurements = ["analytics.tiktok.com", "tr.snapchat.com", "pixel.wp.com", "pixel.quantserve.com",
+    "logx.optimizely.com", "collector.github.com", "sb.scorecardresearch.com", "static.cloudflareinsights.com"];
+  const syncs = ["idsync.rlcdn.com", "ssp-sync.criteo.com", "ssbsync-global.smartadserver.com",
+    "ssum.casalemedia.com", "ssum-sec.casalemedia.com", "prebid-match.dotomi.com", "match.sharethrough.com", "sync.1rx.io"];
+  const auctions = ["fastlane.rubiconproject.com", "prebid-server.rubiconproject.com", "hbopenbid.pubmatic.com",
+    "grid-bidder.criteo.com", "rtb.openx.net", "htlb.casalemedia.com", "tlx.3lift.com"];
+  const hosts = [...measurements, ...syncs, ...auctions];
+  for (const firefox of [false, true]) {
+    const allowed = setup({}, firefox), disabled = setup({blockResources: false}, firefox);
+    const paused = setup({pausedSites: ["source.test"]}, firefox);
+    allowed.state.rules.find(rule => rule.id === 2).condition.requestDomains = hosts;
+    const {match, protection, reads} = setup({}, firefox);
+    for (const host of hosts) {
+      const url = "https://" + host + "/fixture";
+      const types = measurements.includes(host) ? ["script", firefox ? "beacon" : "ping"] :
+        syncs.includes(host) ? ["sub_frame", firefox ? "imageset" : "image"] : ["xmlhttprequest"];
+      assert.ok(protection.dedicatedHost(host), host);
+      assert.equal(protection.trackerHosts.includes(host), !auctions.includes(host), host);
+      for (const type of types) assert.equal(await match(url, {type}), 50, host);
+      assert.equal(await allowed.match(url), null, host);
+      assert.equal(await disabled.match(url), null, host);
+      assert.equal(await paused.match(url), null, host);
+    }
+    assert.equal(reads(), 0);
+    for (const host of hosts) {
+      assert.equal(await match("https://" + host, {type: "main_frame", initiator: undefined}), null, host);
+      assert.equal(await match("https://" + host + ".example/fixture"), null, host);
+    }
+  }
+});
+
+test("advertising filters preserve neighboring privacy, identity, media and publisher services", async () => {
+  const {match, protection, first} = setup();
+  for (const host of ["privacy.criteo.com", "privacymanager.io", "cmp.osano.com", "api.rlcdn.com",
+    "www.quantcast.com", "challenges.cloudflare.com", "github.com", "github.githubassets.com", "i0.wp.com",
+    "www.tiktok.com", "accounts.snapchat.com", "licensing.bitmovin.com", "analytics-ingress-global.bitmovin.com",
+    "cdn.optimizely.com", "www.pubmatic.com", "www.openx.net", "www.rubiconproject.com"]) {
+    assert.equal(protection.dedicatedHost(host), false, host);
+    assert.equal(await match("https://" + host + "/fixture", {type: "xmlhttprequest"}), null, host);
+  }
+  assert.equal(await match("https://feed.test/fixture"), first[0].id);
 });
 
 test("direct navigation enforces explicit blocks while link modes require a registered initiator", async () => {

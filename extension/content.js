@@ -563,6 +563,7 @@
   function applySettings(value) {
     const previous = settings;
     settings = policy.normalizeSettings(value);
+    if (value?.filterLevel === "essential" || value?.filterLevel === "enhanced") settings.filterLevel = value.filterLevel;
     hostRules = settings.enabled ? policy.compileHostRules(settings) : undefined;
     ready = true;
     if (!settings.enabled || !settings.guardPasswordDestination) recipients = new WeakMap();

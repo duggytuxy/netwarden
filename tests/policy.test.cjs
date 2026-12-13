@@ -206,3 +206,9 @@ test("optional defenses and script profiles have canonical, bounded and unambigu
     ["a.shop.test", "SHOP.test"], ["shop.test", "x.shop.test"], ["store.test store.test"],
     [["shop.test", ...sources, "extra.test"].join(" ")]]) assert.ok(!validPatch({scriptProfiles}));
 });
+
+test("an invalid host cannot inherit a site level from the literal host null", () => {
+  const settings = normalizeSettings({...defaults(), siteLevels: ["null essential"]});
+  assert.equal(globalThis.NetwardenPolicy.filterLevel(settings, "null"), "essential");
+  assert.equal(globalThis.NetwardenPolicy.filterLevel(settings, "bad_label.example"), "balanced");
+});

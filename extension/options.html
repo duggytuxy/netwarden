@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="ui.css">
   <script defer src="locale-data.js"></script>
   <script defer src="locales/interface.js"></script>
+  <script defer src="locales/warning.js"></script>
   <script defer src="i18n.js"></script>
   <script defer src="threats.js"></script>
   <script defer src="policy.js"></script>
@@ -18,6 +19,7 @@
   <script defer src="import-store.js"></script>
   <script defer src="settings-backup.js"></script>
   <script defer src="options-backup.js"></script>
+  <script defer src="options-preview.js"></script>
   <script defer src="options.js"></script>
 </head>
 <body class="options">
@@ -51,8 +53,7 @@
   <main class="settings-main">
     <div class="settings-heading">
       <h1 data-i18n="settingsTitle">Firewall settings</h1>
-      <button id="save" type="submit" form="settings-form" class="button primary" hidden disabled data-i18n="save">Save changes</button>
-      <p id="save-status" class="save-status" role="status" aria-live="polite"></p>
+      <p id="save-status" hidden class="save-status" role="status" aria-live="polite"></p>
     </div>
     <p id="load-status" role="status" data-i18n="loading">Loading…</p>
     <form id="settings-form" hidden>
@@ -207,8 +208,21 @@
         </div>
       </fieldset>
     </form>
-    <!-- Enter in the source inspector must never submit unsaved settings. -->
+    <!-- Inspection and testing must never submit settings. -->
     <form id="inspect-form" hidden></form>
+    <section class="panel preview-panel" id="preview-panel" hidden aria-labelledby="preview-title">
+      <h2 id="preview-title" data-i18n="previewTitle">Test a destination</h2>
+      <p class="section-help" id="preview-help" data-i18n="previewHelp"></p>
+      <form id="preview-form" autocomplete="off">
+        <label class="field-label" for="preview-address" data-i18n="previewLabel">Domain or HTTP(S) address</label>
+        <div class="preview-actions">
+          <input id="preview-address" type="text" inputmode="url" dir="ltr" maxlength="2048" required
+            spellcheck="false" autocapitalize="none" autocorrect="off" autocomplete="off" placeholder="example.org" aria-describedby="preview-help">
+          <button type="submit" class="button" id="preview-run" data-i18n="previewRun">Test locally</button>
+        </div>
+      </form>
+      <div role="status" aria-live="polite" aria-atomic="true"><div class="preview-result" id="preview-result" hidden></div></div>
+    </section>
     <section class="panel auto-blocks-panel" aria-labelledby="auto-blocks-title">
       <div class="auto-blocks-heading">
         <h2 id="auto-blocks-title" data-i18n="autoBlocksTitle">Automatic blocklist</h2>

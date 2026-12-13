@@ -37,7 +37,39 @@ export const foreignProfileAds = new Map(profileAds.map(ad => [ad.path, ad.docum
     }
   });
 </script>`]));
+const notice = '<div id="adblock_tooltip"><div class="warning_block" id="notice">' +
+  '<div id="adblock_detected_message"><div class="detected-message-header">Ad blocker detected</div>' +
+  '<a href="/offer">Offer</a></div><div id="adblock_close_button"><i>Close</i></div></div></div>';
+const reader = '<div data-testid="sticky-wrapper"><button id="toolbar" data-e2e="doc-reader-toolbar">Page</button></div>' +
+  '<div id="adhesion" class="rotating" style="position:fixed;bottom:0;min-height:90px">' +
+  '<div data-e2e="dismissible-ad-header-scribd_adhesion"><button>Dismiss ad</button></div></div>' +
+  '<div id="document_container"><div class="outer_page_container">' +
+  '<article id="first" class="outer_page" style="height:960px">First page</article>' +
+  '<div id="insert" class="between_page_portal_root" style="min-height:143px"><div><div>' +
+  '<a href="/oauth/signup?offer=1" data-google-interstitial="false" data-google-vignette="false">Offer</a></div></div></div>' +
+  '<article id="second" class="outer_page" style="height:960px">Second page</article>' +
+  '<div class="between_page_portal_root"><a id="related" href="/document/other">Related reading</a></div></div></div>' +
+  '<div id="sidebar"><div id="rail"><div><div data-e2e="dismissible-ad-header-scribd_sidebar">Ad</div></div></div>' +
+  '<div data-testid="sticky-wrapper"><div data-e2e="recommender-list" id="recommendations">Recommendations</div></div></div>' +
+  '<div class="mixed"><div data-e2e="dismissible-ad-header-scribd_adhesion">Ad</div>' +
+  '<div role="dialog" id="access"><button id="login">Sign in to continue</button></div></div>';
+const readerAds = ["adhesion", "insert", "rail"];
+const readerControls = ["first", "second", "related", "recommendations", "toolbar", "access", "login"];
+const publishers = [
+  ["www.lemonde.fr", '<div class="ds-ad-slot-ctn"><p>Ad</p><div class="dfp-slot ds-ad-slot" data-format="wide"></div></div>'],
+  ["www.lefigaro.fr", '<div class="fig-ad-content" data-format="top"><div data-figtag="wide"></div></div>'],
+  ["www.7sur7.be", '<div class="advertising-container-top"><div><div class="dfp-space"><div class="dfp" data-advert-orig-id="a"></div></div></div></div>'],
+  ["www.clubic.com", '<div class="ad-container"><div class="ad-content" data-slot="a"><div data-optidigital-slot="a">' +
+    '<a href="/provider" class="optidigital-brand-logo-link">Vendor</a></div></div></div>'],
+  ["www.theverge.com", '<div class="m-ad m-ad__dynamic_ad_unit" data-concert-ads-name="wide"></div>'],
+  ["www.theguardian.com", '<div class="top-banner-ad-container"><aside class="ad-slot-container" data-ad-slot="wide"></aside></div>'],
+  ["www.marmiton.org", '<div class="adslot__container"><div class="adslot__content" data-ad="top"></div></div>'],
+  ["www.allocine.fr", '<div class="main-banner"><div id="dfp-masthead" class="ad-masthead ad-item"></div></div>'],
+  ["www.techradar.com", '<div class="widget-ads" data-widget-type="a"><div data-ads-type="wide"></div></div>']
+];
 const fixtures = [
+  {host: "fr.scribd.com", markup: reader, hidden: readerAds, visible: readerControls},
+  {host: "scribd.com.example", markup: reader + notice, hidden: [], visible: [...readerControls, ...readerAds, "notice"]},
   {
     host: "www.linkedin.com",
     markup: '<aside class="right-rail-ad-banner" id="slot"><a href="/li/tscp/sct?sample=1">Ad</a></aside>' +
@@ -70,7 +102,7 @@ const fixtures = [
   },
   {
     host: "www.youporn.com",
-    markup: '<video id="player" controls></video>' +
+    markup: notice + '<div id="security" class="warning_block">Account warning</div><video id="player" controls></video>' +
       '<div class="ad-container" id="slot"><div data-ad-zone="local">Ad</div></div>' +
       '<aside id="panel"><a class="ad-remove">Ad settings</a><div data-ad-zone="sample">Ad</div></aside>' +
       '<aside id="mixed"><a class="ad-remove">Ad settings</a><a href="/content" id="ordinary">Page</a></aside>' +
@@ -90,8 +122,8 @@ const fixtures = [
       '<ul><li class="js_paidTab" id="promo"><a class="js_tracking-link">Sponsor</a><a class="tabs_addon">Info</a></li>' +
       '<li class="js_paidTab" id="menu"><a class="js_tracking-link" id="paid-link">Partner</a><a id="library" href="/browse">Library</a></li></ul>' +
       '<ins data-spot-id="annotation" id="annotation">Updated description</ins>',
-    hidden: ["slot", "panel", "ts_ad_native_sample", "beside-player", "rail", "paid-tile", "promo", "paid-link"],
-    visible: ["player", "videoWrapper", "grid", "tile", "mixed", "ordinary", "menu", "library", "annotation"]
+    hidden: ["notice", "adblock_tooltip", "slot", "panel", "ts_ad_native_sample", "beside-player", "rail", "paid-tile", "promo", "paid-link"],
+    visible: ["security", "player", "videoWrapper", "grid", "tile", "mixed", "ordinary", "menu", "library", "annotation"]
   },
   {
     host: "fr.youporn.com",
@@ -122,12 +154,15 @@ export async function testSiteCosmetics(open, set) {
         "node => [node.id, node.getClientRects().length > 0]))");
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
+      if (host === "fr.scribd.com") await testReader(page, set, host);
       if (host === "www.linkedin.com") await testProfileFeedbackSlot(page, set);
       if (host === "www.youtube.com") {
         await testYouTubeLayout(page, set);
         await testYouTubePanels(page, set);
       }
       if (host === "first-load.example") {
+        await testProviderSlots(page, set);
+        await testEnhancedSlots(page);
         await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
           '<amp-sticky-ad id="sticky" style="display:block;min-height:90px"><style></style>' +
           '<amp-embed type="doubleclick">Ad</amp-embed></amp-sticky-ad><div class="ad-slot">' +
@@ -158,6 +193,7 @@ export async function testSiteCosmetics(open, set) {
           "document.querySelector('#pb_content .pb_iframe').getBoundingClientRect().height >= 60"));
         await set({cosmeticFiltering: true});
         await testEmbeddedCreatives(page, set);
+        await testDetectionNotice(page, set);
       }
       if (host === "fr.youporn.com") {
         const height = id => page.evaluate("document.getElementById(" + JSON.stringify(id) + ").getBoundingClientRect().height");
@@ -173,7 +209,175 @@ export async function testSiteCosmetics(open, set) {
       await page.close();
     }
   }
+  for (const [host, markup] of publishers) await testPublisher(open, host, markup);
   for (const ad of profileAds) await testProfileFrame(open, set, ad);
+}
+
+async function testPublisher(open, host, markup) {
+  const page = await open("https://" + host + "/publisher");
+  try {
+    await until("publisher content", () => page.evaluate("document.title === 'Local inbox fixture'"));
+    await page.evaluate("document.body.innerHTML = " + JSON.stringify(
+      '<style>main>div {min-height:250px}</style><main>' + markup + '</main><button id="outside">Read</button>'));
+    const layout = () => page.evaluate("['main > div', '#outside'].map(s=>document.querySelector(s).getBoundingClientRect().height>0)");
+    await until(host + " drops the ad reservation", async () => !(await layout())[0]);
+    assert.deepEqual(await layout(), [false, true]);
+    await page.evaluate("document.querySelector('main > div').insertAdjacentHTML('beforeend', '<a href=\"/article\">Article</a>')");
+    assert.deepEqual(await layout(), [true, true], host + " preserves new editorial content");
+  } finally {
+    await page.close();
+  }
+}
+
+async function testProviderSlots(page, set) {
+  const layout = () => page.evaluate("Array.from(document.querySelectorAll('#provider-test [id]'), n=>n.getClientRects().length>0)");
+  await page.evaluate("document.body.insertAdjacentHTML('beforeend'," + JSON.stringify(
+    '<section id="provider-test"><div class="ad-placeholder" id="large"><div id="inner">' +
+    '<ins id="revive" data-revive-zoneid="1" data-revive-id="a">Ad</ins></div></div>' +
+    '<div id="native" data-ea-publisher="demo" data-ea-type="text">Ad</div>' +
+    '<div id="yandex_rtb_R-A-123">Ad</div><ins id="unfilled" data-ad-client="ca-pub-demo" data-ad-status="unfilled">Ad</ins>' +
+    '<amp-embed id="amp" type="adskeeper" data-widget="demo" data-website="test">Ad</amp-embed>' +
+    '<div class="ad-placement" id="mixed"><ins data-revive-id="demo">Note</ins><a href="/read">Read</a></div>' +
+    '<div id="control" data-ad-unit="reused"><button>Play</button></div><div id="notice-region" aria-live="polite" class="ad-container">Status</div>' +
+    '<div id="partial" data-ea-publisher="demo">Article</div></section>') + ")");
+  assert.deepEqual(await layout(), [false, false, false, false, false, false, false, true, true, true, true]);
+  await page.evaluate("document.getElementById('inner').insertAdjacentHTML('afterbegin','<button>Open</button>')");
+  assert.deepEqual((await layout()).slice(0, 3), [true, true, false]);
+  await set({cosmeticFiltering: false});
+  await until("restored provider slots", async () => (await layout()).every(Boolean));
+  await set({cosmeticFiltering: true});
+  await until("reactivated provider rules", async () => !(await layout())[2]);
+  await page.evaluate("document.getElementById('native').innerHTML = '<button>Keep</button>'");
+  assert.equal((await layout())[3], true, "provider markup recycled as an interactive widget");
+  // Chromium collapses frames rejected by DNR. Isolate the cosmetic verdict
+  // by loading these advertising and lookalike paths on the loopback server.
+  await set({blockResources: false});
+  await page.evaluate("document.getElementById('provider-test').innerHTML = " + JSON.stringify(
+    '<iframe id="ad" src="https://securepubads.g.doubleclick.net/gampad/ads?fixture"></iframe>' +
+    '<iframe id="adsense" src="//googleads.g.doubleclick.net/pagead/ads"></iframe>' +
+    '<iframe id="similar" src="https://securepubads.g.doubleclick.net/gampad/ads-guide"></iframe>' +
+    '<iframe id="embedded" src="https://first-load.example/?next=https://googleads.g.doubleclick.net/pagead/ads"></iframe>' +
+    '<iframe id="override" src="https://googleads.g.doubleclick.net/pagead/ads" srcdoc="Preferences"></iframe>' +
+    '<aside id="reused" class="ad-slot-container" data-ad-slot="a"><iframe srcdoc="Player"></iframe></aside>' +
+    '<div id="alert" data-ad-unit="live"><p role="alert">Important message</p></div>' +
+    '<button id="empty" class="ad-container" aria-label="Settings"></button>' +
+    '<div id="label" class="ad-slot" data-ad-slot="confirmed">Ad</div>'));
+  try {
+    assert.deepEqual(await layout(), [false, false, true, true, true, true, true, true, false]);
+  } finally {
+    await page.evaluate("document.getElementById('provider-test').remove()");
+    await set({blockResources: true});
+  }
+}
+
+async function testEnhancedSlots(page) {
+  // Exercise the real isolated document directly. Only the toolbar can save
+  // a per-site preference; this fixture never writes a preference.
+  const {frameTree} = await page.call("Page.getFrameTree");
+  let contextId;
+  const stop = page.on("Runtime.executionContextCreated", ({context}) => {
+    if (context.auxData?.frameId === frameTree.frame.id && context.origin.startsWith("chrome-extension://")) {
+      contextId = context.id;
+    }
+  });
+  try {
+    await page.call("Runtime.enable");
+    assert.ok(contextId, "NETwarden content script is installed");
+  } finally { stop(); }
+  async function apply(filterLevel, patch = {}) {
+    const settings = {enabled: true, cosmeticFiltering: true, filterLevel, ...patch};
+    const {result, exceptionDetails} = await page.call("Runtime.evaluate", {contextId, returnByValue: true,
+      expression: "NetwardenCosmetic.apply({...NetwardenPolicy.defaults(),..." + JSON.stringify(settings) +
+        "},location);NetwardenCosmetic.summary()"});
+    assert.equal(exceptionDetails, undefined, result.description);
+    return result.value;
+  }
+  const before = await apply("balanced");
+  const markup = '<section id="adaptive-fixture">' +
+    '<div id="adaptive" data-ad-unit-id="rail" data-ad-size="300x250" style="min-height:250px"></div>' +
+    '<div id="one" data-ad-unit-id="rail"></div><div id="two" data-ad-size="300x250"></div>' +
+    '<div id="consent" role="dialog" data-ad-position="sticky" data-ad-format="fluid"></div>' +
+    '<ins id="adaptive-responsive" data-ad-client="ca-pub-demo" data-ad-format="auto"></ins>' +
+    '<div class="ad-banner" id="adaptive-box" style="min-height:180px">' +
+    '<iframe id="adaptive-frame" title="3rd party ad content" data-google-container-id="1"></iframe></div>' +
+    '<iframe id="title-only" title="3rd party ad content"></iframe>' +
+    '<ins class="adsbygoogle" id="ordinary-ad"></ins></section>';
+  const layout = () => page.evaluate("Array.from(document.querySelectorAll('#adaptive-fixture [id]'), n=>n.getClientRects().length>0)");
+  const enhanced = [false, true, true, true, false, false, false, true, false];
+  const balanced = [true, true, true, true, true, true, true, true, false];
+  await page.evaluate("document.body.insertAdjacentHTML('beforeend'," + JSON.stringify(markup) + ")");
+  try {
+    assert.deepEqual(await layout(), balanced);
+    const summary = await apply("enhanced");
+    assert.deepEqual(await layout(), enhanced);
+    assert.deepEqual(summary, {hidden: before.hidden + 4, enhanced: 3, limited: false});
+    await page.evaluate("document.querySelector('#adaptive').innerHTML = '<button>Accept</button>';" +
+      "document.querySelector('#adaptive-frame').srcdoc = 'Player'");
+    assert.deepEqual(await layout(), [true, true, true, true, false, true, true, true, false]);
+    await page.evaluate("document.querySelector('#adaptive').replaceChildren();" +
+      "document.querySelector('#adaptive-frame').removeAttribute('srcdoc')");
+    assert.deepEqual(await layout(), enhanced);
+    await page.evaluate("document.querySelector('#adaptive').removeAttribute('data-ad-unit-id')");
+    assert.equal((await layout())[0], true);
+    await page.evaluate("document.querySelector('#adaptive').setAttribute('data-gpt-slot','top')");
+    assert.deepEqual(await layout(), enhanced);
+    for (const patch of [{allowlist: ["first-load.example"]}, {enabled: false}, {cosmeticFiltering: false}, {filterLevel: "essential"}]) {
+      assert.deepEqual(await apply("enhanced", patch), {hidden: 0, enhanced: 0, limited: false});
+      assert.ok((await layout()).every(Boolean));
+      await apply("enhanced");
+      assert.deepEqual(await layout(), enhanced);
+    }
+  } finally {
+    await apply("balanced");
+    assert.deepEqual(await layout(), balanced);
+    await page.evaluate("document.querySelector('#adaptive-fixture').remove()");
+  }
+}
+
+async function testDetectionNotice(page, set) {
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(notice));
+  const visible = id => page.evaluate("!!document.getElementById(" + JSON.stringify(id) + ").getClientRects().length");
+  assert.equal(await visible("notice"), false);
+  await page.evaluate("document.querySelector('#adblock_tooltip').appendChild(document.createElement('button')).textContent = 'Settings'");
+  assert.equal(await visible("adblock_tooltip"), true);
+  await page.evaluate("document.body.appendChild(document.querySelector('#notice'))");
+  assert.equal(await visible("notice"), false);
+  await set({cosmeticFiltering: false});
+  await until("restored notice", () => visible("notice"));
+  await set({cosmeticFiltering: true});
+  await until("hidden notice", async () => !await visible("notice"));
+  await page.evaluate("document.getElementById('adblock_close_button').remove()");
+  assert.equal(await visible("notice"), true);
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(notice) +
+    "; document.querySelector('#adblock_detected_message').appendChild(document.createElement('form'))");
+  assert.equal(await visible("notice"), true);
+}
+
+async function testReader(page, set, host) {
+  const layout = () => page.evaluate("(() => {" +
+    "const rect = id => document.getElementById(id).getBoundingClientRect();" +
+    "return [rect('second').top - rect('first').bottom, rect('adhesion').height, rect('toolbar').height > 0]})()");
+  assert.deepEqual(await layout(), [0, 0, true]);
+  await page.evaluate("document.getElementById('adhesion').insertAdjacentHTML('beforeend', '<a href=\"/next\">Next</a>')");
+  assert.ok(await page.evaluate("document.querySelector('#adhesion a').getBoundingClientRect().height > 0"));
+  await page.evaluate("document.querySelector('#adhesion a').remove();document.getElementById('adhesion').setAttribute('role','dialog')");
+  assert.equal((await layout())[1], 90);
+  await page.evaluate("document.getElementById('adhesion').removeAttribute('role')");
+  assert.equal((await layout())[1], 0);
+  await page.evaluate("window.scrollTo(0, 780);document.getElementById('insert').replaceChildren()");
+  await page.evaluate("document.getElementById('insert').innerHTML = '<div data-e2e=\"dismissible-ad-header-reader\">Ad</div>'");
+  assert.deepEqual(await layout(), [0, 0, true]);
+  assert.ok(await page.evaluate("scrollY > 0"));
+  for (const [field, value, reset] of [["allowlist", [host], []], ["pausedSites", [host], []],
+    ["cosmeticFiltering", false, true], ["enabled", false, true]]) {
+    await set({[field]: value});
+    await until("restored reader slots for " + field, async () => (await layout())[0] === 143);
+    assert.deepEqual(await layout(), [143, 90, true]);
+    await set({[field]: reset});
+    await until("collapsed reader slots for " + field, async () => (await layout())[0] === 0);
+  }
+  await page.evaluate("document.getElementById('insert').innerHTML = '<button>Next page</button>'");
+  assert.deepEqual(await layout(), [143, 0, true]);
 }
 
 async function testProfileFeedbackSlot(page, set) {

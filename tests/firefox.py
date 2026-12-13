@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -24,7 +25,9 @@ BLOCKED = "listed.firefox.test"
 CONTROL = "allowed.example.test"
 MISLEADING = "github.com.fixture.test"
 CHILD = "cdn." + BLOCKED
-HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING)
+READER = "fr.scribd.com"
+READER_EVENTS = "wa.scribd.com"
+HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS)
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -39,7 +42,8 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         host = self.headers.get("Host", "").partition(":")[0]
-        if host not in HOSTS or not self.path.startswith("/"):
+        if (host not in HOSTS or not self.path.startswith("/") or
+                (host in (READER, READER_EVENTS)) != isinstance(self.connection, ssl.SSLSocket)):
             self.send_error(403)
             return
         self.server.receipts[(host, self.path)] += 1
@@ -54,6 +58,49 @@ class Fixture(BaseHTTPRequestHandler):
             self.connection.recv(128)
             self.wfile.write(bytes([0x88, 0]))
             self.close_connection = True
+            return
+        if host == READER and self.path == "/fixture-decline" and self.command == "POST":
+            self.send_response(204)
+            self.send_header("Set-Cookie", "fixture_declined=1; Path=/; Secure; HttpOnly; SameSite=Lax")
+            self.end_headers()
+            return
+        if host == READER and self.path == "/document/fixture":
+            # Expose only the presence of the synthetic choice in this disposable profile.
+            declined = "fixture_declined=1" in self.headers.get("Cookie", "").split("; ")
+            body = b"""<!doctype html><meta charset=utf-8><title>Local reader</title>
+              <div id="bar" class="randomized">
+                <div data-e2e="dismissible-ad-header-scribd_adhesion">Ad</div></div>
+              <div id="provider" class="ad-placement"><div><ins data-revive-zoneid="1" data-revive-id="sample">Ad</ins></div></div>
+              <div data-ad-unit="reused"><button id="play">Play</button></div>
+              <main id="document_container"><div class="outer_page_container">
+                <article id="page">Document text</article>
+                <div class="between_page_portal_root" id="slot">
+                  <a href="/oauth/signup" data-google-interstitial="false" data-google-vignette="false">Promo</a>
+                </div>
+                <div class="between_page_portal_root"><button id="next">Next page</button></div>
+              </div></main>
+              <div class="mixed">
+                <div data-e2e="dismissible-ad-header-scribd_adhesion">Ad</div>
+                <aside role="dialog" aria-label="Cookie choices">
+                  <button id="decline">Decline</button><button id="accept">Accept</button>
+                </aside>
+              </div>
+              <script>
+                document.querySelector('#next').onclick = () => document.querySelector('#page').textContent = 'Page two';
+                document.querySelector('#accept').onclick = () => document.body.dataset.accepted = 'true';
+                document.querySelector('#decline').onclick = async () => {
+                  const response = await fetch('/fixture-decline', {method:'POST'});
+                  if (response.ok) document.body.dataset.saved = 'true';
+                };
+              </script>"""
+            if declined:
+                body += b'<span id="declined">Choice retained</span>'
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if self.path.startswith("/source-check.js"):
             body = b"window.executed.push(new URL(document.currentScript.src).hostname)"
@@ -105,9 +152,12 @@ class Marionette:
         self.socket.settimeout(30)
         self.stream = self.socket.makefile("rb")
         assert self.read_packet()["applicationType"] == "gecko"
-        self.call("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {
-            "timeouts": {"pageLoad": 10000, "script": 10000}
-        }}})
+        # Direct Marionette sessions expect flat capabilities. Only the disposable
+        # profile accepts self-signed TLS, behind the loopback-only fixture proxy.
+        session = self.call("WebDriver:NewSession", {
+            "acceptInsecureCerts": True, "timeouts": {"pageLoad": 10000, "script": 10000}
+        })
+        assert session["capabilities"]["acceptInsecureCerts"] is True
 
     def read_packet(self):
         length = bytearray()
@@ -174,8 +224,10 @@ class Marionette:
         path.write_bytes(base64.b64decode(self.call("WebDriver:TakeScreenshot", params), validate=True))
 
 
-def exercise(browser, server, origin, screenshots, downloads):
+def exercise(browser, server, reader, origin, screenshots, downloads, static_rules):
     def url(host, path):
+        if host in (READER, READER_EVENTS):
+            return f"https://{host}:{reader.server_port}{path}"
         return f"http://{host}:{server.server_port}{path}"
 
     def fetch(host, path):
@@ -199,6 +251,15 @@ def exercise(browser, server, origin, screenshots, downloads):
     seen = server.receipts
     source = url(SOURCE, "/")
     popup(False)
+    expressions = [rule for rule in static_rules if rule["condition"].get("regexFilter")]
+    assert expressions
+    for rule in expressions:
+        condition = rule["condition"]
+        query = {"regex": condition["regexFilter"], "isCaseSensitive": condition.get("isUrlFilterCaseSensitive", False),
+                 "requireCapturing": False}
+        result = browser.promise("browser.declarativeNetRequest.isRegexSupported(arguments[0])", query)
+        assert result["isSupported"], ("Rejected static rule", rule["id"], result)
+    print("Verified packaged Firefox expressions with their declared case flags", flush=True)
     fresh = browser.message({"type": "getSettings"})["settings"]
     assert fresh["mode"] == "listed" and fresh["enabled"] is False, fresh
     assert browser.message({"type": "getLists"}) == {"ok": False, "error": "notAllowed"}
@@ -299,17 +360,36 @@ def exercise(browser, server, origin, screenshots, downloads):
             browser.screenshot(screenshots / f"protections-{language}.png", ".protection-panel")
         browser.set_options({"language": "auto"})
     browser.script("""
-      const form = document.getElementById('settings-form');
-      for (const [name, value] of Object.entries(arguments[0])) {
-        const field = form.elements[name];
-        if (typeof value === 'boolean') field.checked = value;
-        else field.value = value;
-        field.dispatchEvent(new Event('input', {bubbles:true}));
-      }""", {"blocklist": BLOCKED, "blockUnsafePasswords": True, "blockWebSockets": True, "restrictBaseUri": True})
-    browser.click("#save")
-    browser.wait("document.querySelector('#save').disabled && !document.querySelector('#editor').disabled", "saved settings")
+      const field = document.getElementById('blocklist');
+      field.value = arguments[0];
+      field.dispatchEvent(new Event('input', {bubbles:true}));""", BLOCKED)
+    assert not browser.message({"type": "getSettings"})["settings"]["blocklist"]
+    browser.script("document.querySelector('#blocklist').dispatchEvent(new Event('change', {bubbles:true}))")
+    saved = "document.querySelector('#save-status')?.dataset.state === 'saved' && !document.querySelector('#editor').disabled"
+    browser.wait(saved, "automatic blocklist save")
+    for field in ("blockUnsafePasswords", "blockWebSockets", "restrictBaseUri"):
+        browser.click("#" + field)
+        browser.wait(saved, "automatic save for " + field)
+        assert browser.message({"type": "getSettings"})["settings"][field] is True
+    browser.wait("document.querySelector('#preview-panel')?.hidden === false", "local preview")
+    before = browser.message({"type": "getSettings"})["settings"]
+    path = "/preview-fixture?token=private-value"
+    for host, decision in ((BLOCKED, "blocked"), (CONTROL, "unmatched")):
+        browser.script("""
+          const field = document.querySelector('#preview-address');
+          field.value = arguments[0];
+          field.dispatchEvent(new Event('input', {bubbles:true}));""", url(host, path))
+        browser.click("#preview-run")
+        browser.wait(f"document.querySelector('#preview-result:not([hidden])')?.dataset.decision === '{decision}'",
+                     "local preview " + decision)
+        result = browser.script("return document.querySelector('#preview-result').textContent")
+        assert host in result and "preview-fixture" not in result and "private-value" not in result
+    assert browser.message({"type": "getSettings"})["settings"] == before
+    assert not any(route.startswith("/preview-fixture") for _, route in seen)
+    print("Verified automatic saves and local previews without destination requests")
     browser.call("WebDriver:Refresh")
     browser.wait("document.querySelector('#blocklist')?.value === " + json.dumps(BLOCKED), "persisted private settings")
+    assert browser.script("return document.querySelector('#preview-address').value === '' && document.querySelector('#preview-result').hidden")
     assert browser.promise("browser.storage.local.get(null)") == {}
     rules = browser.promise("browser.declarativeNetRequest.getDynamicRules().then(rules => rules.map(r => r.id))")
     assert 3 in rules and 6 in rules
@@ -319,6 +399,41 @@ def exercise(browser, server, origin, screenshots, downloads):
     original_tab = browser.call("WebDriver:GetWindowHandle")
     check_tab = browser.call("WebDriver:NewWindow", {"type": "tab"})["handle"]
     browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
+    # Keep the reader open while the settings tab changes one protection at a time.
+    browser.navigate(url(READER, "/document/fixture"))
+    reader_visible = """['page','next','decline','accept','play'].every(id =>
+        document.getElementById(id)?.getBoundingClientRect().height > 0)"""
+    ads_hidden = """['bar','slot','provider'].every(id => document.getElementById(id)?.getBoundingClientRect().height === 0)"""
+    browser.wait(ads_hidden, "hidden reader promotion and adhesion bar")
+    assert browser.script("return " + reader_visible)
+    assert browser.script("return !document.body.dataset.accepted && !document.querySelector('#declined')")
+    assert not seen[READER, "/fixture-decline"]
+    assert fetch(READER, "/document/page-two") and seen[READER, "/document/page-two"] == 1
+    assert not fetch(READER_EVENTS, "/log/dd") and not seen[READER_EVENTS, "/log/dd"]
+    browser.click("#next")
+    assert browser.script("return document.getElementById('page').textContent") == "Page two"
+    browser.click("#decline")
+    browser.wait("document.body.dataset.saved === 'true'", "explicit cookie choice")
+
+    def change_reader_options(patch):
+        browser.call("WebDriver:SwitchToWindow", {"handle": original_tab})
+        browser.set_options(patch)
+        browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
+
+    change_reader_options({"cosmeticFiltering": False})
+    browser.wait("['bar','slot','provider'].every(id => document.getElementById(id)?.getBoundingClientRect().height > 0)",
+                 "restored reader promotions")
+    assert not fetch(READER_EVENTS, "/log/dd") and not seen[READER_EVENTS, "/log/dd"]
+    change_reader_options({"cosmeticFiltering": True, "blockResources": False})
+    browser.wait(ads_hidden, "reapplied reader cosmetics")
+    assert fetch(READER_EVENTS, "/log/dd") and seen[READER_EVENTS, "/log/dd"] == 1
+    change_reader_options({"blockResources": True})
+    browser.call("WebDriver:Refresh")
+    browser.wait(ads_hidden, "restored reader protection")
+    assert browser.script("return " + reader_visible + " && !!document.querySelector('#declined') && !document.body.dataset.accepted")
+    assert seen[READER, "/fixture-decline"] == 1
+    assert not fetch(READER_EVENTS, "/log/dd") and seen[READER_EVENTS, "/log/dd"] == 1
+    print("Verified reader filtering, controls and explicit cookie choice on Firefox", flush=True)
     options()
     original = browser.message({"type": "getSettings"})["settings"]
     assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
@@ -511,21 +626,38 @@ def exercise(browser, server, origin, screenshots, downloads):
           throw new Error('The Firefox tab did not finish loading ' + address);
         })()""", tab_id, address, previous)
 
-    def toggle_action(selector, enabled, paused):
+    def toggle_action(selector, enabled, paused, level=None):
         # Keep Marionette on the options tab while the real action panel targets the selected web tab.
         settings = browser.promise("""(async () => {
-          const [selector, enabled, paused] = arguments;
+          const [selector, enabled, paused, level] = arguments;
           const pause = () => new Promise(resolve => setTimeout(resolve, 40));
           await browser.action.openPopup();
           for (let i=0; i<100; ++i) {
             const panel = browser.extension.getViews({type:'popup'})[0];
             const control = panel?.document?.querySelector(selector);
             if (control && !control.disabled && !control.hidden) {
+              if (level) {
+                const doc = panel.document;
+                doc.querySelector('#diagnose').click();
+                for (let j=0; j<80 && doc.querySelector('#report').hidden; ++j) await pause();
+                if (doc.activeElement?.id !== 'report-title' || doc.querySelector('#back').matches(':focus') ||
+                    doc.querySelector('#back').getBoundingClientRect().height < 44) {
+                  throw new Error('The diagnostic heading must receive initial focus and Back must remain touch accessible');
+                }
+                if (doc.querySelector('#report').hidden || doc.querySelector('#rules li') ||
+                    doc.querySelectorAll('#report-totals dd').length !== 1 ||
+                    !doc.querySelector('.report-note').textContent.includes('Firefox')) {
+                  throw new Error('Firefox must distinguish unavailable network counts from zero');
+                }
+                doc.querySelector('#back').click();
+              }
               control.click();
               for (let j=0; j<100; ++j) {
                 const {settings} = await browser.runtime.sendMessage({type:'getSettings'});
                 if (settings.enabled === enabled && settings.pausedSites.length === paused.length &&
-                    paused.every(host => settings.pausedSites.includes(host))) {
+                    paused.every(host => settings.pausedSites.includes(host)) &&
+                    (!level || (level === 'balanced' ? !settings.siteLevels :
+                      settings.siteLevels?.length === 1 && settings.siteLevels[0] === level))) {
                   panel.close();
                   return settings;
                 }
@@ -536,7 +668,7 @@ def exercise(browser, server, origin, screenshots, downloads):
             await pause();
           }
           throw new Error('The real Firefox toolbar popup did not apply ' + selector);
-        })()""", selector, enabled, paused)
+        })()""", selector, enabled, paused, level)
         assert settings["enabled"] is enabled and settings["pausedSites"] == paused, settings
 
     def fetch_imported(tab_id, expected):
@@ -594,10 +726,20 @@ def exercise(browser, server, origin, screenshots, downloads):
         assert seen[SOURCE, "/toolbar"] == 3 and seen[SECOND, "/inactive"] == 1, seen
         print("Verified site pause and resume with the real Firefox popup and an independent protected tab", flush=True)
 
+        for control, level in [("#essential", SOURCE + " essential"), ("#enhanced", SOURCE + " enhanced"),
+                               ("#enable", "balanced")]:
+            toggle_action(control, True, [], level)
+            active_doc = loaded_document(tab, active_url, active_doc)
+            assert loaded_document(inactive, inactive_url) == inactive_doc
+            fetch_imported(tab, False)
+            fetch_imported(inactive, False)
+        assert seen[CONTROL, "/imported"] == 3
+        print("Verified site levels, diagnostics and independent network filtering on Firefox", flush=True)
+
         toggle_action("#global-toggle", False, [])
         loaded_document(tab, active_url, active_doc)
         assert loaded_document(inactive, inactive_url) == inactive_doc
-        assert seen[SOURCE, "/toolbar"] == 4 and seen[SECOND, "/inactive"] == 1, seen
+        assert seen[SOURCE, "/toolbar"] == 7 and seen[SECOND, "/inactive"] == 1, seen
         fetch_imported(tab, True)
         fetch_imported(inactive, True)
         assert seen[CONTROL, "/imported"] == 5
@@ -641,15 +783,27 @@ def main():
         parser.error("Pass --firefox with the path to the desktop Firefox executable.")
     with zipfile.ZipFile(args.package) as archive:
         manifest = json.loads(archive.read("manifest.json"))
+        static_rules = json.loads(archive.read("legacy-ad-rules.json"))
     addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
     addon_uuid = str(uuid.uuid4())
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="netwarden-firefox-") as directory, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+    with (tempfile.TemporaryDirectory(prefix="netwarden-firefox-") as directory,
+          ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server,
+          ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as reader):
         profile = Path(directory) / "profile"
         profile.mkdir()
-        server.receipts = Counter()
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        # The reader is HSTS-preloaded. Keep HTTPS local without changing HSTS or installing a CA.
+        key, cert = Path(directory) / "reader.key", Path(directory) / "reader.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", f"/CN={READER}", "-addext", f"subjectAltName=DNS:{READER},DNS:{READER_EVENTS}",
+                        "-keyout", key, "-out", cert], check=True, stderr=subprocess.DEVNULL)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        reader.socket = tls.wrap_socket(reader.socket, server_side=True)
+        server.receipts = reader.receipts = Counter()
+        for fixture in (server, reader):
+            threading.Thread(target=fixture.serve_forever, daemon=True).start()
         with closing(socket.socket()) as port:
             port.bind(("127.0.0.1", 0))
             marionette_port = port.getsockname()[1]
@@ -683,7 +837,7 @@ def main():
                                                            "allowPrivateBrowsing": True})
                 assert installed == addon_id
                 browser.call("WebDriver:SetWindowRect", {"width": 1440, "height": 1024})
-                exercise(browser, server, "moz-extension://" + addon_uuid, args.screenshots, downloads)
+                exercise(browser, server, reader, "moz-extension://" + addon_uuid, args.screenshots, downloads, static_rules)
             except Exception:
                 print(log.read_text(errors="replace")[-4500:], flush=True)
                 raise
@@ -694,6 +848,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+                reader.shutdown()
                 server.shutdown()
 
 

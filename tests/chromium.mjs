@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
+import { adPrivacyHosts, respondAdPrivacy, testAdPrivacy } from "./helpers/ad-privacy.mjs";
 import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testDailymotionSkip } from "./helpers/dailymotion-player.mjs";
 import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
@@ -38,7 +39,8 @@ const doubleIdnFixture = new URL("https://g\u043e\u03bfgle.com").hostname;
 const conversionPixels = [
   ["px.ads.linkedin.com", "/collect/?pid=fixture", "/collection"],
   ["ct.pinterest.com", "/v3/?event=pagevisit", "/v30/"],
-  ["s.pinimg.com", "/ct/core.js", "/media/photo.jpg"]
+  ["s.pinimg.com", "/ct/core.js", "/media/photo.jpg"],
+  ["pub.dv.tech", "/dvtag/sample/pub.js", "/dvtag-preview/example.js"]
 ];
 const fixture = `<!doctype html><meta charset="utf-8"><title>Local inbox fixture</title>
   <a id="direct" href="${other}/cached">Direct link</a>
@@ -71,6 +73,14 @@ async function localServer(temp) {
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     recordReceipt(hits, { host: req.headers.host, path: req.url });
+    if (req.headers.host === "fr.scribd.com" && req.url === "/reader-choice") {
+      const declined = (req.headers.cookie || "").split("; ").includes("reader_choice=declined");
+      if (req.method === "POST") res.setHeader("Set-Cookie", "reader_choice=declined; Path=/; Secure; HttpOnly; SameSite=Lax");
+      res.writeHead(200, {"cache-control": "no-store"});
+      res.end(String(declined));
+      return;
+    }
+    if (respondAdPrivacy(req, res)) return;
     if (respondBaseUri(req, res)) return;
     if (respondStreamingEmbed(req, res)) return;
     if (subscription.respond(req, res)) return;
@@ -179,9 +189,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     server = site.server;
     sockets = await startWebSocketFixture(server);
     t.after(() => checkReceipts(site.hits, site.subscription.requests, sockets.requests, sockets.handshakes));
-    const maps = ["first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    const maps = ["fr.scribd.com", "wa.scribd.com", "scribd.com.example", "first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
+      "securepubads.g.doubleclick.net", "googleads.g.doubleclick.net",
+      "www.lemonde.fr", "www.lefigaro.fr", "www.theverge.com", "www.theguardian.com",
+      "www.marmiton.org", "www.clubic.com", "www.allocine.fr", "www.7sur7.be", "www.techradar.com", ...adPrivacyHosts,
       doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts([...site.presets, ...categoryFixtures])]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
@@ -277,6 +290,18 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const installType = await popup.evaluate("chrome.management.getSelf().then(info => info.installType)");
       assert.equal(installType, "sideload");
     }
+
+    await t.test("Chromium accepts all packaged static expressions with their declared case flags", async () => {
+      const packaged = JSON.parse(await readFile(join(extension, "legacy-ad-rules.json"), "utf8"));
+      const expressions = packaged.filter(rule => rule.condition.regexFilter);
+      assert.ok(expressions.length);
+      for (const {id, condition} of expressions) {
+        const query = {regex: condition.regexFilter, isCaseSensitive: condition.isUrlFilterCaseSensitive === true,
+          requireCapturing: false};
+        const result = await popup.evaluate("chrome.declarativeNetRequest.isRegexSupported(" + JSON.stringify(query) + ")");
+        assert.equal(result.isSupported, true, "Rejected static rule " + id + " (" + result.reason + ")");
+      }
+    });
 
     await t.test("a fresh French Chromium profile localizes the popup, settings and inbox prompt automatically", async () => {
       await enabled(false);
@@ -522,7 +547,6 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         const select = document.querySelector('option[value="fr"]').parentElement;
         select.value = 'fr';
         select.dispatchEvent(new Event('change', {bubbles:true}));
-        document.querySelector('#settings-form').requestSubmit();
       })()`);
       await until("persisted French UI", async () => (await settings()).settings.language === "fr");
       const reopened = await open(extensionUrl + "/popup.html");
@@ -601,6 +625,35 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       })()`);
     }
 
+    const saved = () => until("completed automatic save", () => options.evaluate(
+      "document.getElementById('save-status')?.dataset.state === 'saved' && !document.getElementById('editor').disabled"));
+
+    await t.test("direct navigation previews keep addresses local even in all-links mode", async () => {
+      const {mode, blocklist, allowlist} = (await settings()).settings;
+      try {
+        await set({mode: "listed", blocklist: ["destination.test"], allowlist: []});
+        await until("preview and filter modes ready", () => options.evaluate(
+          "!document.querySelector('#preview-panel')?.hidden && document.querySelector('input[value=listed]')?.checked"));
+        await options.click('input[name="mode"][value="all"]');
+        await saved();
+        const before = (await settings()).settings;
+        assert.equal(before.mode, "all");
+        for (const [host, decision] of [["destination.test", "blocked"], ["first-load.example", "unmatched"]]) {
+          await selectValue("#preview-address", "https://" + host + "/preview-fixture?token=private-value");
+          await options.click("#preview-run");
+          await until("local preview " + decision, () => options.evaluate(
+            "document.querySelector('#preview-result:not([hidden])')?.dataset.decision === " + JSON.stringify(decision)));
+          const result = await options.evaluate("document.getElementById('preview-result').textContent");
+          assert.ok(result.includes(host));
+          assert.doesNotMatch(result, /preview-fixture|private-value/);
+        }
+        assert.deepEqual((await settings()).settings, before);
+        assert.equal(site.hits.some(hit => hit.path.startsWith("/preview-fixture")), false);
+      } finally {
+        await set({mode, blocklist, allowlist});
+      }
+    });
+
     await t.test("accessible protection switches persist independently with keyboard and pointer input", async () => {
       const expected = {blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
         blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
@@ -609,7 +662,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const readSwitches = () => options.evaluate(
         JSON.stringify(ids) + ".map(id => document.getElementById(id).checked)");
       const ready = () => until("saved settings displayed", () => options.evaluate(
-        "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
+        "document.querySelector('#settings-form')?.hidden === false && !document.querySelector('#editor').disabled && " +
+        "['saved', 'autosave'].includes(document.querySelector('#save-status')?.dataset.state)"));
       await ready();
       assert.deepEqual(await readSwitches(), Object.values(expected));
       const {nodes} = await options.call("Accessibility.getFullAXTree");
@@ -639,7 +693,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
             await options.click("#" + id);
           }
           expected[id] = !expected[id];
-          await options.click("#save");
+          await saved();
           await until("persisted " + id, async () => {
             const current = (await settings()).settings;
             return ids.every(key => current[key] === expected[key]);
@@ -663,14 +717,13 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const canvas = () => options.evaluate("getComputedStyle(document.documentElement).backgroundColor");
       const dark = await canvas();
       await selectValue("#theme", "light");
-      await options.click("#save");
+      await saved();
       await appearance(options, "light");
       await appearance(popup, "light");
-      await until("completed light theme save", () => options.evaluate(
-        "document.querySelector('#theme').value === 'light' && !document.querySelector('#editor').disabled && document.querySelector('#save').disabled"));
+      assert.equal(await options.evaluate("document.querySelector('#theme').value"), "light");
       assert.notEqual(await canvas(), dark);
       await selectValue("#theme", "dark");
-      await options.click("#save");
+      await saved();
       await appearance(popup, "dark");
       assert.equal((await settings()).settings.theme, "dark");
     });
@@ -728,6 +781,10 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await goInbox();
         const before = count("/nested");
         await expectBlockedNavigation(exact, () => page.click("#nested button"));
+        // Wait for the worker's warning navigation before starting the next document.
+        await until("warning for the imported exact URL", () => page.evaluate(
+          "document.querySelector('#warning-host')?.textContent === 'destination.test' && " +
+          "document.querySelector('#evidence-list')?.textContent.includes('my-rules.txt')"));
         assert.equal(count("/nested"), before);
         await goInbox();
         const scriptBefore = count("/script");
@@ -1142,6 +1199,37 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await set({ cosmeticFiltering: true });
     });
 
+    await t.test("advertising requests and cookie sync stop before transmission while consent and account resources load",
+      () => testAdPrivacy(open, set, site));
+
+    await t.test("reader telemetry stops before transmission without changing an explicit cookie preference", async () => {
+      await set({enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [], blocklist: []});
+      const tab = await open("https://fr.scribd.com/document/fixture");
+      try {
+        await until("reader fixture", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+        const choice = () => tab.evaluate("fetch('/reader-choice').then(r=>r.text())");
+        const event = () => tab.evaluate("fetch('https://wa.scribd.com/log/dd', {mode:'no-cors',cache:'no-store'}).then(()=>true,()=>false)");
+        const arrivals = () => site.hits.filter(hit => hit.host === "wa.scribd.com" && hit.path === "/log/dd").length;
+        await tab.evaluate("document.body.innerHTML = '<div role=dialog><button id=decline>Decline</button></div>';" +
+          "document.getElementById('decline').onclick = () => fetch('/reader-choice', {method:'POST'}).then(()=>document.title='Saved')");
+        assert.equal(await choice(), "false");
+        assert.equal(await event(), false);
+        assert.equal(arrivals(), 0);
+        await tab.click("#decline");
+        await until("recorded a deliberate choice", () => tab.evaluate("document.title === 'Saved'"));
+        await set({blockResources: false});
+        assert.equal(await event(), true);
+        assert.equal(arrivals(), 1);
+        await set({blockResources: true, cosmeticFiltering: false});
+        assert.equal(await event(), false);
+        assert.equal(arrivals(), 1);
+        assert.equal(await choice(), "true");
+      } finally {
+        await tab.close();
+        await set({cosmeticFiltering: true});
+      }
+    });
+
     await t.test("conversion tags stop before the network while other resources on each host load", async () => {
       await set({ enabled: true, mode: "listed", blockResources: true, allowlist: [], blocklist: [] });
       const tab = await open("https://first-load.example/tag-fixture");
@@ -1196,18 +1284,20 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           "document.querySelector('.warning-rule')?.checkVisibility() && document.querySelector('#warning-continue')?.checkVisibility()"));
         for (const [tab, name, required] of [
           [popup, "popup", ["#open-settings", "#enable", "#disable"]],
-          [options, "options", ["#save", "#language", ".protection-option", "#import-list", "#restore-backup"]],
+          [options, "options", ["#save-status", "#language", ".protection-option", "#preview-address", "#preview-run", "#import-list", "#restore-backup"]],
           [warning, "warning", ["#warning-host", ".warning-rule", "#warning-back", "#warning-continue"]]
         ]) {
           try {
-            for (const [width, height, touch] of [[320, 740, true], [360, 740, true], [412, 740, true], [640, 300, false]]) {
+            const sizes = [[320, 740, true], [360, 740, true], [412, 740, true], [640, 300, false]];
+            if (tab === popup) sizes.unshift([190, 600, false]);
+            for (const [width, height, touch] of sizes) {
               const label = name + " at " + width + "x" + height;
               await tab.call("Emulation.setTouchEmulationEnabled", {enabled: touch});
               await tab.call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: true});
               await until(label, () => tab.evaluate("document.documentElement.clientWidth === " + width +
                 " && matchMedia('(pointer: coarse)').matches === " + touch));
               const result = await tab.evaluate(`(() => {
-                const controls = 'button, a[href], select, textarea, input[type=url], .choice, .check-option, .protection-option';
+                const controls = 'button, a[href], select, textarea, input[type=url], #preview-address, .choice, .check-option, .protection-option';
                 const invalid = Array.from(document.querySelectorAll(controls)).filter(node => {
                   if (!node.checkVisibility()) return false;
                   const box = node.getBoundingClientRect();
@@ -1329,14 +1419,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       assert.deepEqual(languages.toSorted(), ["de", "en", "es", "fr", "it", "nl", "pl", "pt"]);
       for (const language of languages) {
         await selectValue("#language", language);
+        await saved();
         assert.equal(await options.evaluate("document.documentElement.lang"), language);
-        await options.click("#save");
         await until("localized popup in " + language, () =>
           popup.evaluate("document.documentElement.lang === " + JSON.stringify(language)));
         assert.equal((await settings()).settings.language, language);
         assert.equal(await popup.evaluate("document.body.scrollWidth <= document.documentElement.clientWidth"), true);
-        await until("language preference saved", () => options.evaluate(
-          "document.querySelector('#save').disabled && !document.querySelector('#editor').disabled"));
       }
     });
 

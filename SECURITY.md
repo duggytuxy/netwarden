@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.2.1](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.1) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.2.2](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.2) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -24,6 +24,18 @@ With network protection enabled, the worker also registers a packaged script in 
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
 
+## Site controls and diagnostics in 0.2.2
+
+The toolbar checks the active web tab, regular window and browser document before changing the site level. Manual blocks retain priority. A content script receives the applicable level without the stored list of overrides. Restores validate canonical hostnames, allowed values, duplicates and entry count. The additional visual selectors ship in the package. External lists cannot supply executable code or visual selectors.
+
+When the browser provides a native regular expression probe, the worker checks new built-in patterns before changing the active rules. A failed check rejects the update. If the browser refuses a move to a static ruleset, NETwarden can retain an identical installed dynamic policy. Recovery restores the previous rule storage type before retrying interrupted preference writes. Imports use domain and literal URL rules. The browser remains responsible for enforcing native rule limits.
+
+Treat diagnostic figures as partial observations. They are unsuitable for incident attribution or audit evidence. External styles can affect an estimate, and another extension may also block a request. Firefox omits network attribution. [Scope and retention](PRIVACY.md#what-stays-in-your-browser)
+
+## Destination tests in 0.2.2
+
+[Testing a destination](docs/user-guide.md#test-a-destination) is a local simulation of a direct visit in a regular window. It requires no additional browser permission. The test excludes link modes and redirects. A result cannot establish that a site is safe.
+
 ## Protection dashboard
 
 The [dashboard](docs/user-guide.md#protection-dashboard) accepts a fixed aggregate schema. The background script checks the calling extension, page, frame and regular tab. It samples up to three imported browser rules outside the policy write queue. Unknown or excessive exclusion counts, an API failure or a concurrent configuration change make the sample unavailable. The dashboard does not use browser history or the automatic block cache. Neither export includes rule contents or URLs.
@@ -36,7 +48,7 @@ Each of the 18 [optional categories](README.md#category-subscriptions) uses a fi
 
 A matching URL alone does not authorize a switch to remove a manually added or restored subscription. Check ownership, exact address and current source identity before changing an existing subscription. Keep offline snapshots offline. The 15 new addresses remain subject to Firefox’s custom-source permission when entered manually or restored for updates. Switching them on from the category controls requires no new browser permission.
 
-Review source validation, stale updates and parsing limits against [OWASP browser extension guidance](https://cheatsheetseries.owasp.org/cheatsheets/Browser_Extension_Vulnerabilities_Cheat_Sheet.html), [CWE-863](https://cwe.mitre.org/data/definitions/863.html), [CWE-367](https://cwe.mitre.org/data/definitions/367.html) and [CWE-400](https://cwe.mitre.org/data/definitions/400.html). For managed deployments, compare the browser’s scope with [ANSSI gateway recommendations R28 to R30](https://messervices.cyber.gouv.fr/documents-guides/anssi-guide-passerelle_internet_securisee-v3.pdf#page=37).
+Review source validation, stale updates and parsing limits against [OWASP browser extension guidance](https://cheatsheetseries.owasp.org/cheatsheets/Browser_Extension_Vulnerabilities_Cheat_Sheet.html), [CWE-863](https://cwe.mitre.org/data/definitions/863.html), [CWE-367](https://cwe.mitre.org/data/definitions/367.html) and [CWE-400](https://cwe.mitre.org/data/definitions/400.html). For managed deployments, compare the browser’s scope with [ANSSI gateway recommendations R28 to R30](https://messervices.cyber.gouv.fr/documents-guides/anssi-guide-passerelle_internet_securisee-v3.pdf#page=36).
 
 ## Optional protections in 0.1.21
 
@@ -78,7 +90,7 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.2.1 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.2.2 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
 

@@ -93,6 +93,14 @@ globalThis.NetwardenRequestMatcher = (() => {
     return coreMatchers;
   }
 
+  // No initiator or tab is implied by an address entered in the settings.
+  // The caller handles the higher-priority site pause (allowAllRequests).
+  function directNavigation(url, rules) {
+    const suffixes = hostSuffixes(url.hostname);
+    const details = {type: "main_frame", method: "GET"};
+    return coreFor(rules).filter(({matches}) => matches(details, url, suffixes, [])).map(({rule}) => rule.id);
+  }
+
   function addCandidate(index, key, candidate) {
     const previous = index.get(key);
     if (!previous) index.set(key, candidate);
@@ -241,5 +249,5 @@ globalThis.NetwardenRequestMatcher = (() => {
     return matchFeed(index, url, requestSuffixes, method) ?? navigationMode;
   }
 
-  return Object.freeze({match, navigationEvidence, clear});
+  return Object.freeze({match, directNavigation, navigationEvidence, clear});
 })();

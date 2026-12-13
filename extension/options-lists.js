@@ -34,7 +34,7 @@ globalThis.NetwardenListsPanel = (() => {
   });
   const errors = new Set([
     "chooseFileError", "invalidUrl", "tooLarge", "downloadFailed", "invalidList",
-    "emptyList", "ruleLimit", "storageError", "fileAccessError", "regularWindowRequired", "customSubscriptionConsent",
+    "emptyList", "ruleLimit", "unsupportedRule", "storageError", "fileAccessError", "regularWindowRequired", "customSubscriptionConsent",
     "categoryChanged"
   ]);
   let subscriptionsAllowed;
