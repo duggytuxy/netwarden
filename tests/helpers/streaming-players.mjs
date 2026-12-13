@@ -180,6 +180,7 @@ async function mountMedia(ad) {
 
 async function playFixture(page, ad, skip) {
   await until("local video fixture", () => page.evaluate("document.title === 'Local inbox fixture'"));
+  await page.call("Page.bringToFront");
   await page.evaluate("(" + mountMedia + ")(" + JSON.stringify(ad) + ")");
   await until("seekable media and loaded WebVTT tracks", () => page.evaluate(
     "media.seekable.length > 0 && media.seekable.end(0) === 40 && media.textTracks.length === 2" +
@@ -192,15 +193,20 @@ async function playFixture(page, ad, skip) {
   await until("ordinary video and captions advance", () => page.evaluate(
     "media.currentTime > 0.15 && media.videoWidth > 0 && [...media.textTracks].every(t => t.activeCues?.length === 1)"));
   assert.deepEqual(await page.evaluate("window.seekEvents"), [], "an editorial title and sponsored subtitle must keep playing");
-  // Cross the boundary through normal playback, never while a slow seek is still pending.
-  await page.evaluate("media.pause(); media.currentTime = 3.8");
-  await until("seek settled in the opening chapter", () => page.evaluate(
-    "media.paused && !media.seeking && media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA" +
-    " && [...media.textTracks].some(t => t.kind === 'chapters' && t.activeCues?.[0]?.startTime === 0)"));
-  await page.click("#play");
+  // Play across the real cue boundary. A setup seek could leave Chromium
+  // reporting the opening cue long after the playhead entered the sponsor.
   if (skip) {
-    await until("active sponsor chapter skipped to the next chapter", () => page.evaluate(
-      "window.seekEvents.some(time => Math.abs(time - 12) < 0.25) && media.currentTime > 12.1"));
+    try {
+      await until("active sponsor chapter skipped to the next chapter", () => page.evaluate(
+        "Math.abs(window.seekEvents[0] - 12) < 0.25 && media.currentTime > 12.1"));
+    } catch (error) {
+      const state = await page.evaluate(`({
+        host: location.hostname, paused: media.paused, seeking: media.seeking, time: media.currentTime,
+        ready: media.readyState, seeks: window.seekEvents.slice(-6),
+        chapter: [...media.textTracks].find(t => t.kind === "chapters")?.activeCues?.[0]?.startTime
+      })`);
+      throw new Error(error.message + " " + JSON.stringify(state), {cause: error});
+    }
     await page.evaluate("media.currentTime = 5");
     await until("manual replay advances", () => page.evaluate("media.currentTime > 5.3"));
     assert.ok(await page.evaluate("media.currentTime < 7"), "the viewer can intentionally revisit the same chapter");
@@ -210,6 +216,7 @@ async function playFixture(page, ad, skip) {
   } else {
     await until("sponsor plays when automatic skipping is inactive", () => page.evaluate("media.currentTime > 4.5"));
     assert.ok(await page.evaluate("media.currentTime < 6"), "there must be no automatic seek");
+    assert.deepEqual(await page.evaluate("window.seekEvents"), [], "inactive filtering must never move the playhead");
   }
   assert.ok(await page.evaluate("media.getVideoPlaybackQuality().totalVideoFrames > 0 && media.controls && !media.paused" +
     " && media.playbackRate === 1 && media.volume === 0.6" +

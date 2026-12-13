@@ -193,7 +193,8 @@ async function localServer(temp) {
     finishImage() { stalledImage?.end(); }, finishFollowUp: followUp.resolve };
 }
 
-test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 120000 }, async t => {
+// The seven chapter fixtures play the full opening, adding about 26 seconds to the suite.
+test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 150000 }, async t => {
   const temp = await mkdtemp(join(tmpdir(), "netwarden-chromium-"));
   let browser;
   let server;
