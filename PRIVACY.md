@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.2.1 for Chrome and Chromium and 0.1.18 through 0.2.1 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. Version 0.2.1 is a local release candidate. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.2.1 for Chrome and Chromium and 0.1.18 through 0.2.1 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## Protection dashboard
 

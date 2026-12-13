@@ -2,7 +2,7 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.2.1 candidate, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.1 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
 
@@ -14,7 +14,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![Earlier NETwarden 0.2.0 interface with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.1 interface with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -58,7 +58,7 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-The NETwarden 0.2.1 candidate targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.1 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
@@ -179,7 +179,7 @@ An import accepts up to 32 MiB and one million entries, subject to Chromium's ru
 
 ### Block by category
 
-In a regular window, open **Settings → Block by category**. The 0.2.1 candidate offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
+In a regular window, open **Settings → Block by category**. NETwarden 0.2.1 offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
 
 | Group in settings | Categories |
 | --- | --- |
@@ -211,7 +211,7 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
-Updating from 0.2.0 to the local 0.2.1 candidate keeps your mode, protection state, site pauses, manual rules and imported lists. A previously subscribed URL that now matches a new category stays under **Imported filter lists**. On Firefox, check the [custom subscription permission](#desktop-firefox) if updates are unavailable.
+Updating from 0.2.0 to 0.2.1 keeps your mode, protection state, site pauses, manual rules and imported lists. A previously subscribed URL that now matches a new category stays under **Imported filter lists**. On Firefox, check the [custom subscription permission](#desktop-firefox) if updates are unavailable.
 
 NETwarden 0.2.0 uses the existing 0.1.21 settings and backup formats. An update from 0.1.21 retains the global state, mode, site pauses, domain rules and imported lists. It does not subscribe to new categories. A matching existing HTTPS subscription stays under Imported filter lists. The PDF and JSON reports are separate from configuration backups.
 

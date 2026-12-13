@@ -20,13 +20,13 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-**NETwarden 0.2.1 is a local release candidate.** It expands [Block by category](docs/user-guide.md#block-by-category) from 3 to 18 optional domain lists. New filters start off. Upgrading keeps existing subscriptions and requires no additional browser permissions. Review the [sources and coverage](#filter-lists-and-sources) before enabling a category.
+**NETwarden 0.2.1** expands [Block by category](docs/user-guide.md#block-by-category) from 3 to 18 optional domain lists. New filters start off. Upgrading keeps existing subscriptions and requires no additional browser permissions. Review the [sources and coverage](#filter-lists-and-sources) before enabling a category.
 
 **NETwarden 0.2.0** introduced optional [gambling, adult content and social media subscriptions](docs/user-guide.md#block-by-category) and a [Protection dashboard](docs/user-guide.md#protection-dashboard). Check a sample of installed rules, recent list checks and import capacity for one profile. Save a paired PDF and JSON snapshot for an audit. These metrics require no browser history. The [web filtering pilot](docs/web-filter-pilot.md) separates the working features from the proposed enterprise controls and comparison with a proxy.
 
 **Version 0.1.21** added three optional protections. Check links for imitations of domains you trust, stop password forms that switch recipients after focus, and limit which sites can supply scripts. All three start off. Your settings, site pauses and lists stay in place. No new browser permissions are required.
 
-[Set up the optional protections](docs/user-guide.md#optional-domain-form-and-script-protections) · [Pause a site](docs/user-guide.md#pause-one-site) · [Chrome and Firefox downloads for 0.2.0](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.0)
+[Set up the optional protections](docs/user-guide.md#optional-domain-form-and-script-protections) · [Pause a site](docs/user-guide.md#pause-one-site) · [Chrome and Firefox downloads for 0.2.1](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.1)
 
 ## Features at a glance
 
@@ -74,7 +74,7 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 ## Filter lists and sources
 
-Choose one of five general presets under **Settings → Imported filter lists** and select **Import list**. In the 0.2.1 candidate, **Settings → Block by category** adds 18 independent switches. Enabling one starts a separate HTTPS subscription immediately. NETwarden checks subscribed lists about once an hour, even with filtering off. No list is required.
+Choose one of five general presets under **Settings → Imported filter lists** and select **Import list**. In 0.2.1, **Settings → Block by category** offers 18 independent switches. Enabling one starts a separate HTTPS subscription immediately. NETwarden checks subscribed lists about once an hour, even with filtering off. No list is required.
 
 ### General presets
 
@@ -155,7 +155,7 @@ The Firefox edition uses the same link rules, offline filter lists and eight int
 
 Use Firefox for Android 153 or later. Check [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/netwarden/) for the latest Mozilla-signed version available on Android. Desktop and Android share the same Firefox ZIP, add-on ID and permissions. The GitHub ZIP is for development and temporary testing.
 
-On an Android 14 emulator with Firefox 162.0, the 0.2.1 candidate downloaded all 18 [category lists](#category-subscriptions) over HTTPS from their publishers. All switches started off. Restoring the backup offline preserved every imported domain. The lists are optional and can change between updates. [Repeat the Android checks](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
+On an Android 14 emulator with Firefox 162.0, NETwarden 0.2.1 downloaded all 18 [category lists](#category-subscriptions) over HTTPS from their publishers. All switches started off. Restoring the backup offline preserved every imported domain. The lists are optional and can change between updates. [Repeat the Android checks](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
 
 In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause let a test request through on one site while it remained blocked in another tab. The same test also confirmed local list import and backup restoration.
 
@@ -172,7 +172,7 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the published 0.2.0 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. The example below uses a locally signed 0.2.1 candidate. For a disposable test key, use the ID printed by the signer.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the signed 0.2.1 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. For a disposable test key, use the ID printed by the signer.
 
    ```json
    {

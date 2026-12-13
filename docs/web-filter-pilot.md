@@ -2,7 +2,7 @@
 
 **Decision to make.** Can a managed browser enforce a named set of web access rules as reliably as the organization's current proxy, with less delay and acceptable operational risk? A successful pilot could move those decisions to the browser. The organization would still need a separate control for any required function outside that scope.
 
-This local pilot compares the 0.2.1 candidate against [v0.2.0](https://github.com/duggytuxy/netwarden/tree/v0.2.0). The baseline introduced three category subscriptions, a [local dashboard](user-guide.md#protection-dashboard), a bounded browser rule sample and paired JSON and PDF exports. The candidate offers [18 optional category subscriptions](user-guide.md#block-by-category). The proposed managed controls, fleet reporting, proxy comparison and performance targets below remain future work. No proxy equivalence or certification has been established.
+This local pilot compares NETwarden 0.2.1 against [v0.2.0](https://github.com/duggytuxy/netwarden/tree/v0.2.0). The baseline introduced three category subscriptions, a [local dashboard](user-guide.md#protection-dashboard), a bounded browser rule sample and paired JSON and PDF exports. The candidate offers [18 optional category subscriptions](user-guide.md#block-by-category). The proposed managed controls, fleet reporting, proxy comparison and performance targets below remain future work. No proxy equivalence or certification has been established.
 
 ## Define the boundary first
 
