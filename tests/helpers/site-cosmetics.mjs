@@ -55,6 +55,18 @@ const reader = '<div data-testid="sticky-wrapper"><button id="toolbar" data-e2e=
   '<div role="dialog" id="access"><button id="login">Sign in to continue</button></div></div>';
 const readerAds = ["adhesion", "insert", "rail"];
 const readerControls = ["first", "second", "related", "recommendations", "toolbar", "access", "login"];
+const publishers = [
+  ["www.lemonde.fr", '<div class="ds-ad-slot-ctn"><p>Ad</p><div class="dfp-slot ds-ad-slot" data-format="wide"></div></div>'],
+  ["www.lefigaro.fr", '<div class="fig-ad-content" data-format="top"><div data-figtag="wide"></div></div>'],
+  ["www.7sur7.be", '<div class="advertising-container-top"><div><div class="dfp-space"><div class="dfp" data-advert-orig-id="a"></div></div></div></div>'],
+  ["www.clubic.com", '<div class="ad-container"><div class="ad-content" data-slot="a"><div data-optidigital-slot="a">' +
+    '<a href="/provider" class="optidigital-brand-logo-link">Vendor</a></div></div></div>'],
+  ["www.theverge.com", '<div class="m-ad m-ad__dynamic_ad_unit" data-concert-ads-name="wide"></div>'],
+  ["www.theguardian.com", '<div class="top-banner-ad-container"><aside class="ad-slot-container" data-ad-slot="wide"></aside></div>'],
+  ["www.marmiton.org", '<div class="adslot__container"><div class="adslot__content" data-ad="top"></div></div>'],
+  ["www.allocine.fr", '<div class="main-banner"><div id="dfp-masthead" class="ad-masthead ad-item"></div></div>'],
+  ["www.techradar.com", '<div class="widget-ads" data-widget-type="a"><div data-ads-type="wide"></div></div>']
+];
 const fixtures = [
   {host: "fr.scribd.com", markup: reader, hidden: readerAds, visible: readerControls},
   {host: "scribd.com.example", markup: reader + notice, hidden: [], visible: [...readerControls, ...readerAds, "notice"]},
@@ -149,6 +161,7 @@ export async function testSiteCosmetics(open, set) {
         await testYouTubePanels(page, set);
       }
       if (host === "first-load.example") {
+        await testProviderSlots(page, set);
         await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
           '<amp-sticky-ad id="sticky" style="display:block;min-height:90px"><style></style>' +
           '<amp-embed type="doubleclick">Ad</amp-embed></amp-sticky-ad><div class="ad-slot">' +
@@ -195,7 +208,65 @@ export async function testSiteCosmetics(open, set) {
       await page.close();
     }
   }
+  for (const [host, markup] of publishers) await testPublisher(open, host, markup);
   for (const ad of profileAds) await testProfileFrame(open, set, ad);
+}
+
+async function testPublisher(open, host, markup) {
+  const page = await open("https://" + host + "/publisher");
+  try {
+    await until("publisher content", () => page.evaluate("document.title === 'Local inbox fixture'"));
+    await page.evaluate("document.body.innerHTML = " + JSON.stringify(
+      '<style>main>div {min-height:250px}</style><main>' + markup + '</main><button id="outside">Read</button>'));
+    const layout = () => page.evaluate("['main > div', '#outside'].map(s=>document.querySelector(s).getBoundingClientRect().height>0)");
+    await until(host + " drops the ad reservation", async () => !(await layout())[0]);
+    assert.deepEqual(await layout(), [false, true]);
+    await page.evaluate("document.querySelector('main > div').insertAdjacentHTML('beforeend', '<a href=\"/article\">Article</a>')");
+    assert.deepEqual(await layout(), [true, true], host + " preserves new editorial content");
+  } finally {
+    await page.close();
+  }
+}
+
+async function testProviderSlots(page, set) {
+  const layout = () => page.evaluate("Array.from(document.querySelectorAll('#provider-test [id]'), n=>n.getClientRects().length>0)");
+  await page.evaluate("document.body.insertAdjacentHTML('beforeend'," + JSON.stringify(
+    '<section id="provider-test"><div class="ad-placeholder" id="large"><div id="inner">' +
+    '<ins id="revive" data-revive-zoneid="1" data-revive-id="a">Ad</ins></div></div>' +
+    '<div id="native" data-ea-publisher="demo" data-ea-type="text">Ad</div>' +
+    '<div id="yandex_rtb_R-A-123">Ad</div><ins id="unfilled" data-ad-client="ca-pub-demo" data-ad-status="unfilled">Ad</ins>' +
+    '<amp-embed id="amp" type="adskeeper" data-widget="demo" data-website="test">Ad</amp-embed>' +
+    '<div class="ad-placement" id="mixed"><ins data-revive-id="demo">Note</ins><a href="/read">Read</a></div>' +
+    '<div id="control" data-ad-unit="reused"><button>Play</button></div><div id="notice-region" aria-live="polite" class="ad-container">Status</div>' +
+    '<div id="partial" data-ea-publisher="demo">Article</div></section>') + ")");
+  assert.deepEqual(await layout(), [false, false, false, false, false, false, false, true, true, true, true]);
+  await page.evaluate("document.getElementById('inner').insertAdjacentHTML('afterbegin','<button>Open</button>')");
+  assert.deepEqual((await layout()).slice(0, 3), [true, true, false]);
+  await set({cosmeticFiltering: false});
+  await until("restored provider slots", async () => (await layout()).every(Boolean));
+  await set({cosmeticFiltering: true});
+  await until("reactivated provider rules", async () => !(await layout())[2]);
+  await page.evaluate("document.getElementById('native').innerHTML = '<button>Keep</button>'");
+  assert.equal((await layout())[3], true, "provider markup recycled as an interactive widget");
+  // Chromium collapses frames rejected by DNR. Isolate the cosmetic verdict
+  // by loading these advertising and lookalike paths on the loopback server.
+  await set({blockResources: false});
+  await page.evaluate("document.getElementById('provider-test').innerHTML = " + JSON.stringify(
+    '<iframe id="ad" src="https://securepubads.g.doubleclick.net/gampad/ads?fixture"></iframe>' +
+    '<iframe id="adsense" src="//googleads.g.doubleclick.net/pagead/ads"></iframe>' +
+    '<iframe id="similar" src="https://securepubads.g.doubleclick.net/gampad/ads-guide"></iframe>' +
+    '<iframe id="embedded" src="https://first-load.example/?next=https://googleads.g.doubleclick.net/pagead/ads"></iframe>' +
+    '<iframe id="override" src="https://googleads.g.doubleclick.net/pagead/ads" srcdoc="Preferences"></iframe>' +
+    '<aside id="reused" class="ad-slot-container" data-ad-slot="a"><iframe srcdoc="Player"></iframe></aside>' +
+    '<div id="alert" data-ad-unit="live"><p role="alert">Important message</p></div>' +
+    '<button id="empty" class="ad-container" aria-label="Settings"></button>' +
+    '<div id="label" class="ad-slot" data-ad-slot="confirmed">Ad</div>'));
+  try {
+    assert.deepEqual(await layout(), [false, false, true, true, true, true, true, true, false]);
+  } finally {
+    await page.evaluate("document.getElementById('provider-test').remove()");
+    await set({blockResources: true});
+  }
 }
 
 async function testDetectionNotice(page, set) {

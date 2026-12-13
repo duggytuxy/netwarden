@@ -90,6 +90,14 @@ Open **Firewall settings → Filter mode**. The modes are listed from least to m
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Use hostnames without a scheme, port, path or wildcard.
 
+## Advertising requests and page layout
+
+The local 0.2.2 candidate adds 23 dedicated hosts to the packaged network rule. Eight handle analytics or conversion reporting, seven accept advertising bids and eight match advertising identifiers across services. These rules cover HTTP and HTTPS subresources, including supported pixels, scripts, beacons and frames. They leave the address bar and the parent domains of those services outside this rule. Use **Automatic blocklist** to investigate observed blocks. **Test a destination** checks direct visits, so it cannot reproduce an embedded request.
+
+Blocking a request before transmission also prevents that response from setting a cookie. NETwarden does not inspect cookie values, erase existing cookies or make a consent choice. Browser privacy settings still apply. The rules do not cover every tracking method or server-to-server exchange.
+
+**Hide ad spaces** recognizes specific combinations of provider attributes, frame addresses and surrounding markup, including slots inserted by page scripts after scrolling. A class such as `banner` or `sticky` is insufficient on its own. If a reader or consent control appears in a shared reservation, the layout can change back automatically. To isolate a display issue, disable **Hide ad spaces** while keeping **Block ad and tracker requests** on.
+
 ## Reader ads and privacy
 
 On Scribd, **Hide ad spaces** removes identified bottom and sidebar ads and marked promotional cards inserted between pages. It also hides a specific promotional ad blocker notice on supported video pages. The filter leaves reader controls, access requirements and cookie choices in place. To see the original layout again, pause protection for the site or turn off **Hide ad spaces**.

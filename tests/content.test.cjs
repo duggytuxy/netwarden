@@ -426,7 +426,8 @@ test("ad-slot cleanup is reversible, respects document rules and preserves exist
   p.change({ enabled: true });
   const sheet = p.document.adoptedStyleSheets[1];
   assert.match(sheet.css, /div-gpt-ad-/);
-  assert.match(sheet.css, /iframe\[id\^="google_ads_iframe_"/);
+  assert.ok(sheet.css.includes('iframe:is([id^="google_ads_iframe_"], [name^="google_ads_iframe_"], [id^="aswift_"]):not([srcdoc])'));
+  assert.ok(sheet.css.includes('iframe[src^="https://securepubads.g.doubleclick.net/gampad/ads?"]'));
   assert.match(sheet.css, /display: none !important/);
   assert.match(sheet.css, /\[data-ez-ph-id\]/);
   assert.match(sheet.css, /ezoic-pub-ad-placeholder-/);

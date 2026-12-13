@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
+import { adPrivacyHosts, respondAdPrivacy, testAdPrivacy } from "./helpers/ad-privacy.mjs";
 import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testDailymotionSkip } from "./helpers/dailymotion-player.mjs";
 import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
@@ -79,6 +80,7 @@ async function localServer(temp) {
       res.end(String(declined));
       return;
     }
+    if (respondAdPrivacy(req, res)) return;
     if (respondBaseUri(req, res)) return;
     if (respondStreamingEmbed(req, res)) return;
     if (subscription.respond(req, res)) return;
@@ -190,6 +192,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     const maps = ["fr.scribd.com", "wa.scribd.com", "scribd.com.example", "first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
+      "securepubads.g.doubleclick.net", "googleads.g.doubleclick.net",
+      "www.lemonde.fr", "www.lefigaro.fr", "www.theverge.com", "www.theguardian.com",
+      "www.marmiton.org", "www.clubic.com", "www.allocine.fr", "www.7sur7.be", "www.techradar.com", ...adPrivacyHosts,
       doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts([...site.presets, ...categoryFixtures])]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
     const profile = join(temp, "profile");
@@ -764,6 +769,10 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await goInbox();
         const before = count("/nested");
         await expectBlockedNavigation(exact, () => page.click("#nested button"));
+        // Wait for the worker's warning navigation before starting the next document.
+        await until("warning for the imported exact URL", () => page.evaluate(
+          "document.querySelector('#warning-host')?.textContent === 'destination.test' && " +
+          "document.querySelector('#evidence-list')?.textContent.includes('my-rules.txt')"));
         assert.equal(count("/nested"), before);
         await goInbox();
         const scriptBefore = count("/script");
@@ -1177,6 +1186,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
       await set({ cosmeticFiltering: true });
     });
+
+    await t.test("advertising requests and cookie sync stop before transmission while consent and account resources load",
+      () => testAdPrivacy(open, set, site));
 
     await t.test("reader telemetry stops before transmission without changing an explicit cookie preference", async () => {
       await set({enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [], blocklist: []});

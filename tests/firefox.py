@@ -70,6 +70,8 @@ class Fixture(BaseHTTPRequestHandler):
             body = b"""<!doctype html><meta charset=utf-8><title>Local reader</title>
               <div id="bar" class="randomized">
                 <div data-e2e="dismissible-ad-header-scribd_adhesion">Ad</div></div>
+              <div id="provider" class="ad-placement"><div><ins data-revive-zoneid="1" data-revive-id="sample">Ad</ins></div></div>
+              <div data-ad-unit="reused"><button id="play">Play</button></div>
               <main id="document_container"><div class="outer_page_container">
                 <article id="page">Document text</article>
                 <div class="between_page_portal_root" id="slot">
@@ -390,9 +392,9 @@ def exercise(browser, server, reader, origin, screenshots, downloads):
     browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
     # Keep the reader open while the settings tab changes one protection at a time.
     browser.navigate(url(READER, "/document/fixture"))
-    reader_visible = """['page','next','decline','accept'].every(id =>
+    reader_visible = """['page','next','decline','accept','play'].every(id =>
         document.getElementById(id)?.getBoundingClientRect().height > 0)"""
-    ads_hidden = """['bar','slot'].every(id => document.getElementById(id)?.getBoundingClientRect().height === 0)"""
+    ads_hidden = """['bar','slot','provider'].every(id => document.getElementById(id)?.getBoundingClientRect().height === 0)"""
     browser.wait(ads_hidden, "hidden reader promotion and adhesion bar")
     assert browser.script("return " + reader_visible)
     assert browser.script("return !document.body.dataset.accepted && !document.querySelector('#declined')")
@@ -410,7 +412,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads):
         browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
 
     change_reader_options({"cosmeticFiltering": False})
-    browser.wait("['bar','slot'].every(id => document.getElementById(id)?.getBoundingClientRect().height > 0)",
+    browser.wait("['bar','slot','provider'].every(id => document.getElementById(id)?.getBoundingClientRect().height > 0)",
                  "restored reader promotions")
     assert not fetch(READER_EVENTS, "/log/dd") and not seen[READER_EVENTS, "/log/dd"]
     change_reader_options({"cosmeticFiltering": True, "blockResources": False})

@@ -1,15 +1,30 @@
 (() => {
   "use strict";
 
+  // Only an exact ad endpoint or its query is a frame signature. An article
+  // with an ad URL in a parameter, a lookalike hostname or a player must stay.
+  const adFrames = ["securepubads.g.doubleclick.net/gampad/ads", "googleads.g.doubleclick.net/pagead/ads"]
+    .flatMap(path => ["https://", "//"].flatMap(prefix => {
+      const url = prefix + path;
+      return ['iframe[src="' + url + '"]', 'iframe[src^="' + url + '?"]'];
+    }));
+  // A srcdoc document takes precedence over the frame URL.
+  const frameEndpoint = ":is(" + adFrames.join(", ") + "):not([srcdoc])";
+  const adFrame = 'iframe:is([id^="google_ads_iframe_"], [name^="google_ads_iframe_"], [id^="aswift_"]):not([srcdoc])';
+  const providerSlots = [
+    'ins[data-ad-client^="ca-pub-"][data-ad-status="unfilled"]',
+    "ins[data-revive-zoneid][data-revive-id]", 'div[id^="yandex_rtb_R-A-"]',
+    'div[data-ea-publisher]:is([data-ea-type="text"], [data-ea-type="image"], [data-ea-type="logo-large-v1"])',
+    'amp-embed[type="adskeeper"][data-widget]:is([data-website], [data-publisher])'
+  ].join(", ");
   // Match explicit ad inventory, including Ezoic's separate marker and space
   // reservation. Either node can arrive first or appear without its sibling.
-  const slots = [
-    "ins.adsbygoogle", 'ins[data-ad-client^="ca-pub-"][data-ad-slot]',
-    "amp-ad", 'amp-embed:is([type="doubleclick"], [type="adsense"])', "div[data-ad-slot]", "div[data-ad-unit]",
+  const inventory = [
+    adFrame, "ins.adsbygoogle", 'ins[data-ad-client^="ca-pub-"][data-ad-slot]',
+    "amp-ad", 'amp-embed:is([type="doubleclick"], [type="adsense"])',
     "div[data-google-query-id]", 'div[id^="div-gpt-ad-"]',
     'div[id^="google_ads_iframe_"][id$="__container__"]',
-    'iframe[id^="google_ads_iframe_"]', 'iframe[name^="google_ads_iframe_"]',
-    'iframe[id^="aswift_"]', ':is(span, div)[data-ez-ph-id]',
+    ':is(span, div)[data-ez-ph-id]',
     ':is(span, div)[id^="ezoic-pub-ad-placeholder-"]',
     ':is(span, div).ezoic-adpicker-ad[data-inserter="adpicker"]'
   ].join(", ");
@@ -22,10 +37,30 @@
     pointer-events: none !important; overflow: clip !important;
     min-width: 0 !important; min-height: 0 !important; width: 0 !important; height: 0 !important;
     padding: 0 !important; border: 0 !important; }`;
+  const slots = inventory + ", " + providerSlots;
   const slot = ":is(" + slots + ")";
-  const adShell = wrappers + ":not([hidden], " + slot + "):not(:empty):not(:has(> :not(" + slots + ", script, style, template)))";
-  // Flatten whitespace-only and ad-only shells. Any direct text stays in flow.
-  const css = slot + ", " + wrappers + ":empty" + collapseSlot + adShell + " { display: contents !important; }";
+  // Reserved space must not take a recycled control or privacy prompt with it.
+  // Keep relational guards outside "slots", which is also used inside :has().
+  const interactive = ':is(button, input, select, textarea, form, video, audio, dialog, article, main, nav, ' +
+    '[contenteditable], [role="alert"], [role="status"], [role="button"], [role="dialog"], [role="alertdialog"], [role="toolbar"], [aria-live])';
+  function preserveContent(link = "a[href]") {
+    return ":not(" + interactive + "):not(:has(" + interactive + ", " + link + ", iframe:not(" + adFrame + ")))";
+  }
+  const noControls = preserveContent();
+  const reserved = ":is(div[data-ad-slot], div[data-ad-unit], aside.ad-slot-container[data-ad-slot])";
+  const guarded = ":is(" + providerSlots + ", " + reserved + ")" + noControls;
+  const neutral = ":not([role], [tabindex], [aria-label], [aria-labelledby], [aria-live], [hidden], [contenteditable])";
+  const shell = ":is(div, span, amp-sticky-ad)" + wrappers + neutral;
+  const adShell = shell + ":not(:empty):not(:has(> :not(" + slots + ", " + reserved + ", script, style, template)))";
+  const placement = "div:is(.ad-placeholder, .ad-placement, .google-auto-placed)" + neutral;
+  // Flatten at most one neutral wrapper around a confirmed placement.
+  // Keep the text, original controls and any sibling link in the page flow.
+  const inner = "div:only-child" + neutral;
+  const singleSlot = ":is(" + placement + ", " + placement + " > " + inner + "):has(> " + slot + ":only-child)";
+  const nested = placement + ":has(> " + inner + " > " + slot + ":only-child)";
+  const flatten = ":is(" + [adShell, singleSlot, nested].join(", ") + "):not(" + slot + ", " + reserved + ")" + noControls;
+  const css = flatten + " { display: contents !important; }" +
+    [frameEndpoint, inventory, shell + ":empty", guarded].join(", ") + collapseSlot;
   let sheet;
   let stopWatchingFrame;
   let stopWatchingCreatives;
@@ -732,7 +767,41 @@
     return [notice("div.warning_block", ""), notice("#adblock_tooltip", "div.warning_block:only-child > ")].join(", ") + collapseSlot;
   }
 
+  // Publisher reservations use separate labels and empty containers even
+  // when the network request was blocked. Do not select by "sticky" or size.
+  function publisherSlots(host) {
+    switch (host) {
+      case "www.lemonde.fr":
+        return ".ds-ad-slot-ctn:has(> .dfp-slot.ds-ad-slot[data-format])";
+      case "www.lefigaro.fr":
+        return ".fig-ad-content[data-format]:has(> .fig-ad-content__ad-placeholder-content, > [data-figtag])";
+      case "www.7sur7.be":
+        return ".advertising-container-top:has(> div:only-child > .dfp-space > .dfp[data-advert-orig-id])";
+      case "www.clubic.com":
+        return ".ad-container:has(> .ad-content[data-slot]:only-child > [data-optidigital-slot])";
+      case "www.theverge.com":
+        return ".m-ad.m-ad__dynamic_ad_unit[data-concert-ads-name]";
+      case "www.theguardian.com":
+        return ":is(.top-banner-ad-container, .top-fronts-banner-ad-container):has(> aside.ad-slot-container[data-ad-slot]:only-child)";
+      case "www.marmiton.org":
+        return ".adslot__container:has(> .adslot__content[data-ad])";
+      case "www.allocine.fr":
+        return ":is(#dfp-masthead.ad-masthead.ad-item:empty, .main-banner:has(> #dfp-masthead.ad-masthead.ad-item:only-child:empty))";
+      case "global.techradar.com":
+      case "www.techradar.com":
+        return ".widget-ads[data-widget-type]:has(> [data-ads-type])";
+      default:
+        return "";
+    }
+  }
+
   function siteRules(host) {
+    const placement = publisherSlots(host);
+    if (placement) {
+      // The ad vendor adds its own logo link even to an unfilled slot.
+      const keep = host === "www.clubic.com" ? preserveContent("a[href]:not(.optidigital-brand-logo-link)") : noControls;
+      return placement + keep + collapseSlot;
+    }
     if (host === "scribd.com" || host.endsWith(".scribd.com")) return readerAds();
     switch (videoSite.test(host) ? "youporn.com" : host) {
       case "dailymotion.com":
