@@ -39,7 +39,7 @@ NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.2.1.crx NETWARDEN_CRX=dist/netwarden-0.2
 
 The update test uses two CRX files signed with the same key and a fresh Chromium profile. For a test identity, sign both versions with the same disposable key. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
 
-For the local NETwarden 0.2.2 candidate, open the [Protection dashboard](user-guide.md#protection-dashboard) in a regular test profile. Check the empty state, a failed HTTPS refresh and a successful check of unchanged content. Change a setting in another tab, wait for the save confirmation and refresh. Check the bounded rule sample with protection on and off, missing rules, large exclusions and a concurrent edit. Verify that private windows cannot retrieve a snapshot and that neither manifest requests browser history.
+To test NETwarden 0.2.2, open the [Protection dashboard](user-guide.md#protection-dashboard) in a regular test profile. Check the empty state, a failed HTTPS refresh and a successful check of unchanged content. Change a setting in another tab, wait for the save confirmation and refresh. Check the bounded rule sample with protection on and off, missing rules, large exclusions and a concurrent edit. Verify that private windows cannot retrieve a snapshot and that neither manifest requests browser history.
 
 Export all three PDF stages and the matching JSON from one snapshot. Compare the SHA-256 digest, both pages and all measurements. Verify translated labels and mobile widths. Check that no hostnames, list addresses, filenames or tokens from the fixtures appear in either export. Exercise each optional category independently with synthetic hosts, confirm the allowed control reaches the test origin and confirm the blocked request does not. Retest after removal, restoration and an interrupted update.
 
@@ -79,7 +79,7 @@ web-ext run --target firefox-android --source-dir "$firefox_dir" \
   --adb-device emulator-5554 --firefox-apk org.mozilla.firefox
 ```
 
-For a live 0.2.1 check, use a disposable regular profile. Only proceed if you can contact the [listed publishers](../README.md#category-subscriptions). Confirm all switches are off and enable each one separately. Wait for each HTTPS status before moving on. Activate the firewall and compare the dashboard with a private backup. Check the exact subscription addresses, nonempty domain counts, skipped rows, rule capacity and sample. Counts vary with publisher updates. Do not visit listed sites.
+For a live 0.2.2 check, use a disposable regular profile. Only proceed if you can contact the [listed publishers](../README.md#category-subscriptions). Confirm all switches are off and enable each one separately. Wait for each HTTPS status before moving on. Activate the firewall and compare the dashboard with a private backup. Check the exact subscription addresses, nonempty domain counts, skipped rows, rule capacity and sample. Counts vary with publisher updates. Do not visit listed sites.
 
 Disconnect only the test device. Restore its backup with new sources offline and compare the saved rules with a second export. On Firefox, expect a review for the 15 newly added addresses when previously controlled by switches. Do not store either backup in the repository. Reconnect the device and remove the test profile.
 
@@ -127,6 +127,6 @@ Keep the two official installation badges together in the README. Each badge lin
 
 ## WatchCat assets
 
-The WatchCat kit includes the avatar, light and dark repository banners, an interface preview and a 1280 × 640 social image for GitHub. [Brand assets](../branding/watchcat/) · [Interface preview](../branding/watchcat/interface-preview.png) · [GitHub social preview](../branding/watchcat/github-social.png)
+The WatchCat kit includes the avatar, light and dark repository banners, an interface preview and a 1280 × 640 social image for GitHub. [Brand assets](../branding/watchcat/) · [NETwarden 0.2.2 interface preview](../branding/watchcat/interface-preview.png) · [GitHub social preview](../branding/watchcat/github-social.png)
 
 NETwarden uses the [MIT License](../LICENSE). See the [contribution guide](../CONTRIBUTING.md) and [security policy](../SECURITY.md).

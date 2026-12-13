@@ -188,7 +188,7 @@
       displayReport(result);
       controls.hidden = true;
       report.hidden = false;
-      back.focus();
+      document.getElementById("report-title").focus();
     } catch (error) {
       if (stamp === version) showError(error);
     } finally { if (stamp === version) diagnose.disabled = false; }

@@ -1,6 +1,6 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.2.2 for Chrome and Chromium and 0.1.18 through 0.2.2 for desktop Firefox. Coverage for Firefox on Android starts with NETwarden 0.1.20. Version 0.2.2 is a local release candidate. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.2.2 for Chrome and Chromium and 0.1.18 through 0.2.2 for desktop Firefox. Coverage for Firefox on Android runs from NETwarden 0.1.20 through 0.2.2. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
 ## Destination tests
 
@@ -54,7 +54,7 @@ If you import a list from an HTTPS address, your browser requests that address o
 
 On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The exact bundled preset URLs and local file imports work without this permission.
 
-The 18 [category switches](README.md#category-subscriptions) in 0.2.1 are optional. Turning one on immediately requests its fixed HTTPS address. The server can infer the selected category from the path. The browser checks listed domains locally and sends no visited addresses or browsing history to classify a site. Opening the dashboard does not trigger a list download.
+All 18 [category switches](README.md#category-subscriptions) are optional. Turning one on immediately requests its fixed HTTPS address. The server can infer the selected category from the path. The browser checks listed domains locally and sends no visited addresses or browsing history to classify a site. Opening the dashboard does not trigger a list download.
 
 | Download host | Lists requested when selected |
 | --- | --- |
@@ -70,7 +70,7 @@ For a custom URL, the recipient is the host you choose. To stop further schedule
 
 ## Backups and removal
 
-When you select Export backup, NETwarden creates a file containing your preferences, saved site pauses, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. In 0.2.1, Firefox also asks for review when the profile currently manages one of the 15 new addresses through a category switch. A backup does not transfer control of the subscription to a switch. You can keep the saved rules offline without granting the optional permission. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
+When you select Export backup, NETwarden creates a file containing your preferences, saved site pauses, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. Since 0.2.1, Firefox also asks for review when the profile currently manages one of the 15 addresses added in that release through a category switch. A backup does not transfer control of the subscription to a switch. You can keep the saved rules offline without granting the optional permission. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
 
 You can remove NETwarden from your browser to clear the extension's local browser storage. Delete any exported backups separately if you no longer need them.
 

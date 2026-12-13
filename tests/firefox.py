@@ -640,6 +640,10 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
                 const doc = panel.document;
                 doc.querySelector('#diagnose').click();
                 for (let j=0; j<80 && doc.querySelector('#report').hidden; ++j) await pause();
+                if (doc.activeElement?.id !== 'report-title' || doc.querySelector('#back').matches(':focus') ||
+                    doc.querySelector('#back').getBoundingClientRect().height < 44) {
+                  throw new Error('The diagnostic heading must receive initial focus and Back must remain touch accessible');
+                }
                 if (doc.querySelector('#report').hidden || doc.querySelector('#rules li') ||
                     doc.querySelectorAll('#report-totals dd').length !== 1 ||
                     !doc.querySelector('.report-note').textContent.includes('Firefox')) {

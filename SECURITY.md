@@ -2,9 +2,7 @@
 
 ## Supported versions
 
-Local release candidate: **0.2.2**.
-
-NETwarden [0.2.1](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.1) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.2.2](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.2) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -92,7 +90,7 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.2.1 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.2.2 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
 

@@ -56,12 +56,16 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
         await panel.click("#diagnose");
         await until("diagnostic in the active toolbar", () => panel.evaluate(
           "!document.querySelector('#report').hidden && document.querySelectorAll('#report-totals dd').length >= 3"));
+        assert.ok(await panel.evaluate("document.activeElement.id === 'report-title' && !document.querySelector('#back').matches(':focus')"));
+        await panel.call("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8});
+        await panel.call("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8});
+        assert.ok(await panel.evaluate("document.querySelector('#back').matches(':focus-visible') && getComputedStyle(document.querySelector('#back')).outlineStyle !== 'none'"));
         const stats = await panel.evaluate("Array.from(document.querySelectorAll('#report-totals dd'), e => e.textContent)");
         assert.ok(Number(stats[1]) >= 1, "observed tracker");
         assert.equal(Number(stats[2]), expectedHidden);
         assert.ok(await panel.evaluate("document.querySelector('#rules li')?.textContent.includes('50')"));
         await panel.click("#back");
-        await until("level control restored", () => panel.evaluate("!document.querySelector('#controls').hidden"));
+        await until("level control restored", () => panel.evaluate("!document.querySelector('#controls').hidden && document.activeElement.id === 'diagnose'"));
       }
       await panel.click(control);
       await until("toolbar saved protection state for " + control, async () => {

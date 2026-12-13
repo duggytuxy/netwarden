@@ -154,7 +154,7 @@ h1, h2 { line-height: 1.12; }
   border: 1.5px solid var(--input-line);
   border-radius: 50%;
 }
-.site-levels .button:not(:disabled):hover, .inspect-tab:hover, #back:hover { background: var(--selected); border-color: var(--green); }
+.site-levels .button:not(:disabled):hover, .inspect-tab:hover { background: var(--selected); border-color: var(--green); }
 .site-levels .button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--button-text); }
 .site-levels .button[aria-pressed="true"]::before { border-color: currentColor; background: radial-gradient(circle, currentColor 42%, transparent 48%); }
 .site-levels .button:disabled[aria-pressed="false"] { color: var(--muted); }
@@ -175,8 +175,11 @@ h1, h2 { line-height: 1.12; }
 .inspect-tab svg { width: 19px; height: 19px; flex-shrink: 0; }
 .inspect-tab svg:last-child { margin-inline-start: auto; }
 .inspect-tab:not([hidden]) + .global-toggle { margin-top: 6px; }
-#back { border: 0; background: transparent; padding: 0 8px; margin: -8px 0 6px -6px; }
-#back span:first-child { font-size: 23px; }
+#back { border: 0; background: transparent; color: var(--green); padding: 0 10px 0 4px; gap: 4px; margin-bottom: 8px; }
+#back:hover { background: var(--selected); }
+#back:focus-visible { outline-width: 2px; outline-offset: 1px; }
+/* Only the non-interactive heading receives programmatic focus when the view opens. */
+#report-title:focus { outline: none; }
 #report { overflow-wrap: anywhere; }
 #report-title { font-size: 21px; letter-spacing: -.035em; }
 #report-host { font-size: 13px; color: var(--green); margin: 4px 0 12px; }
