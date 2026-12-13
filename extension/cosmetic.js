@@ -233,25 +233,32 @@
     };
   }
 
-  // The embedded renderer replaces its original ad marker. Both its image and
-  // video surfaces have a class made from the enclosing slot ID and timestamp.
+  // The renderer rotates the name of its nonstandard host. Never treat a
+  // native media, form or layout element as a creative host.
+  function creativeHost(host) {
+    return host instanceof HTMLUnknownElement && /^[a-z][a-z0-9]{3,15}$/.test(host.localName);
+  }
+
+  // Image and video surfaces share a class made from the slot ID and timestamp.
   function inlineSurface(host) {
     const wrapper = host.firstElementChild;
     const style = wrapper?.firstElementChild;
     const surface = style?.nextElementSibling;
     const slot = host.parentElement;
     if (wrapper?.localName !== "div" || style?.localName !== "style" ||
-        surface?.localName !== "div" || !slot?.id || !/^[a-z]{5}$/.test(host.localName)) return null;
-    const name = surface.className;
-    return name.length === slot.id.length + 13 && name.startsWith(slot.id) &&
-      /^\d{13}$/.test(name.slice(-13)) ? surface : null;
+        surface?.localName !== "div" || !slot?.id || !creativeHost(host)) return null;
+    for (const name of surface.classList) {
+      if (name.length === slot.id.length + 13 && name.startsWith(slot.id) &&
+          /^\d{13}$/.test(name.slice(-13))) return surface;
+    }
+    return null;
   }
 
   function watchInlineCreatives() {
     const marked = "[" + inlineAd + "]";
     const slots = new WeakSet();
     function check(host) {
-      if (host.localName.length !== 5) return;
+      if (!creativeHost(host)) return;
       const surface = inlineSurface(host);
       host.toggleAttribute(inlineAd, Boolean(surface));
       const video = surface?.firstElementChild;
@@ -266,7 +273,10 @@
           // a sibling only changes the ancestry of that sibling.
           if (type === "attributes") renamedSlots.add(target);
           for (const node of addedNodes) {
-            if (node.nodeType === Node.ELEMENT_NODE && node.parentElement === target) changedHosts.add(node);
+            if (node.parentElement === target && creativeHost(node)) {
+              observeHost(node);
+              changedHosts.add(node);
+            }
           }
           for (const node of removedNodes) {
             if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute(inlineAd)) changedHosts.add(node);
@@ -280,19 +290,35 @@
       for (const slot of renamedSlots) for (const host of slot.children) changedHosts.add(host);
       for (const host of changedHosts) check(host);
     });
+    function observeSlot(slot) {
+      if (!slot || slots.has(slot)) return;
+      slots.add(slot);
+      observer.observe(slot, {childList: true, attributes: true, attributeFilter: ["id"]});
+    }
+    function observeHost(host) {
+      observer.observe(host, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]});
+    }
     function discover(style) {
       if (style.localName !== "style") return;
       const wrapper = style.parentElement;
       const host = wrapper?.parentElement;
       const slot = host?.parentElement;
       if (!slot || wrapper.localName !== "div" || wrapper.firstElementChild !== style ||
-          host.firstElementChild !== wrapper || !/^[a-z]{5}$/.test(host.localName)) return;
+          host.firstElementChild !== wrapper || !creativeHost(host)) return;
       // The slot ID and creative class may be assigned after the sheet loads.
       // Watch only this host and the slot's immediate children and ID.
-      slots.add(slot);
-      observer.observe(slot, {childList: true, attributes: true, attributeFilter: ["id"]});
-      observer.observe(host, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]});
+      observeSlot(slot);
+      observeHost(host);
       check(host);
+    }
+    function discoverSlots() {
+      // Some engines omit the inline sheet event. Observe only known
+      // reservations so an asynchronous replacement can still be recognized.
+      for (const marker of document.querySelectorAll("ins.adsbytrafficjunky, ins[data-spot-id][data-site-id]")) {
+        const slot = marker.parentElement;
+        if (slot?.localName === "div" || slot?.localName === "aside") observeSlot(slot);
+      }
+      for (const style of document.querySelectorAll("div > style:first-child")) discover(style);
     }
     function styleEvent(event) {
       discover(event.target);
@@ -302,15 +328,20 @@
       if (video.localName !== "video") return;
       const surface = video.parentElement;
       const host = surface?.parentElement?.parentElement;
-      if (host && inlineSurface(host) === surface) video.pause();
+      if (host && inlineSurface(host) === surface) {
+        discover(surface.previousElementSibling);
+        if (!video.paused) video.pause();
+      }
     }
     // Chromium reports inline sheets in newly connected subtrees, including
     // an error event for a sheet rejected by the page's content security policy.
     document.addEventListener("load", styleEvent, true);
     document.addEventListener("error", styleEvent, true);
     document.addEventListener("play", stopPlayback, true);
-    for (const style of document.querySelectorAll("div > style:first-child")) discover(style);
+    discoverSlots();
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", discoverSlots, {once: true});
     return () => {
+      document.removeEventListener("DOMContentLoaded", discoverSlots);
       observer.disconnect();
       document.removeEventListener("load", styleEvent, true);
       document.removeEventListener("error", styleEvent, true);
@@ -764,14 +795,28 @@
     return [between, bottom, rail, inline].join(", ") + collapseSlot;
   }
 
-  function detectionNotice() {
-    // Match the exact pair, and collapse its tooltip only if nothing else is inside.
+  function detectionNotice(host) {
+    // Hide only dismissible notices. Never click a control, unlock the page
+    // or change an access, consent or security prompt.
+    const boundary = ':is(form, dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"], ' +
+      '[role="alert"], [role="status"], [role="toolbar"], [aria-live], [inert], [data-consent], ' +
+      '[data-paywall], [data-netwarden-notice], [contenteditable])';
+    const guard = ":not(" + boundary + ", " + boundary + " *):not(:has(" + boundary +
+      ', input, select, textarea, iframe, video, audio, main, nav, article, summary, [role="link"]))';
     const message = "#adblock_detected_message:first-child";
-    const controls = ':is(form, dialog, [role="dialog"], [role="alertdialog"], input, video, audio, button)';
-    const protectedContent = ":not(" + controls + "):not(:has(" + controls + "))";
+    const offer = 'a[href$="?type=AdBlock" i]';
+    const support = 'a[href$="/support/tickets/new"]';
+    const available = ':not([hidden], :disabled, [aria-disabled="true"], [aria-hidden="true"])';
     const notice = (container, path) => container + ":has(> " + path + message + " > .detected-message-header)" +
-      ":has(> " + path + message + " + #adblock_close_button:last-child)" + protectedContent;
-    return [notice("div.warning_block", ""), notice("#adblock_tooltip", "div.warning_block:only-child > ")].join(", ") + collapseSlot;
+      ":has(> " + path + message + " + #adblock_close_button:last-child" + available + ")" + guard +
+      ':not(:has(:is(button, [role="button"]):not(#adblock_close_button), a[href]:not(' + offer + ', ' + support + ')))' +
+      (videoSite.test(host) ? "" : ":has(> " + path + message + " > " + offer + " + " + support + ")");
+    const close = ':is(.adblock-close, [data-dismiss="adblock"])' + available;
+    const banner = ':is(div, aside):is(#adblock-notice, .adblock-banner, [data-adblock-notice])' +
+      ':has(> :is(.adblock-message, [data-adblock-message])):has(> ' + close + ")" + guard +
+      ':not(:has(a[href], :is(button, [role="button"]):not(' + close + ")))";
+    return [notice("div.warning_block", ""), notice("div#adblock_tooltip", "div.warning_block:only-child > "), banner]
+      .join(", ") + collapseSlot;
   }
 
   // Publisher reservations use separate labels and empty containers even
@@ -855,16 +900,19 @@
         const shell = ":is(div, aside):has(> " + ad + "):not(:has(> " + other + "))";
         const nestedShell = ":is(div, aside):has(> div:only-child > " + ad + "):not(:has(> div > " + other + "))";
         const adPanel = "aside:has(> a.ad-remove):not(:has(> :not(a.ad-remove, " + ad + ", script, template)))";
-        const paidTab = "li.js_paidTab:has(> a.js_tracking-link)";
-        const paidLink = "a:is(.js_tracking-link, .tabs_addon)";
+        const paidAnchor = 'a[data-event="header_paid_tabs"]';
+        const paidTab = ':is(li.js_paidTab:has(> a.js_tracking-link), li:has(> ' + paidAnchor + '))';
+        const paidLink = 'a:is(.js_tracking-link, .tabs_addon, [data-event="header_paid_tabs"])';
         const paidShell = paidTab + ":not(:has(> :not(" + paidLink + ", script, template)))";
+        const upgrade = '.upgradeButtonContainer > span > a#upgradeButton[href*="/_xa/ads?zone_id="]';
         const adWrapper = wrappers + ":has(> " + ad + ":only-child)";
         const rollPanel = "#videoWrapper > #pb_template:has(> #pb_block > #pb_content)";
         const rollBlock = rollPanel + " > #pb_block";
         // The player opens this layer on pause or at the end of playback.
         // Leave its visibility and resume handler under the player's control.
         return [inventory, inner + " > style:first-child + div", inner + " > .tj-inban-container",
-          adPanel + " > a.ad-remove", paidTab + " > " + paidLink, rollBlock + " > #pb_content"].join(", ") + collapseSlot +
+          adPanel + " > a.ad-remove", paidTab + " > " + paidLink, upgrade, upgrade + " + a.tabs_addon",
+          rollBlock + " > #pb_content"].join(", ") + collapseSlot +
           [embedded, inner, shell, nestedShell, adPanel, paidShell, adWrapper].join(", ") + " { display: contents !important; }" +
           [rollPanel, rollBlock, rollBlock + " > #pb_top"].join(", ") +
           " { pointer-events: none !important; background: none !important; box-shadow: none !important; border-color: transparent !important; }" +
@@ -957,8 +1005,7 @@
       const filterEmbedded = !linkedIn && linkedInParent;
       if (!sheet) {
         sheet = new CSSStyleSheet();
-        let extra = siteRules(location.hostname);
-        if (/(^|\.)you(?:r|-)?porn\.com$/.test(location.hostname)) extra += detectionNotice();
+        let extra = siteRules(location.hostname) + detectionNotice(location.hostname);
         if (videoSite.test(location.hostname)) stopWatchingCreatives = watchInlineCreatives();
         if (youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
         if (streaming) {

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
-import { adPrivacyHosts, respondAdPrivacy, testAdPrivacy } from "./helpers/ad-privacy.mjs";
+import { adPrivacyHosts, respondAdPrivacy, testAdPrivacy, testPlayerReports } from "./helpers/ad-privacy.mjs";
 import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
 import { testDailymotionSkip } from "./helpers/dailymotion-player.mjs";
 import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
@@ -22,7 +22,7 @@ import { testLinkedFiles } from "./helpers/linked-files.mjs";
 import { testPasswordForms } from "./helpers/password-forms.mjs";
 import { respondBaseUri, testBaseUri } from "./helpers/base-uri.mjs";
 import { testToolbarReload } from "./helpers/toolbar-reload.mjs";
-import { testWarningNavigation } from "./helpers/warning-navigation.mjs";
+import { testWarningNavigation, warningControls } from "./helpers/warning-navigation.mjs";
 import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./helpers/websocket-filtering.mjs";
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
@@ -34,6 +34,11 @@ const packed = process.env.NETWARDEN_CRX;
 const inbox = "https://mail.google.com/mail/u/0/";
 const other = "https://destination.test";
 const embeddedFixture = "paypal.com.account.test";
+const packagedRoutes = JSON.parse(await readFile(join(extension, "legacy-ad-rules.json"), "utf8"));
+const videoDomain = packagedRoutes.find(rule => rule.id === 58).condition.requestDomains[0];
+const videoHost = "www." + videoDomain;
+const localizedVideoHost = "fr." + videoDomain;
+const adRelay = "https://delivery.trafficjunky.net";
 const idnFixture = new URL("https://g\u043eogle.com").hostname;
 const doubleIdnFixture = new URL("https://g\u043e\u03bfgle.com").hostname;
 const conversionPixels = [
@@ -70,9 +75,17 @@ async function localServer(temp) {
   feeds.set("https://destination.test/custom.txt", "https://destination.test/nested?custom=1\n");
   const hits = [];
   const subscription = httpsSubscriptions();
+  const followUp = Promise.withResolvers();
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
-    recordReceipt(hits, { host: req.headers.host, path: req.url });
+    recordReceipt(hits, { host: req.headers.host, path: req.url, method: req.method });
+    if (req.headers.host === "safe.destination.test" && req.url === "/warning-follow-up") {
+      followUp.promise.then(() => {
+        res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+        res.end("<!doctype html><title>Allowed follow-up</title>");
+      });
+      return;
+    }
     if (req.headers.host === "fr.scribd.com" && req.url === "/reader-choice") {
       const declined = (req.headers.cookie || "").split("; ").includes("reader_choice=declined");
       if (req.method === "POST") res.setHeader("Set-Cookie", "reader_choice=declined; Path=/; Secure; HttpOnly; SameSite=Lax");
@@ -176,7 +189,8 @@ async function localServer(temp) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { server, spki, hits, subscription, presets, port: server.address().port, finishImage() { stalledImage?.end(); } };
+  return { server, spki, hits, subscription, presets, port: server.address().port,
+    finishImage() { stalledImage?.end(); }, finishFollowUp: followUp.resolve };
 }
 
 test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 120000 }, async t => {
@@ -190,7 +204,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     sockets = await startWebSocketFixture(server);
     t.after(() => checkReceipts(site.hits, site.subscription.requests, sockets.requests, sockets.handshakes));
     const maps = ["fr.scribd.com", "wa.scribd.com", "scribd.com.example", "first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
-      "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
+      "www.linkedin.com", "www.youtube.com", videoHost, localizedVideoHost, "www.it-connect.fr",
+      new URL(adRelay).hostname, "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
       "securepubads.g.doubleclick.net", "googleads.g.doubleclick.net",
       "www.lemonde.fr", "www.lefigaro.fr", "www.theverge.com", "www.theguardian.com",
@@ -265,7 +280,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       try {
         await tab.call("Network.enable");
         await action();
-        // The extension can replace the native error page with its own warning.
+        // A network verdict can precede the native error document.
         await until("Chromium's network verdict for " + url, () => networkError || deliveries() > before);
         assert.equal(deliveries(), before, "The blocked destination was reached: " + url);
         assert.equal(networkError, "net::ERR_BLOCKED_BY_CLIENT");
@@ -729,8 +744,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     const listRecords = () => options.evaluate("chrome.runtime.sendMessage({type:'getLists'}).then(r => r.lists)");
-    await t.test("a blocked navigation identifies matching lists and allows one visit in the warning tab", () =>
-      testWarningNavigation(open, options, set, site, extensionUrl, targets));
+    const controls = warningControls(browser, options, targets, extensionUrl);
+    await t.test("native refusals keep the next visit intact and offer explicit review in the blocked tab", () =>
+      testWarningNavigation(open, options, set, site, extensionUrl, targets, controls));
 
     await t.test("direct navigation enforces manual domains and exact imported URLs", async () => {
       const exact = other + "/direct-exact?item=1";
@@ -753,6 +769,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await set({enabled: true, mode: "listed", blocklist: ["destination.test"], allowlist: []});
       try {
         await blocked(other + "/direct-manual");
+        await controls.noReview(page);
         await set({blocklist: []});
         assert.equal((await list("importList", exact)).ok, true);
         await blocked(exact);
@@ -781,7 +798,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await goInbox();
         const before = count("/nested");
         await expectBlockedNavigation(exact, () => page.click("#nested button"));
-        // Wait for the worker's warning navigation before starting the next document.
+        await controls.review(page, exact);
         await until("warning for the imported exact URL", () => page.evaluate(
           "document.querySelector('#warning-host')?.textContent === 'destination.test' && " +
           "document.querySelector('#evidence-list')?.textContent.includes('my-rules.txt')"));
@@ -1011,7 +1028,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await page.evaluate("fetch('https://destination.test/cache-seed', {mode:'no-cors'}).catch(() => null)");
       await until("verified early block entry", () => options.evaluate(
         "chrome.storage.local.get('autoNavigation').then(v=>v.autoNavigation?.hosts.some(x=>x.host==='destination.test'))"));
-      await page.click("#direct");
+      await expectBlockedNavigation(other + "/cached", () => page.click("#direct"));
+      await controls.review(page, other + "/cached");
       await until("warning for the cached host", () => page.evaluate(
         "document.querySelector('#evidence-list')?.innerText.includes('domain-cache.txt')"));
       assert.equal(count("/cache-seed"), 0);
@@ -1030,13 +1048,14 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       const recent = () => options.evaluate("chrome.runtime.sendMessage({type:'getAutoBlocks'})");
       for (const [siteHost, blocked, allowed] of [
         ["www.linkedin.com", "/li/tscp/sct?destinationUrl=local&trackingEvent=test", "/jobs/view/local"],
+        ["www.linkedin.com", "/li/tscp/sct?fixture=2", "/_xa/ads"],
         ["www.youtube.com", "/youtubei/v1/player/ad_break?local=1", "/youtubei/v1/player?local=1"],
         ["www.youtube.com", "/api/stats/ads?local=1", "/api/timedtext?local=1"],
         ["www.youtube.com", "/get_midroll_info?local=1", "/watch?v=local&list=test"],
         ["www.youtube.com", "/get_video_info?el=adunit&local=1", "/get_video_info?el=detailpage&local=1"],
         ["www.youtube.com", "https://media.googlevideo.com/initplayback?source=youtube&c=TVHTML5&oad=1",
           "https://media.googlevideo.com/initplayback?source=youtube&c=TVHTML5"],
-        ["www.youporn.com", "https://delivery.trafficjunky.net/creative", "/media/local"]
+        [videoHost, adRelay + "/creative", "/media/local"]
       ]) {
         const origin = "https://" + siteHost;
         const tab = await open(origin + "/ad-endpoints-fixture");
@@ -1117,7 +1136,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("first-party pre-roll and batch requests are blocked while a video plays", async () => {
-      const host = "fr.youporn.com";
+      const host = localizedVideoHost;
       await set({ enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [] });
       const tab = await open("https://" + host + "/watch/local");
       try {
@@ -1125,14 +1144,17 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await tab.call("Page.bringToFront");
         const tabId = await popup.evaluate("chrome.tabs.query({active:true,currentWindow:true}).then(t => t[0].id)");
         const request = path => tab.evaluate("fetch(" + JSON.stringify(path) + ",{cache:'no-store'}).then(r=>r.ok,()=>false)");
-        for (const path of ["/_xa/ads?placement=pre", "/_xa/ads_batch?slots=two"]) {
+        const ads = ["/_xa/ads?placement=pre", "/_xa/ads_batch?slots=two", "/_xa/deep-ssp?local=1"];
+        for (const path of ads) {
           assert.equal(await request(path), false);
           assert.ok(!site.hits.some(hit => hit.host === host && hit.path === path));
         }
-        await until("both first-party ad requests are counted", async () =>
-          await popup.evaluate("chrome.action.getBadgeText({tabId:" + tabId + "})") === "2");
-        assert.equal(await request("/_xa/ads-info"), true);
-        assert.equal(await request("/_xa/tabinfo"), true);
+        await until("all first-party ad requests are counted", async () =>
+          await popup.evaluate("chrome.action.getBadgeText({tabId:" + tabId + "})") === String(ads.length));
+        for (const path of ["/_xa/ads-info", "/_xa/tabinfo", "/_xa/deep-ssp-more", "/li/tscp/sct"]) {
+          assert.equal(await request(path), true, path);
+          assert.ok(site.hits.some(hit => hit.host === host && hit.path === path));
+        }
         await tab.evaluate(`(() => {
           const video = document.createElement('video');
           video.controls = true;
@@ -1156,15 +1178,24 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
+    await t.test("placement reports and tag containers are blocked only within the protected player",
+      () => testPlayerReports({open, set, site, host: localizedVideoHost, popup, options}));
+
     await t.test("creative clicks and popup navigations stop before the ad relay", async () => {
       await set({ enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: false, allowlist: [], blocklist: [] });
-      for (const [source, path, scripted, blocked] of [
-        ["www.youporn.com", "/_z/example", false, true],
-        ["fr.youporn.com", "/_x/example", true, true],
-        ["www.youporn.com", "/_z-preview/example", false, false],
-        ["first-load.example", "/_x/from-elsewhere", true, false]
+      const popunder = adRelay + "/ads?zone_id=123&redirect=1&format=popunder";
+      for (const [source, url, scripted, blocked] of [
+        [videoHost, "https://flffetre.net/_z/example", false, true],
+        [localizedVideoHost, "https://flffetre.net/_x/example", true, true],
+        [videoHost, "https://flffetre.net/_z-preview/example", false, false],
+        ["first-load.example", "https://flffetre.net/_x/from-elsewhere", true, false],
+        [videoHost, popunder, true, true],
+        [localizedVideoHost, popunder.replace("/ads?", "/deep-ssp?") + "&extra=1", false, true],
+        [videoHost, popunder + "2", true, false],
+        [videoHost, popunder.replace("redirect=1", "redirect=0"), true, false],
+        ["first-load.example", popunder, true, false]
       ]) {
-        const url = "https://flffetre.net" + path;
+        const start = site.hits.length;
         const opener = await open("https://" + source + "/relay-fixture");
         let destination;
         try {
@@ -1184,13 +1215,13 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
             (await targets()).find(target => target.type === "page" && !known.has(target.targetId)));
           destination = await browser.page(next.targetId);
           if (blocked) {
-            await until("browser rejects " + path, async () =>
+            await until("browser rejects " + url, async () =>
               (await destination.call("Page.getFrameTree")).frameTree.frame.unreachableUrl === url);
           } else {
             await until("ordinary destination loads", () =>
               destination.evaluate("location.href === " + JSON.stringify(url) + " && document.title === 'Local inbox fixture'"));
           }
-          assert.equal(site.hits.some(hit => hit.host === "flffetre.net" && hit.path === path), !blocked);
+          assert.equal(site.hits.slice(start).some(hit => "https://" + hit.host + hit.path === url), !blocked, url);
         } finally {
           await destination?.close();
           await opener.close();
@@ -1261,6 +1292,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         assert.equal(denied.errorText, "net::ERR_BLOCKED_BY_CLIENT");
         assert.equal(reached(), false);
         const rule = host === embeddedFixture ? "56" : "57";
+        await controls.review(page, url);
         await until("warning for built-in rule " + rule, () => page.evaluate(
           "document.querySelector('#warning-host')?.textContent === " + JSON.stringify(host) +
           " && document.querySelector('.warning-rule')?.textContent.includes(" + JSON.stringify(rule) + ")"));
@@ -1280,6 +1312,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await until("touch fixture loaded", () => warning.evaluate("document.title === 'Local inbox fixture'"));
         const denied = await warning.call("Page.navigate", {url: "https://" + embeddedFixture + "/touch-layout"});
         assert.equal(denied.errorText, "net::ERR_BLOCKED_BY_CLIENT");
+        await controls.review(warning, "https://" + embeddedFixture + "/touch-layout");
         await until("touch warning ready", () => warning.evaluate(
           "document.querySelector('.warning-rule')?.checkVisibility() && document.querySelector('#warning-continue')?.checkVisibility()"));
         for (const [tab, name, required] of [

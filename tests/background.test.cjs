@@ -30,7 +30,11 @@ function event() {
   const listeners = [];
   return {
     addListener(listener) { listeners.push(listener); },
-    emit(...args) { for (const listener of listeners) listener(...args); }
+    removeListener(listener) {
+      const index = listeners.indexOf(listener);
+      if (index >= 0) listeners.splice(index, 1);
+    },
+    emit(...args) { for (const listener of [...listeners]) listener(...args); }
   };
 }
 
@@ -122,7 +126,7 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
       async updateContentScripts([script]) { Object.assign(data.playerScripts[0], structuredClone(script)); },
       async unregisterContentScripts() { data.playerScripts = []; }
     },
-    webRequest: { onErrorOccurred: event() },
+    webRequest: { onErrorOccurred: event(), onBeforeRequest: event() },
     alarms: { onAlarm: event(), get: async () => undefined, create: async () => {} },
     action: { setBadgeBackgroundColor: async () => {}, setBadgeTextColor: async () => {} },
     storage: { local: area("local"), session: area("session"), onChanged },
@@ -1028,6 +1032,54 @@ test("Chrome 119 migrates existing ad rules to identical static rules to leave r
   assert.equal(data.staticAds, false);
   assert.ok(data.rules.some(rule => rule.id >= 100));
 
+});
+
+test("only the real toolbar can query and review a native refusal without supplying a destination", async () => {
+  const w = worker();
+  const request = {type: "getPendingWarning", tabId: 7, windowId: 3};
+  const review = {...request, type: "reviewBlock", token: webcrypto.randomUUID()};
+  for (const sender of [website, options, {...popup, tab: {id: 1, incognito: false}},
+    {...popup, frameId: 1}, {...popup, url: popup.url + "?other"}]) {
+    for (const message of [request, review]) {
+      assert.equal((await w.send(sender, message)).error, "notAllowed");
+    }
+  }
+  for (const message of [{...request, windowId: -1}, {...request, tabId: "7"}, {...review, token: undefined},
+    {...review, url: "https://other.example/"}, {...request, token: review.token}]) {
+    assert.equal((await w.send(popup, message)).error, "notAllowed");
+  }
+  assert.equal((await w.send(popup, request)).error, "siteChanged");
+  assert.equal((await w.send(popup, review)).error, "siteChanged");
+});
+
+test("a new document supersedes a pending link warning without occupying the controls queue", async () => {
+  const {chrome, send, data} = worker();
+  await send(popup, patch({enabled: true, mode: "listed"}));
+  const source = {...website, documentId: "original"};
+  const target = "https://github.com.fixture.test/login";
+  const tab = {...source.tab, url: source.url, status: "complete"};
+  let probes = 0;
+  chrome.tabs.get = async () => tab;
+  chrome.tabs.update = async (id, change) => { tab.url = change.url; };
+  chrome.scripting.executeScript = async () => {
+    probes++;
+    return [{frameId: 0, documentId: source.documentId, result: source.url}];
+  };
+  const pending = send(source, {type: "openLinkWarning", target});
+  chrome.tabs.onUpdated.emit(tab.id, {status: "loading"});
+  const settings = send(options, get);
+  assert.equal(await Promise.race([pending.then(() => "warning"), settings.then(() => "settings")]), "settings");
+  assert.equal((await pending).ok, false);
+  assert.equal(probes, 0);
+  assert.equal(data.session.navigationWarnings, undefined);
+  assert.equal(tab.url, source.url);
+  // An unrelated tab must not suppress a new genuine warning.
+  source.documentId = "next";
+  const next = send(source, {type: "openLinkWarning", target});
+  chrome.tabs.onUpdated.emit(tab.id + 1, {status: "loading"});
+  assert.equal((await next).ok, true);
+  assert.equal(probes, 1);
+  assert.ok(tab.url.startsWith(extensionOrigin + "/warning.html#"));
 });
 
 test("catalog edits pause cached navigation until the durable catalog determines which observations survive", async () => {

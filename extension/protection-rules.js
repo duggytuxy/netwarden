@@ -48,7 +48,8 @@ globalThis.NetwardenProtectionRules = (() => {
   }
   const videoSites = ["youporn.com", "you-porn.com"];
   const linkedInRoute = "(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)";
-  const deliveryPath = "/_xa/ads(_batch)?/?([?]|$)";
+  const deliveryRoute = "([a-z0-9._-]+[.])?(" + videoSites.map(site => site.replace(".", "[.]")).join("|") +
+    ")(:[0-9]+)?/_xa/(ads(_batch)?|deep-ssp)/?([?]|$)";
 
   function build(settings) {
     const rules = [];
@@ -74,8 +75,9 @@ globalThis.NetwardenProtectionRules = (() => {
             "ie[.][a-z0-9:]+/api/stats/(watchtime|playback))/?([?]|$))" }
       }, {
         id: 53, priority: 2, action: { type: "block" },
-        condition: { requestDomains: ["linkedin.com"], resourceTypes: ["main_frame", ...resourceTypes],
-          regexFilter: "^https?://" + linkedInRoute, isUrlFilterCaseSensitive: true }
+        // Keep both host and path in each branch. Sharing this slot preserves the import quota.
+        condition: { requestDomains: ["linkedin.com", ...videoSites], resourceTypes: ["main_frame", ...resourceTypes],
+          regexFilter: "^https?://(" + linkedInRoute + "|" + deliveryRoute + ")", isUrlFilterCaseSensitive: true }
       }, {
         id: 54, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["youtube.com", "youtube-nocookie.com", "youtubei.googleapis.com"],
@@ -95,13 +97,18 @@ globalThis.NetwardenProtectionRules = (() => {
           isUrlFilterCaseSensitive: true }
       }, {
         id: 58, priority: 2, action: { type: "block" },
-        condition: { requestDomains: videoSites, resourceTypes: ["main_frame", ...resourceTypes],
-          regexFilter: "^https?://[^/?#]+" + deliveryPath, isUrlFilterCaseSensitive: true }
+        // The ad loader reports failed placements and the page URL back to the publisher.
+        condition: { requestDomains: videoSites, initiatorDomains: videoSites, resourceTypes: ["xmlhttprequest"],
+          requestMethods: ["post"], regexFilter: "^https?://[^/?#]+/load/fail([?]|$)", isUrlFilterCaseSensitive: true }
       }, {
         // Embedded creatives and popunders can navigate without fetching an ad manifest.
         id: 59, priority: 2, action: { type: "block" },
-        condition: { initiatorDomains: videoSites, requestDomains: ["flffetre.net"],
-          resourceTypes: ["main_frame", ...resourceTypes], regexFilter: "^https?://[^/?#]+/_[xz]/", isUrlFilterCaseSensitive: true }
+        condition: { initiatorDomains: videoSites, requestDomains: ["flffetre.net", "trafficjunky.net", "www.googletagmanager.com"],
+          resourceTypes: ["main_frame", ...resourceTypes], isUrlFilterCaseSensitive: true,
+          // The three request domains end in e, y and r before their last dot.
+          // Match only the final label and port to fit Chromium's regex budget.
+          regexFilter: "^https?://[^/]*(e[.][a-z0-9:]+/_[xz]/|y[.][a-z0-9:]+/(ads|deep-ssp)[?]" +
+            "zone_id=[0-9]+&redirect=1&format=popunder(&|$)|r[.][a-z0-9:]+/(gtm[.]js|ns[.]html)[?]id=GTM-)" }
       }, {
         // Match conversion pixels and ad measurements at endpoint boundaries.
         // Only a port can follow these canonical hosts. The compact suffix

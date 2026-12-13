@@ -4,6 +4,7 @@
 {
   const messages = {
     en: {
+      reviewBlock: "Review block",
       warningTitle: "Navigation blocked",
       warningIntro: "Check the destination and the rules that match it before continuing.",
       warningDestination: "Requested destination",
@@ -24,6 +25,7 @@
       warningError: "The action could not be completed. Go back or try again."
     },
     fr: {
+      reviewBlock: "Voir le blocage",
       warningTitle: "Navigation bloquée",
       warningIntro: "Vérifiez la destination et les règles qui lui correspondent avant de continuer.",
       warningDestination: "Destination demandée",
@@ -44,6 +46,7 @@
       warningError: "L’action a échoué. Revenez en arrière ou réessayez."
     },
     it: {
+      reviewBlock: "Vedi blocco",
       warningTitle: "Navigazione bloccata",
       warningIntro: "Controlla la destinazione e le regole corrispondenti prima di continuare.",
       warningDestination: "Destinazione richiesta",
@@ -64,6 +67,7 @@
       warningError: "Impossibile completare l’operazione. Torna indietro o riprova."
     },
     es: {
+      reviewBlock: "Ver bloqueo",
       warningTitle: "Navegación bloqueada",
       warningIntro: "Comprueba el destino y las reglas que coinciden antes de continuar.",
       warningDestination: "Destino solicitado",
@@ -84,6 +88,7 @@
       warningError: "No se pudo completar la acción. Vuelve atrás o inténtalo de nuevo."
     },
     pl: {
+      reviewBlock: "Szczegóły blokady",
       warningTitle: "Nawigacja zablokowana",
       warningIntro: "Przed kontynuowaniem sprawdź adres docelowy i pasujące reguły.",
       warningDestination: "Adres docelowy",
@@ -104,6 +109,7 @@
       warningError: "Nie udało się wykonać działania. Wróć lub spróbuj ponownie."
     },
     de: {
+      reviewBlock: "Blockierung ansehen",
       warningTitle: "Navigation blockiert",
       warningIntro: "Prüfen Sie das Ziel und die passenden Regeln, bevor Sie fortfahren.",
       warningDestination: "Angefordertes Ziel",
@@ -124,6 +130,7 @@
       warningError: "Die Aktion ist fehlgeschlagen. Gehen Sie zurück oder versuchen Sie es erneut."
     },
     nl: {
+      reviewBlock: "Blokkering bekijken",
       warningTitle: "Navigatie geblokkeerd",
       warningIntro: "Controleer de bestemming en de bijbehorende regels voordat je doorgaat.",
       warningDestination: "Gevraagde bestemming",
@@ -144,6 +151,7 @@
       warningError: "De actie is mislukt. Ga terug of probeer het opnieuw."
     },
     pt: {
+      reviewBlock: "Ver bloqueio",
       warningTitle: "Navegação bloqueada",
       warningIntro: "Verifique o destino e as regras correspondentes antes de continuar.",
       warningDestination: "Destino solicitado",

@@ -42,8 +42,7 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         host = self.headers.get("Host", "").partition(":")[0]
-        if (host not in HOSTS or not self.path.startswith("/") or
-                (host in (READER, READER_EVENTS)) != isinstance(self.connection, ssl.SSLSocket)):
+        if host not in self.server.fixture_hosts or not self.path.startswith("/"):
             self.send_error(403)
             return
         self.server.receipts[(host, self.path)] += 1
@@ -226,7 +225,7 @@ class Marionette:
 
 def exercise(browser, server, reader, origin, screenshots, downloads, static_rules):
     def url(host, path):
-        if host in (READER, READER_EVENTS):
+        if host in reader.fixture_hosts:
             return f"https://{host}:{reader.server_port}{path}"
         return f"http://{host}:{server.server_port}{path}"
 
@@ -434,6 +433,27 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     assert seen[READER, "/fixture-decline"] == 1
     assert not fetch(READER_EVENTS, "/log/dd") and seen[READER_EVENTS, "/log/dd"] == 1
     print("Verified reader filtering, controls and explicit cookie choice on Firefox", flush=True)
+    video_host = reader.video_host
+    tag_host = "www.googletagmanager.com"
+    browser.navigate(url(video_host, "/watch/local"))
+    browser.wait("document.title === 'Local NETwarden fixture'", "local video fixture")
+    for host, path in [(video_host, "/_xa/deep-ssp?local=1"), (tag_host, "/gtm.js?id=GTM-LOCAL")]:
+        assert not fetch(host, path) and not seen[host, path]
+    assert not browser.promise("fetch('/load/fail', {method:'POST'}).then(() => true, () => false)")
+    assert not seen[video_host, "/load/fail"]
+    for host, path in [(video_host, "/load/fail"), (video_host, "/_xa/tabinfo"), (tag_host, "/preview")]:
+        assert fetch(host, path) and seen[host, path] == 1
+    browser.script("""
+        document.body.insertAdjacentHTML('beforeend',
+            '<div id="slot"><ins data-spot-id="a" data-site-id="b">Ad</ins></div>' +
+            '<div class="adblock-banner"><div class="adblock-message">Notice</div><button class="adblock-close">Close</button></div>' +
+            '<video controls id="player"></video><button id="choice">Decline</button>');
+    """)
+    browser.wait("!document.querySelector('.adblock-banner').getClientRects().length && !document.querySelector('#slot ins').getClientRects().length",
+                 "dismissible notice and marked ad")
+    browser.script("document.querySelector('.adblock-banner').append(document.getElementById('choice'))")
+    browser.wait("['choice','player'].every(id => document.getElementById(id).getClientRects().length)", "preserved controls")
+    print("Verified targeted delivery, tracking, notice and player controls on Firefox", flush=True)
     options()
     original = browser.message({"type": "getSettings"})["settings"]
     assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
@@ -574,6 +594,23 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     assert result["ok"] and result["lists"][0]["urls"] == 1, result
     browser.navigate(source)
     assert not fetch(CONTROL, "/imported") and seen[CONTROL, "/imported"] == 0
+    # Start a legitimate visit as soon as the guard acknowledges the blocked click.
+    # A second, independent warning below also verifies the first one was discarded.
+    follow_up = url(CONTROL, "/after-warning")
+    browser.script("""
+        const next = arguments[0];
+        const observer = new MutationObserver(() => {
+          if (!document.querySelector('[data-netwarden-notice]')) return;
+          observer.disconnect();
+          location.assign(next);
+        });
+        observer.observe(document, {childList: true, subtree: true});
+    """, follow_up)
+    click_warning_link()
+    browser.wait("location.href === " + json.dumps(follow_up) + " && document.readyState === 'complete'",
+                 "allowed destination after a blocked click")
+    assert seen[CONTROL, "/after-warning"] == 1 and seen[MISLEADING, "/warning"] == 0
+    browser.navigate(source)
     click_warning_link()
     browser.wait("location.pathname === '/warning.html' && document.querySelector('#warning-continue')?.hidden === false",
                  "built-in deceptive-link warning")
@@ -592,7 +629,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     browser.click("#warning-back")
     browser.wait("location.href === " + json.dumps(source), "return from warning")
     assert seen[MISLEADING, "/warning"] == 1
-    print("Verified imported rule, deceptive link evidence and single-use warning continuation", flush=True)
+    print("Verified rapid follow-up, imported rule, deceptive link evidence and single-use warning continuation", flush=True)
 
     options()
     for mode, selector in (("external", "#external"), ("all", "#internal")):
@@ -793,10 +830,16 @@ def main():
           ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as reader):
         profile = Path(directory) / "profile"
         profile.mkdir()
-        # The reader is HSTS-preloaded. Keep HTTPS local without changing HSTS or installing a CA.
+        # Keep HSTS sites on a loopback TLS server without installing a CA.
+        video_rule = next(rule for rule in static_rules if rule["id"] == 58)
+        reader.video_host = "fr." + video_rule["condition"]["requestDomains"][0]
+        reader.fixture_hosts = (READER, READER_EVENTS, reader.video_host, "www.googletagmanager.com")
+        server.fixture_hosts = tuple(host for host in HOSTS if host not in reader.fixture_hosts)
+        local_domains = ",".join(server.fixture_hosts + reader.fixture_hosts)
+        names = ",".join("DNS:" + host for host in reader.fixture_hosts)
         key, cert = Path(directory) / "reader.key", Path(directory) / "reader.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                        "-subj", f"/CN={READER}", "-addext", f"subjectAltName=DNS:{READER},DNS:{READER_EVENTS}",
+                        "-subj", f"/CN={READER}", "-addext", "subjectAltName=" + names,
                         "-keyout", key, "-out", cert], check=True, stderr=subprocess.DEVNULL)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(cert, key)
@@ -815,10 +858,10 @@ def main():
             "browser.download.useDownloadDir": True, "pdfjs.disabled": True,
             "browser.helperApps.neverAsk.saveToDisk": "application/json,application/pdf",
             "marionette.port": marionette_port, "extensions.webextensions.uuids": json.dumps({addon_id: addon_uuid}),
-            "network.dns.localDomains": ",".join(HOSTS), "network.trr.mode": 5,
+            "network.dns.localDomains": local_domains, "network.trr.mode": 5,
             "network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": server.server_port,
             "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": server.server_port,
-            "network.proxy.no_proxies_on": ",".join(HOSTS), "network.http.speculative-parallel-limit": 0,
+            "network.proxy.no_proxies_on": local_domains, "network.http.speculative-parallel-limit": 0,
             "browser.shell.checkDefaultBrowser": False, "browser.startup.homepage_override.mstone": "ignore",
             "browser.newtabpage.enabled": False, "intl.locale.requested": "en-US",
             "datareporting.healthreport.uploadEnabled": False, "datareporting.policy.dataSubmissionEnabled": False,

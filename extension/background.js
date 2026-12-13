@@ -1100,10 +1100,12 @@ async function drainObservations() {
           await automaticBlocks.record({ruleId: id, url: request.url, type: request.type,
             incognito: false, version: catalog.version});
           if (request.type === "main_frame" && (id >= 100 || [52, 56, 57].includes(id))) {
-            await warnings.native(request, current, () => state);
+            await warnings.native(item.warning, current, () => state, serialized);
+            item.warning = undefined;
           }
         });
       } catch { /* Diagnostics are best effort. Native rules keep enforcing. */ }
+      finally { item.warning?.cancel(); }
     }
   } finally { drainingObservations = false; }
 }
@@ -1121,9 +1123,11 @@ function observeNetworkBlock(request) {
   }
   const key = JSON.stringify([tabId, request.documentId, type, request.method, request.initiator, route]);
   const report = request.incognito === true ? null : reportFor(tabId);
+  const warning = type === "main_frame" ? warnings.trackNative(request) : undefined;
   const existing = pendingObservations.get(key);
   if (existing && existing.report === report && existing.settings === state?.settings && existing.catalog === state?.catalog) {
     existing.count = Math.min(10000, existing.count + 1);
+    existing.warning = warning;
     return;
   }
   if (pendingObservations.size >= 128) {
@@ -1132,11 +1136,12 @@ function observeNetworkBlock(request) {
       return;
     }
     const oldest = pendingObservations.keys().next().value;
-    const displaced = pendingObservations.get(oldest).report;
+    const {report: displaced, warning: stale} = pendingObservations.get(oldest);
+    stale?.cancel();
     if (displaced) displaced.limited = true;
     pendingObservations.delete(oldest);
   }
-  pendingObservations.set(key, {request, report, settings: state?.settings, catalog: state?.catalog, count: 1});
+  pendingObservations.set(key, {request, report, warning, settings: state?.settings, catalog: state?.catalog, count: 1});
   void drainObservations();
 }
 
@@ -1167,6 +1172,7 @@ chrome.tabs.onCreated.addListener(tab => {
   if (tab.incognito) serialized(() => updatePrivateTab({tabId: tab.id, incognito: true, created: true})).catch(() => { state = undefined; });
 });
 chrome.tabs.onRemoved.addListener(id => {
+  warnings.cancelNative(id);
   warningCandidates.delete(id);
   reports.delete(id);
   serialized(() => Promise.allSettled([updatePrivateTab({tabId: id, closed: true}).catch(() => { state = undefined; }),
@@ -1539,6 +1545,20 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     inspectScriptSources(site).then(reply, () => reply({ok: false}));
     return true;
   }
+  if (message.type === "getPendingWarning" || message.type === "reviewBlock") {
+    const review = message.type === "reviewBlock";
+    if (globalThis.NetwardenFirefox || !source.popup || sender.tab || source.incognito ||
+        sender.url !== chrome.runtime.getURL("popup.html") ||
+        !Number.isInteger(message.tabId) || message.tabId < 0 ||
+        !Number.isInteger(message.windowId) || message.windowId < 0 ||
+        (review ? typeof message.token !== "string" || message.token.length !== 36 : message.token !== undefined) ||
+        Object.keys(message).length !== (review ? 4 : 3)) {
+      reply({ok: false, error: "notAllowed"});
+      return false;
+    }
+    serialized(async () => warnings.review(message, await load())).then(reply, () => reply({ok: false, error: "siteChanged"}));
+    return true;
+  }
   if (message.type === "getSiteDiagnostics") {
     if (!source.popup || sender.tab || source.incognito) {
       reply({ok: false, error: "notAllowed"});
@@ -1574,11 +1594,16 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return false;
     }
     warningCandidates.set(source.tabId, source);
-    const valid = () => warningCandidates.get(source.tabId) === source;
-    warnings.verifyDocument(source).then(verified => verified && valid() ?
+    // The page guard already canceled the click. Let a new navigation take
+    // precedence before checking the original document outside the controls queue.
+    const deadline = Date.now() + warnings.candidateLifetime;
+    const ownsTab = () => warningCandidates.get(source.tabId) === source;
+    const valid = () => ownsTab() && Date.now() < deadline;
+    const settled = new Promise(resolve => setTimeout(resolve, warnings.settleMs));
+    settled.then(() => valid() && warnings.verifyDocument(source)).then(verified => verified && valid() ?
       serialized(async () => warnings.link(source, message.target, await load(), valid)) : {ok: false, error: "notAllowed"})
       .then(reply, () => reply({ok: false, error: "notAllowed"}))
-      .finally(() => { if (valid()) warningCandidates.delete(source.tabId); });
+      .finally(() => { if (ownsTab()) warningCandidates.delete(source.tabId); });
     return true;
   }
   // Start the document check at the click. A suspended renderer must not hold up settings writes.

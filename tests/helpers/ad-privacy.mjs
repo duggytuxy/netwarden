@@ -4,6 +4,7 @@ import { until } from "./chromium.mjs";
 // All requests stay on the loopback server and use a disposable browser profile.
 const publisher = "https://first-load.example";
 const syncHost = "idsync.rlcdn.com";
+const tagHost = "www.googletagmanager.com";
 const pixel = "https://" + syncHost + "/12345.gif";
 const probes = [
   pixel, "https://analytics.tiktok.com/i18n/pixel/events.js", "https://pixel.wp.com/g.gif",
@@ -23,9 +24,14 @@ const controls = [
   "https://privacy.criteo.com/opt-out", "https://cmp.osano.com/consent.js",
   "https://accounts.google.com/gsi/client", "https://js.stripe.com/v3/", "https://licensing.bitmovin.com/licensing"
 ];
-export const adPrivacyHosts = [...probes, ...controls].map(url => new URL(url).hostname);
+export const adPrivacyHosts = [tagHost, ...[...probes, ...controls].map(url => new URL(url).hostname)];
 
 export function respondAdPrivacy(req, res) {
+  if (req.headers.host === tagHost && req.url.startsWith("/gtm.js?")) {
+    res.writeHead(200, {"cache-control": "no-store", "content-type": "text/javascript"});
+    res.end("document.currentScript.dataset.executed = 'yes'");
+    return true;
+  }
   if (req.headers.host !== syncHost || !["/12345.gif", "/fixture-status"].includes(req.url)) return false;
   if (req.url === "/12345.gif") {
     res.setHeader("Set-Cookie", "__Host-fixture_sync=1; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=None; Partitioned");
@@ -37,6 +43,80 @@ export function respondAdPrivacy(req, res) {
     "access-control-allow-credentials": "true", "content-type": "application/json"});
   res.end(JSON.stringify((req.headers.cookie || "").split("; ").includes("__Host-fixture_sync=1")));
   return true;
+}
+
+export async function testPlayerReports({open, set, site, host, popup, options}) {
+  const clean = {enabled: true, mode: "listed", blockResources: true, allowlist: [], pausedSites: [], blocklist: []};
+  const origin = "https://" + host;
+  const report = origin + "/load/fail?slot=1";
+  const script = "https://" + tagHost + "/gtm.js?id=GTM-LOCAL";
+  const frame = "https://" + tagHost + "/ns.html?id=GTM-LOCAL";
+  let tab;
+  async function visit(source) {
+    await tab?.close();
+    tab = await open(source + "/watch/reports");
+    await until("local reporting fixture", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+  }
+  async function check(url, type, allowed) {
+    const start = site.hits.length;
+    const method = type === "script" || type === "iframe" ? "GET" : type;
+    if (type === "script" || type === "iframe") {
+      // Frames can fire load even for a refusal. Verify the loopback receipt independently.
+      const ran = await tab.evaluate(`new Promise(resolve => {
+        const node = document.createElement(${JSON.stringify(type)});
+        node.onload = node.onerror = () => {
+          node.remove();
+          resolve(node.dataset.executed === "yes");
+        };
+        node.src = ${JSON.stringify(url)};
+        document.body.append(node);
+      })`);
+      if (type === "script") assert.equal(ran, allowed, url);
+    } else {
+      const init = {method, mode: "no-cors", cache: "no-store"};
+      if (method === "POST") init.body = "slot=local";
+      const sent = await tab.evaluate("fetch(" + JSON.stringify(url) + "," + JSON.stringify(init) +
+        ").then(() => true, () => false)");
+      assert.equal(sent, allowed, method + " " + url);
+    }
+    const methods = site.hits.slice(start).filter(hit => "https://" + hit.host + hit.path === url).map(hit => hit.method);
+    assert.deepEqual(methods, allowed ? [method] : [], "Server receipt for " + type + " " + url);
+  }
+  try {
+    await set(clean);
+    await visit(origin);
+    await tab.call("Page.bringToFront");
+    const id = await popup.evaluate("chrome.tabs.query({active:true,currentWindow:true}).then(t => t[0].id)");
+    await check(report, "POST", false);
+    await check(script, "script", false);
+    await check(frame, "iframe", false);
+    await check(report, "GET", true);
+    await check(report, "HEAD", true);
+    await check(origin + "/load/fail-info", "POST", true);
+    await check(script.replace("GTM-", "OTHER-"), "script", true);
+    await until("only the report, script and frame are counted", async () =>
+      await popup.evaluate("chrome.action.getBadgeText({tabId:" + id + "})") === "3");
+    const {entries} = await options.evaluate("chrome.runtime.sendMessage({type:'getAutoBlocks'})");
+    assert.ok(!entries.some(entry => entry.host === host));
+    await set({allowlist: [host]});
+    await check(report, "POST", true);
+    await check(script, "script", false);
+    await visit(publisher);
+    await set(clean);
+    await check(report, "POST", true);
+    await check(script, "script", true);
+    await check(frame, "iframe", true);
+    for (const patch of [{pausedSites: [host]}, {blockResources: false}]) {
+      await set({...clean, ...patch});
+      await visit(origin);
+      await check(report, "POST", true);
+      await check(script, "script", true);
+      await check(frame, "iframe", true);
+    }
+  } finally {
+    await tab?.close();
+    await set(clean);
+  }
 }
 
 export async function testAdPrivacy(open, set, site) {

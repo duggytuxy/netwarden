@@ -15,6 +15,8 @@
   const levels = {pause: disable, essential: document.getElementById("essential"),
     balanced: enable, enhanced: document.getElementById("enhanced")};
   const diagnose = document.getElementById("diagnose");
+  const review = document.getElementById("review-block");
+  let reviewToken;
   const controls = document.getElementById("controls");
   const report = document.getElementById("report");
   const back = document.getElementById("back");
@@ -42,6 +44,7 @@
     scope.textContent = site ? site.host : translate("globalScope");
     scope.title = scope.textContent;
     card.dataset.enabled = String(active);
+    card.dataset.blocked = String(Boolean(reviewToken));
     heading.textContent = translate(pause ? "sitePauseTitle" : active ? "statusOn" : "statusOff");
     let help = active ? "activeDescription" : "inactiveDescription";
     if (site) {
@@ -64,6 +67,13 @@
     actions.classList.toggle("site-levels", Boolean(site));
     document.getElementById("level-title").hidden = !site;
     diagnose.hidden = !site || site.incognito;
+    review.hidden = !reviewToken;
+    review.disabled = busy;
+    if (reviewToken) {
+      heading.textContent = translate("warningTitle");
+      description.textContent = translate("warningIntro");
+      actions.hidden = diagnose.hidden = document.getElementById("level-title").hidden = true;
+    }
     if (globalThis.NetwardenFirefox) {
       document.querySelector("#block-count-row span").textContent = translate("blockedInteractions");
     }
@@ -102,13 +112,14 @@
     busy = true;
     version++;
     for (const button of Object.values(levels)) button.disabled = true;
-    globalToggle.disabled = diagnose.disabled = true;
+    globalToggle.disabled = diagnose.disabled = review.disabled = true;
     feedback.textContent = "";
     try {
       const next = await ui.send(site ?
         {type: "setSiteLevel", level: choice, target, expectedLevel: level, expectedPause: pause || null} :
         {type: "setPopupProtection", enabled, target});
       busy = false;
+      reviewToken = undefined;
       display(next);
     } catch (error) {
       busy = false;
@@ -157,12 +168,17 @@
     const stamp = ++version;
     try {
       const [settings, tab] = await Promise.all([ui.send({type: "getSettings"}), selectedTab()]);
+      const pending = !globalThis.NetwardenFirefox && tab && !tab.incognito && settings.enabled ?
+        await chrome.runtime.sendMessage({type: "getPendingWarning", tabId: tab.tabId, windowId: tab.windowId}) : null;
       if (stamp !== version) return;
       target = tab;
+      reviewToken = pending?.ok ? pending.token : undefined;
       display(settings);
     } catch (error) {
       if (stamp !== version) return;
       current = undefined;
+      reviewToken = undefined;
+      review.hidden = true;
       globalToggle.disabled = true;
       heading.textContent = NetwardenI18n.t(language, "unavailable");
       description.textContent = NetwardenI18n.t(language, error.message === "unsupportedRule" ? "unsupportedRule" : "loadError");
@@ -172,6 +188,22 @@
   }
 
   ui.localize(language);
+  review.addEventListener("click", async event => {
+    if (!event.isTrusted || busy || !reviewToken || !target || target.incognito) return;
+    busy = true;
+    version++;
+    globalToggle.disabled = review.disabled = true;
+    try {
+      const result = await chrome.runtime.sendMessage({type: "reviewBlock", tabId: target.tabId,
+        windowId: target.windowId, token: reviewToken});
+      if (!result?.ok) throw new Error("siteChanged");
+      window.close();
+    } catch (error) {
+      busy = false;
+      await refresh();
+      showError(error);
+    }
+  });
   globalToggle.addEventListener("click", () => setEnabled(!current?.enabled));
   for (const [name, button] of Object.entries(levels)) {
     button.addEventListener("click", () => setEnabled(name !== "pause", name));
@@ -209,6 +241,11 @@
   });
   (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area === "local" && changes.settings && !busy) void refresh();
+    // The popup can be open before the browser finishes committing its error page.
+    const change = area === "session" && changes.navigationWarnings;
+    if (change && !busy && (change.newValue?.[target?.tabId]?.token !== change.oldValue?.[target?.tabId]?.token || !current)) {
+      void refresh();
+    }
   });
   void refresh();
 })();

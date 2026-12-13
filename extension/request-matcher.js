@@ -3,7 +3,7 @@
 globalThis.NetwardenRequestMatcher = (() => {
   const knownMethods = new Set(["connect", "delete", "get", "head", "options", "patch", "post", "put"]);
   const coreKeys = new Set(["resourceTypes", "requestDomains", "excludedRequestDomains", "initiatorDomains", "excludedInitiatorDomains",
-    "regexFilter", "urlFilter", "isUrlFilterCaseSensitive", "domainType", "tabIds"]);
+    "regexFilter", "urlFilter", "isUrlFilterCaseSensitive", "domainType", "tabIds", "requestMethods"]);
   const domainKeys = new Set(["resourceTypes", "requestDomains", "excludedRequestDomains", "requestMethods"]);
   const exactKeys = new Set(["resourceTypes", "urlFilter", "isUrlFilterCaseSensitive"]);
   let lastCore;
@@ -53,6 +53,7 @@ globalThis.NetwardenRequestMatcher = (() => {
     if (!Object.keys(c).every(key => coreKeys.has(key)) ||
         (c.domainType && c.domainType !== "thirdParty")) return uncertain;
     const types = c.resourceTypes && new Set(c.resourceTypes);
+    const methods = c.requestMethods && new Set(c.requestMethods);
     const tabs = c.tabIds && new Set(c.tabIds);
     const domains = c.requestDomains && new Set(c.requestDomains);
     const exceptions = c.excludedRequestDomains && new Set(c.excludedRequestDomains);
@@ -62,6 +63,7 @@ globalThis.NetwardenRequestMatcher = (() => {
     if (c.urlFilter && c.urlFilter !== "||facebook.com/tr^") return uncertain;
     return (details, url, requestSuffixes, initiatorSuffixes) => {
       if (types && !types.has(details.type)) return false;
+      if (methods && !methods.has(details.method?.toLowerCase())) return false;
       if (tabs && !tabs.has(details.tabId)) return false;
       if (domains && !includesDomain(domains, requestSuffixes)) return false;
       if (exceptions && includesDomain(exceptions, requestSuffixes)) return false;
