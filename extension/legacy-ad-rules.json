@@ -116,7 +116,9 @@
     },
     "condition": {
       "requestDomains": [
-        "linkedin.com"
+        "linkedin.com",
+        "youporn.com",
+        "you-porn.com"
       ],
       "resourceTypes": [
         "main_frame",
@@ -134,7 +136,7 @@
         "webbundle",
         "other"
       ],
-      "regexFilter": "^https?://(www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)",
+      "regexFilter": "^https?://((www[.])?linkedin[.]com(:[0-9]+)?/li/tscp/sct/?([?]|$)|([a-z0-9._-]+[.])?(youporn[.]com|you-porn[.]com)(:[0-9]+)?/_xa/(ads(_batch)?|deep-ssp)/?([?]|$))",
       "isUrlFilterCaseSensitive": true
     }
   },
@@ -222,23 +224,17 @@
         "youporn.com",
         "you-porn.com"
       ],
-      "resourceTypes": [
-        "main_frame",
-        "sub_frame",
-        "stylesheet",
-        "script",
-        "image",
-        "font",
-        "object",
-        "xmlhttprequest",
-        "ping",
-        "csp_report",
-        "media",
-        "webtransport",
-        "webbundle",
-        "other"
+      "initiatorDomains": [
+        "youporn.com",
+        "you-porn.com"
       ],
-      "regexFilter": "^https?://[^/?#]+/_xa/ads(_batch)?/?([?]|$)",
+      "resourceTypes": [
+        "xmlhttprequest"
+      ],
+      "requestMethods": [
+        "post"
+      ],
+      "regexFilter": "^https?://[^/?#]+/load/fail([?]|$)",
       "isUrlFilterCaseSensitive": true
     }
   },
@@ -254,7 +250,9 @@
         "you-porn.com"
       ],
       "requestDomains": [
-        "flffetre.net"
+        "flffetre.net",
+        "trafficjunky.net",
+        "www.googletagmanager.com"
       ],
       "resourceTypes": [
         "main_frame",
@@ -272,8 +270,8 @@
         "webbundle",
         "other"
       ],
-      "regexFilter": "^https?://[^/?#]+/_[xz]/",
-      "isUrlFilterCaseSensitive": true
+      "isUrlFilterCaseSensitive": true,
+      "regexFilter": "^https?://[^/]*(e[.][a-z0-9:]+/_[xz]/|y[.][a-z0-9:]+/(ads|deep-ssp)[?]zone_id=[0-9]+&redirect=1&format=popunder(&|$)|r[.][a-z0-9:]+/(gtm[.]js|ns[.]html)[?]id=GTM-)"
     }
   },
   {

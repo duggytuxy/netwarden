@@ -39,7 +39,7 @@ export const foreignProfileAds = new Map(profileAds.map(ad => [ad.path, ad.docum
 </script>`]));
 const notice = '<div id="adblock_tooltip"><div class="warning_block" id="notice">' +
   '<div id="adblock_detected_message"><div class="detected-message-header">Ad blocker detected</div>' +
-  '<a href="/offer">Offer</a></div><div id="adblock_close_button"><i>Close</i></div></div></div>';
+  '<a href="/offer?type=AdBlock">Offer</a></div><div id="adblock_close_button"><i>Close</i></div></div></div>';
 const reader = '<div data-testid="sticky-wrapper"><button id="toolbar" data-e2e="doc-reader-toolbar">Page</button></div>' +
   '<div id="adhesion" class="rotating" style="position:fixed;bottom:0;min-height:90px">' +
   '<div data-e2e="dismissible-ad-header-scribd_adhesion"><button>Dismiss ad</button></div></div>' +
@@ -121,9 +121,13 @@ const fixtures = [
       '<article class="video-box pc" id="tile"><a href="/watch/local">Video</a></article></div>' +
       '<ul><li class="js_paidTab" id="promo"><a class="js_tracking-link">Sponsor</a><a class="tabs_addon">Info</a></li>' +
       '<li class="js_paidTab" id="menu"><a class="js_tracking-link" id="paid-link">Partner</a><a id="library" href="/browse">Library</a></li></ul>' +
+      '<ul><li id="rotated"><a data-event="header_paid_tabs">Offer</a><a class="tabs_addon">Info</a></li></ul>' +
+      '<div class="upgradeButtonContainer"><span><a id="upgradeButton" href="/_xa/ads?zone_id=1">Offer</a>' +
+      '<a class="tabs_addon" id="offer-info">Info</a><a href="/account" id="account">Account</a></span></div>' +
       '<ins data-spot-id="annotation" id="annotation">Updated description</ins>',
-    hidden: ["notice", "adblock_tooltip", "slot", "panel", "ts_ad_native_sample", "beside-player", "rail", "paid-tile", "promo", "paid-link"],
-    visible: ["security", "player", "videoWrapper", "grid", "tile", "mixed", "ordinary", "menu", "library", "annotation"]
+    hidden: ["notice", "adblock_tooltip", "slot", "panel", "ts_ad_native_sample", "beside-player", "rail", "paid-tile",
+      "promo", "paid-link", "rotated", "upgradeButton", "offer-info"],
+    visible: ["security", "player", "videoWrapper", "grid", "tile", "mixed", "ordinary", "menu", "library", "annotation", "account"]
   },
   {
     host: "fr.youporn.com",
@@ -161,6 +165,7 @@ export async function testSiteCosmetics(open, set) {
         await testYouTubePanels(page, set);
       }
       if (host === "first-load.example") {
+        await testDismissibleNotices(page, set, host);
         await testProviderSlots(page, set);
         await testEnhancedSlots(page);
         await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
@@ -334,9 +339,52 @@ async function testEnhancedSlots(page) {
   }
 }
 
+async function testDismissibleNotices(page, set, host) {
+  const banner = '<aside class="adblock-banner"><p class="adblock-message">Ad blocker detected</p>' +
+    '<button data-dismiss="adblock">Dismiss</button></aside>';
+  await page.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(
+    '<section id="notices">' + banner + '<div role="dialog">' + banner + '</div>' +
+    '<form>' + banner + '</form><div data-consent>' + banner + '</div><div aria-live="polite">' +
+    banner + '</div><div>' + banner.replace('data-dismiss="adblock"', 'data-dismiss="other"') + '</div></section>')})`);
+  const layout = () => page.evaluate("Array.from(document.querySelectorAll('#notices aside'), e => !!e.getClientRects().length)");
+  const filtered = [false, true, true, true, true, true];
+  assert.deepEqual(await layout(), filtered);
+  for (const attribute of ["hidden", "disabled", "aria-disabled", "aria-hidden"]) {
+    const button = "document.querySelector('#notices aside button')";
+    await page.evaluate(button + ".setAttribute('" + attribute + "', 'true')");
+    assert.ok((await layout()).every(Boolean));
+    await page.evaluate(button + ".removeAttribute('" + attribute + "')");
+    assert.deepEqual(await layout(), filtered);
+  }
+  for (const html of ['<a href="/continue">Continue</a>', '<input type="date">', '<button>Confirm age</button>',
+    '<select></select>', '<details><summary>Privacy</summary></details>', '<span role="link">Continue</span>']) {
+    await page.evaluate("document.querySelector('#notices aside').insertAdjacentHTML('beforeend'," + JSON.stringify(html) + ")");
+    assert.ok((await layout()).every(Boolean));
+    await page.evaluate("document.querySelector('#notices aside').lastElementChild.remove()");
+    assert.deepEqual(await layout(), filtered);
+  }
+  for (const [field, value, reset] of [["pausedSites", [host], []], ["enabled", false, true],
+    ["cosmeticFiltering", false, true], ["allowlist", [host], []]]) {
+    await set({[field]: value});
+    await until("notices return for " + field, async () => (await layout()).every(Boolean));
+    await set({[field]: reset});
+    await until("dismissible banner hides again", async () => !(await layout())[0]);
+    assert.deepEqual(await layout(), filtered);
+  }
+  await page.evaluate("document.getElementById('notices').remove()");
+}
+
 async function testDetectionNotice(page, set) {
   await page.evaluate("document.body.innerHTML = " + JSON.stringify(notice));
   const visible = id => page.evaluate("!!document.getElementById(" + JSON.stringify(id) + ").getClientRects().length");
+  assert.equal(await visible("notice"), false);
+  await page.evaluate("document.querySelector('#notice a').href = '/continue'");
+  assert.equal(await visible("notice"), true);
+  await page.evaluate("document.querySelector('#notice a').href = '/offer?type=AdBlock'");
+  assert.equal(await visible("notice"), false);
+  await page.evaluate("document.getElementById('adblock_close_button').hidden = true");
+  assert.equal(await visible("notice"), true);
+  await page.evaluate("document.getElementById('adblock_close_button').hidden = false");
   assert.equal(await visible("notice"), false);
   await page.evaluate("document.querySelector('#adblock_tooltip').appendChild(document.createElement('button')).textContent = 'Settings'");
   assert.equal(await visible("adblock_tooltip"), true);
@@ -600,6 +648,19 @@ async function testEmbeddedCreatives(page, set) {
     await set({cosmeticFiltering: true});
     await until("an already mounted image creative and its reservation collapse", async () =>
       await height(".slotA1700000000000") === 0 && await height("#slotA") === 0);
+    await page.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(
+      '<div id="rotating">' + creative("qvtzeaz", "new rotating1700000000000 promo", "Ad") + '</div>' +
+      '<div id="ordinary">' + creative("aside", "ordinary1700000000000", "Page controls") + '</div>')})`);
+    await until("rotated host with multiple class tokens collapses", async () => await height(".rotating1700000000000") === 0);
+    assert.ok(await height(".ordinary1700000000000") > 0);
+    await page.evaluate(`(() => {
+      const host = document.createElement('xvt7ab');
+      document.getElementById('rotating').replaceChildren(host);
+      host.innerHTML = '<div><style></style><div class="preview">Loading</div></div>';
+    })()`);
+    await until("an unrelated replacement remains visible", async () => await height("#rotating .preview") > 0);
+    await page.evaluate("document.querySelector('#rotating .preview').classList.add('rotating1700000000001')");
+    await until("a late creative collapses without another style load", async () => await height("#rotating .preview") === 0);
     assert.ok(await page.evaluate(`(() => {
       const rail = document.getElementById('sideRail');
       const videos = rail.querySelectorAll('video');

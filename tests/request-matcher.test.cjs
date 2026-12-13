@@ -337,21 +337,30 @@ test("YouTube ad metadata and TV ad initialization require the player, endpoint 
 
 test("first-party video ad requests retain endpoint, hostname and settings scope", async () => {
   const {match} = setup();
+  const disabled = setup({blockResources: false});
   for (const host of ["www.youporn.com", "you-porn.com"]) {
     const origin = "https://" + host;
-    for (const path of ["/_xa/ads", "/_xa/ads_batch/?local=1"]) {
+    for (const path of ["/_xa/ads", "/_xa/ads_batch/?local=1", "/_xa/deep-ssp?local=1"]) {
       for (const type of ["xmlhttprequest", "sub_frame", "main_frame"]) {
-        assert.equal(await match(origin + path, {initiator: origin, type}), 58);
+        assert.equal(await match(origin + path, {initiator: origin, type}), 53);
       }
     }
-    for (const path of ["/_xa/ads_info", "/_xa/ads_batch_old", "/_xa/tabinfo", "/embed/1", "/media/file.mp4?next=/_xa/ads"]) {
+    for (const path of ["/_xa/ads_info", "/_xa/ads_batch_old", "/_xa/deep-ssp-more", "/_xa/tabinfo", "/li/tscp/sct",
+      "/embed/1", "/media/file.mp4?next=/_xa/ads"]) {
       assert.equal(await match(origin + path, {initiator: origin}), null);
     }
     assert.equal(await match("https://static.trafficjunky.com/invocation/popunder/script.js", {initiator: origin, type: "script"}), 55);
+    const report = {initiator: origin, type: "xmlhttprequest", method: "POST"};
+    assert.equal(await match(origin + "/load/fail?slot=1", report), 58);
+    assert.equal(await match(origin + "/load/fail-info", report), null);
+    for (const patch of [{method: "GET"}, {type: "main_frame"}, {initiator: "https://other.example"}, {initiator: ""}]) {
+      assert.equal(await match(origin + "/load/fail", {...report, ...patch}), null);
+    }
+    assert.equal(await disabled.match(origin + "/load/fail", report), null);
+    assert.equal(await disabled.match(origin + "/_xa/ads"), null);
   }
+  assert.equal(await match("https://www.linkedin.com/_xa/ads"), null);
   assert.equal(await match("https://unrelated.test/_xa/ads"), null);
-  const disabled = setup({blockResources: false});
-  assert.equal(await disabled.match("https://www.youporn.com/_xa/ads"), null);
 });
 
 test("embedded creative clicks and popunders match only the site's ad proxy paths", async () => {
@@ -365,6 +374,20 @@ test("embedded creative clicks and popunders match only the site's ad proxy path
   }
   assert.equal(await match("https://flffetre.net/_x/example", {initiator: "https://unrelated.example", type: "sub_frame"}), null);
   assert.equal(await match("https://media.example/_x/example", {initiator, type: "sub_frame"}), null);
+  const popup = "https://delivery.trafficjunky.net/ads?zone_id=10&redirect=1&format=popunder";
+  const tag = "https://www.googletagmanager.com/gtm.js?id=GTM-LOCAL";
+  for (const [url, type] of [[tag, "script"], [tag.replace("gtm.js", "ns.html"), "sub_frame"],
+    [popup, "main_frame"], [popup.replace("ads?", "deep-ssp?") + "&slot=2", "main_frame"]]) {
+    assert.equal(await match(url, {initiator, type}), 59);
+    assert.equal(await match(url, {initiator: "https://other.example", type}), null);
+    assert.equal(await match(url, {initiator: "", type}), null);
+    assert.equal(await setup({blockResources: false}).match(url, {initiator, type}), null);
+  }
+  for (const url of [popup + "2", popup.replace("redirect=1", "redirect=0"),
+    popup.replace("delivery.trafficjunky.net", "flffetre.net"), tag.replace("gtm.js", "preview"),
+    tag.replace("www.googletagmanager.com", "flffetre.net"), tag.replace("GTM-", "other-")]) {
+    assert.equal(await match(url, {initiator, type: "main_frame"}), null);
+  }
   assert.equal(await setup({blockResources: false}).match("https://flffetre.net/_z/example", {initiator, type: "sub_frame"}), null);
 });
 

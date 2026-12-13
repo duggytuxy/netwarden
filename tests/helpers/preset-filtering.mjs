@@ -6,6 +6,7 @@ import "../../extension/policy.js";
 import "../../extension/list-parser.js";
 import "../../extension/list-sources.js";
 import { until } from "./chromium.mjs";
+import { nativeReceipt } from "./warning-navigation.mjs";
 
 const neutral = "preset-control.test";
 
@@ -111,6 +112,15 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     assert.equal(seen("resource"), allow, "Subresource server receipt at " + host);
     const result = await navigation.call("Page.navigate", {url: address + "navigation"});
     assert.equal(result.errorText, allow ? undefined : "net::ERR_BLOCKED_BY_CLIENT", "Navigation " + stage + " at " + host);
+    // Page.navigate resolves before the document or the native receipt is ready.
+    // Finish this probe before reusing its tab for a different rule.
+    if (allow) {
+      await until("allowed document " + stage + " at " + host, () => navigation.evaluate(
+        "location.href === " + JSON.stringify(address + "navigation") + " && document.body?.textContent === 'Preset probe'"));
+    } else {
+      const {evidence} = await nativeReceipt(navigation, options, address + "navigation");
+      assert.ok(evidence.some(row => row.kind === "list" && Number.isInteger(row.ruleId) && row.ruleId >= 100));
+    }
     assert.equal(seen("navigation"), allow, "Navigation server receipt at " + host);
   }
   try {
@@ -129,17 +139,22 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     }
     await until("isolated import of " + preset.id, () => options.evaluate(
       "document.querySelectorAll('#imported-lists li').length === 1 && !document.getElementById('import-editor').disabled"), 60000);
-    assert.equal(downloads(), 1, "The selected source must be fetched once on import");
-    const [record] = await listRecords();
-    assert.equal(record.name, source.host + source.pathname);
-    assert.equal(record.blocked, preset.domainCount);
-    await check(preset.blocked, "installed", false);
-    if (preset.child) await check(preset.child, "installed", false);
-    await check(neutral, "installed", true);
-    if (preset.excepted) await check(preset.excepted, "exception", true);
-    await options.click(preset.category ? "#category-" + preset.id : "#imported-lists button");
-    await until("removal of " + preset.id, () => options.evaluate(
-      "document.querySelectorAll('#imported-lists li').length === 0 && !document.getElementById('import-editor').disabled"), 60000);
+    try {
+      const [record] = await listRecords();
+      assert.equal(record.name, source.host + source.pathname);
+      assert.equal(downloads(), 1, "The selected source must be fetched once on import");
+      assert.equal(record.blocked, preset.domainCount);
+      await check(preset.blocked, "installed", false);
+      if (preset.child) await check(preset.child, "installed", false);
+      await check(neutral, "installed", true);
+      if (preset.excepted) await check(preset.excepted, "exception", true);
+    } finally {
+      // Exercise UI removal even if a probe fails, so later sources start clean.
+      await options.click(preset.category ? "#category-" + preset.id : "#imported-lists button");
+      await until("removal of " + preset.id, () => options.evaluate(
+        "document.querySelectorAll('#imported-lists li').length === 0 && !document.getElementById('import-editor').disabled"), 60000);
+      assert.deepEqual(await listRecords(), []);
+    }
     await check(preset.blocked, "removed", true);
     if (preset.child) await check(preset.child, "removed", true);
     await check(neutral, "removed", true);

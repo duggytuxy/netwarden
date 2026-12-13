@@ -2,13 +2,13 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.2 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.3 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear and select **External links**. The controls opened in a separate tab apply globally.
 
 ### Automatic saving
 
-NETwarden 0.2.2 saves your filter mode, switches, language and theme as soon as you change them in **Firewall settings**. For domain lists, paused sites and script profiles, finish editing and leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Pausing while typing leaves your existing rules in place. If a line is invalid, correct it before relying on the change. Wait for confirmation before closing settings or reloading a page.
+NETwarden saves your filter mode, switches, language and theme as soon as you change them in **Firewall settings**. For domain lists, paused sites and script profiles, finish editing and leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Pausing while typing leaves your existing rules in place. If a line is invalid, correct it before relying on the change. Wait for confirmation before closing settings or reloading a page.
 
 Selecting a category switch still starts or stops its subscription immediately. To import a list, inspect script sources, clear the automatic blocklist, export or restore a backup, or download a report, use the corresponding button.
 
@@ -41,7 +41,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.2 toolbar popup with site protection controls](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.3 toolbar popup with site protection controls](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -85,7 +85,7 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.2.2 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.3 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
@@ -113,7 +113,11 @@ Enter one hostname per line under **Allowed domains** or **Blocked domains**, up
 
 ## Advertising requests and page layout
 
-NETwarden 0.2.2 adds 24 dedicated hosts to the packaged network rule. Nine handle analytics or conversion reporting, seven accept advertising bids and eight match advertising identifiers across services. These rules cover HTTP and HTTPS subresources, including supported pixels, scripts, beacons and frames. They leave the address bar and the parent domains of those services outside this rule. Use **Automatic blocklist** to investigate observed blocks. **Test a destination** checks direct visits, so it cannot reproduce an embedded request.
+In 0.2.3, request filtering also covers selected video ad delivery routes, popunders, tag loaders and ad failure reports. These checks are scoped to the supported hosts and endpoints. Other sites can still use the same tag service.
+
+**Balanced** and **Enhanced** recognize additional embedded ads and dismissible ad blocker banners by their markup. NETwarden does not click their controls or unlock restricted content. If you need a hidden element, choose **Essential** for the site to retain network protection without layout changes. A hidden placement can have been embedded in the original page. Its absence does not prove a network block.
+
+The packaged network rule includes the 24 dedicated hosts added in 0.2.2. Nine handle analytics or conversion reporting, seven accept advertising bids and eight match advertising identifiers across services. These rules cover HTTP and HTTPS subresources, including supported pixels, scripts, beacons and frames. They leave the address bar and the parent domains of those services outside this rule. Use **Automatic blocklist** to investigate observed blocks. **Test a destination** checks direct visits, so it cannot reproduce an embedded request.
 
 Blocking a request before transmission also prevents that response from setting a cookie. NETwarden does not inspect cookie values, erase existing cookies or make a consent choice. Browser privacy settings still apply. The rules do not cover every tracking method or server-to-server exchange.
 
@@ -135,7 +139,15 @@ This test uses the address you enter, independently of your current tab. It does
 
 ## Navigation warnings
 
-**Navigation blocked** can appear in a regular tab when you follow a same-tab link or Chromium blocks a top-level HTTP or HTTPS GET navigation, including a direct visit. NETwarden checks the destination against its enabled misleading-link rules and imported lists on your device. A block caused solely by a link mode or manual domain rule keeps the usual in-page notice or Chromium error. A blocked image or script leaves the page in place.
+**Network blocks in Chromium.** In 0.2.3, Chromium keeps its own error page after a blocked visit, including an address you entered directly. You can go back or open another address immediately. NETwarden does not automatically replace the tab or retry the request.
+
+1. To investigate a block, stay in the affected regular tab and select the NETwarden toolbar icon.
+2. If the popup shows **Navigation blocked**, choose **Review block** to see the details. This leaves the destination blocked.
+3. Check the hostname, rule and list before deciding whether to leave or, if offered, continue once.
+
+Only visits that match an enabled deceptive-link rule or an imported list qualify for review. Chromium must report a blocked top-level HTTP or HTTPS GET request. The review expires after five minutes. Leaving the error page clears the pending review. Private tabs do not offer it. A manual domain block or link mode alone does not qualify. A blocked image or script leaves the page in place.
+
+**Deceptive links on a page.** On Chromium and Firefox, NETwarden can still show a warning automatically when it intercepts a deceptive link in the same tab. It cancels the click immediately and checks that the original document is still current before opening the warning. Private tabs can show a generic notice without the destination. Firefox on desktop and Android handles direct network blocks itself. A network cancellation alone does not trigger a NETwarden warning.
 
 **Requested destination** shows the hostname. **Matching rules and lists** gives the rule number and explains what matched, such as a lookalike hostname, an imported domain or an exact address. Presets appear by name, custom HTTPS subscriptions by hostname, and file imports by filename when suitable for display. Other file labels appear as **Filter list**. Each list's own exceptions apply. Chromium's `ERR_BLOCKED_BY_CLIENT` can also come from another blocker, so a matching rule identifies what NETwarden would block.
 
@@ -228,7 +240,7 @@ An import accepts up to 32 MiB and one million entries, subject to Chromium's ru
 
 ### Block by category
 
-In a regular window, open **Settings → Block by category**. NETwarden 0.2.2 offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
+In a regular window, open **Settings → Block by category**. NETwarden offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
 
 | Group in settings | Categories |
 | --- | --- |
@@ -250,7 +262,7 @@ In signed CRX and unpacked installations, WatchCat counts blocked page interacti
 
 Chromium gives the toolbar icon a 16 × 16 device-independent pixel slot. WatchCat uses artwork sized for different display scales, with its eyes above the badge. The badge uses compact digits for **¹⁰⁰⁰⁺** so the plus sign fits at standard display scale. The toolbar title and **Blocked in this tab** field show **1000+** at full text size in your chosen interface language. [Chrome toolbar icons and badges](https://developer.chrome.com/docs/extensions/reference/api/action)
 
-Chromium applies declarative network rules before loading the resource. NETwarden listens for terminal HTTP(S) request errors and checks client-blocked requests against the current local rules. Successful requests never enter its reporting code. When two blockers cover the same request, Chrome's error does not identify which one acted. Withheld site access can limit reporting. For script-only navigation where the browser's site boundary is ambiguous, the counter can omit a block. This affects reporting only. [Chrome webRequest API](https://developer.chrome.com/docs/extensions/reference/api/webRequest)
+Chromium applies declarative network rules before loading the resource. NETwarden listens for terminal HTTP(S) request errors and checks client-blocked requests against the current local rules. The counter excludes successful requests. When two blockers cover the same request, Chrome's error does not identify which one acted. Withheld site access can limit reporting. For script-only navigation where the browser's site boundary is ambiguous, the counter can omit a block. These reporting limits do not disable network filtering. For an eligible blocked visit, the same toolbar icon opens the [review controls](#navigation-warnings). [Chrome webRequest API](https://developer.chrome.com/docs/extensions/reference/api/webRequest)
 
 ## Automatic blocklist
 
@@ -259,6 +271,8 @@ Open **Firewall settings** and find **Automatic blocklist** to inspect a domain,
 Chromium applies imported rules on the first visit and on repeat visits. Pages receive their filtering preferences from the worker. Blocked-host history stays in the extension. The counter includes genuine blocked interactions, while hostname history uses browser-observed request errors that match a local rule.
 
 ## Updates and configuration transfer
+
+Upgrading from 0.2.2 to 0.2.3 keeps your site levels, link mode, protection state, lists and backup format. The update requires no additional browser permissions.
 
 Updating from 0.2.1 to 0.2.2 keeps your protection state, filter mode, site pauses, rules and subscriptions. Sites without a pause use [Balanced](#choose-a-site-level) when protection is on. The update adds no browser permissions.
 

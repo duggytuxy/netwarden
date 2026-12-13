@@ -184,10 +184,20 @@ async function playFixture(page, ad, skip) {
   await until("seekable media and loaded WebVTT tracks", () => page.evaluate(
     "media.seekable.length > 0 && media.seekable.end(0) === 40 && media.textTracks.length === 2" +
     " && [...media.textTracks].every(t => t.cues?.length)"));
+  if (skip) {
+    // The extension installs its media listener and ad styles together after settings arrive.
+    await until("streaming protection applied", () => page.evaluate("!document.getElementById('ad').getClientRects().length"));
+  }
   await page.click("#play");
-  await until("ordinary video and captions advance", () => page.evaluate("media.currentTime > 0.15 && media.videoWidth > 0"));
+  await until("ordinary video and captions advance", () => page.evaluate(
+    "media.currentTime > 0.15 && media.videoWidth > 0 && [...media.textTracks].every(t => t.activeCues?.length === 1)"));
   assert.deepEqual(await page.evaluate("window.seekEvents"), [], "an editorial title and sponsored subtitle must keep playing");
-  await page.evaluate("media.currentTime = 3.8");
+  // Cross the boundary through normal playback, never while a slow seek is still pending.
+  await page.evaluate("media.pause(); media.currentTime = 3.8");
+  await until("seek settled in the opening chapter", () => page.evaluate(
+    "media.paused && !media.seeking && media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA" +
+    " && [...media.textTracks].some(t => t.kind === 'chapters' && t.activeCues?.[0]?.startTime === 0)"));
+  await page.click("#play");
   if (skip) {
     await until("active sponsor chapter skipped to the next chapter", () => page.evaluate(
       "window.seekEvents.some(time => Math.abs(time - 12) < 0.25) && media.currentTime > 12.1"));

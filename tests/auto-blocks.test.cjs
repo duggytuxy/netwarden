@@ -216,6 +216,10 @@ test("site ad observations and threat matches remain local evidence without doma
   // A first-party ad fetch is counted without caching the site's playback hostname.
   assert.equal(await record(58, "https://video.test/_xa/ads_batch", "xmlhttprequest"), false);
   assert.equal(await record(59, "https://proxy.test/_z/example", "main_frame"), false);
+  assert.equal(api.kindFor(58, "video.test"), "tracker");
+  assert.equal(api.kindFor(59, "www.googletagmanager.com"), "tracker");
+  assert.equal(api.kindFor(59, "flffetre.net"), "ad");
+  assert.equal(await record(59, "https://www.googletagmanager.com/gtm.js?id=GTM-TEST", "script"), false);
   assert.deepEqual(Array.from(await api.list(1), row => row.kind), ["ad", "ad", "ad", "ad", "deceptive", "deceptive"]);
   assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
 });

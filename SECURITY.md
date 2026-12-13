@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NETwarden [0.2.2](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.2) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.2.3](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.3) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -24,7 +24,13 @@ With network protection enabled, the worker also registers a packaged script in 
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
 
-## Site controls and diagnostics in 0.2.2
+## Request and layout filtering in 0.2.3
+
+The built-in video filters match specific hosts and paths. Failure reporting is restricted to POST requests from the supported sites to their reporting endpoint. A match on a shared host does not add that site to the automatic blocklist. The number of built-in rules and the permissions are unchanged.
+
+Layout filtering recognizes paired notice and dismissal markers. It does not activate the dismissal control or change consent. The inline placement detector observes known slots and their creative hosts. Cosmetic cleanup alone provides no evidence that a network request was blocked.
+
+## Site controls and diagnostics
 
 The toolbar checks the active web tab, regular window and browser document before changing the site level. Manual blocks retain priority. A content script receives the applicable level without the stored list of overrides. Restores validate canonical hostnames, allowed values, duplicates and entry count. The additional visual selectors ship in the package. External lists cannot supply executable code or visual selectors.
 
@@ -32,7 +38,7 @@ When the browser provides a native regular expression probe, the worker checks n
 
 Treat diagnostic figures as partial observations. They are unsuitable for incident attribution or audit evidence. External styles can affect an estimate, and another extension may also block a request. Firefox omits network attribution. [Scope and retention](PRIVACY.md#what-stays-in-your-browser)
 
-## Destination tests in 0.2.2
+## Destination tests
 
 [Testing a destination](docs/user-guide.md#test-a-destination) is a local simulation of a direct visit in a regular window. It requires no additional browser permission. The test excludes link modes and redirects. A result cannot establish that a site is safe.
 
@@ -76,13 +82,21 @@ Enabled manual, imported and built-in network rules persist across browser resta
 
 ## Navigation warnings
 
-The worker checks misleading-link rules and imported domain or exact URL matches locally, with manual precedence and source-specific exceptions. A document can request a warning for built-in misleading-link criteria after the worker verifies its identity. An imported rule by itself requires a browser-observed failed navigation. Private tabs use a destination-free notice for intercepted misleading links. For a native GET error, it checks the failed address against the committed tab before opening a warning. Chromium's `ERR_BLOCKED_BY_CLIENT` does not establish which blocker acted. The warning lists the verified rules that apply. Each packaged warning page is bound to its regular tab and a random token. Its URL contains only that token after the fragment delimiter.
+The worker checks misleading-link rules and imported domain or exact URL matches locally, with manual precedence and source-specific exceptions. Chromium's `ERR_BLOCKED_BY_CLIENT` does not identify which blocker acted. The warning lists the verified rules that apply. Each detailed warning page is bound to a regular tab and a random token. Its URL contains only that token after the fragment delimiter.
+
+In 0.2.3, NETwarden leaves Chromium's error page in place after a network rule blocks a direct visit. This avoids a race in which a delayed warning could replace a new visit between the worker's last tab check and its navigation request. The worker requires a browser-observed failure of an eligible top-level HTTP or HTTPS GET in a regular tab before offering **Review block**. A page message or an imported rule alone cannot authorize this action.
+
+A temporary `webRequest.onBeforeRequest` listener cancels an outstanding check if another top-level HTTP or HTTPS request starts in that tab. The listener can be active while the worker checks the tab's privacy status. It expires with the check. Only a confirmed regular tab can retain a pending review. Pending records cannot grant single-visit exceptions.
+
+Only the toolbar popup can request **Review block** for the active tab. The worker checks the tab and window, privacy status, loading state, expiry, blocked hostname and current rule evidence. It checks the exact address when the record includes an eligible target. Opening the details replaces the pending token with a new warning token and makes no request to the destination. Chromium enforces the block independently of the review. No new browser permission or history access is required.
+
+On Chromium and Firefox, the page guard still cancels deceptive clicks immediately. Before showing an automatic warning, the worker verifies the original top-level document and checks the destination against built-in misleading-link criteria. A private tab can show a generic notice without saving a warning record. The brief wait for a click warning runs outside the settings queue. Checking a tab and opening a warning are separate browser operations, so a concurrent navigation can still race an intercepted click or an explicit review.
 
 The worker accepts a continuation only from the matching warning page after rechecking the evidence. Credentials and addresses longer than 2,000 characters are ineligible. A temporary session rule permits an extension-initiated top-level GET to the exact network address in one tab. Manual blocks have higher priority. The worker removes the permit on response headers, completion, an error or a URL change, with a five-second fallback. Settings and catalog changes revoke outstanding permits, and worker startup clears orphaned rules. At most 16 permits and 64 warning records are active at once. New catalogs reserve space for all permits, subscription downloads and the optional document rules on Chromium 119. On that browser the fixed advertising rules use a separately budgeted static ruleset. Restoring a legacy catalog preserves the old admission limit. A full legacy catalog can allow fewer concurrent temporary requests until slots are released. Warning records expire after five minutes. [Warning data in session storage](PRIVACY.md#what-stays-in-your-browser)
 
 ## Local block reporting
 
-The signed and unpacked builds register a read-only HTTP(S) request-error listener for matching site origins. Chromium enforces the rules in DNR. The listener examines client-blocked requests and compares the request with local enabled rules, including manual precedence and source-scoped exceptions. Another extension can block the same destination. Chrome does not identify the winning extension in this error. The listener requests neither headers nor body data. The counter stores an aggregate per tab.
+The signed and unpacked Chromium builds register a read-only HTTP(S) request-error listener for matching site origins. Chromium enforces the rules in DNR. The listener examines client-blocked requests and compares the request with local enabled rules, including manual precedence and source-scoped exceptions. Another extension can block the same destination. Chrome does not identify the winning extension in this error. The listener requests neither headers nor body data. The counter stores an aggregate per tab.
 
 The automatic blocklist retains up to 5,000 hostnames for 24 hours from first observation. Entries contain a category and expiry. Imported entries can also retain a rule identifier and eligibility for same-host navigation checks. Request paths, queries, credentials, referrers and private browsing hostnames are excluded from this cache. Matches against exact URLs, credential-bearing links or tracking paths preserve the rule's original scope. The extension stores imported filter definitions separately, including exact URLs deliberately supplied by the user.
 
@@ -90,9 +104,9 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.2.2 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.2.3 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
-The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. Firefox can use the same network error for blocks and ordinary cancellations, so such an error cannot open a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
+The Firefox event page and extension UI store preferences and blocked-host records in extension-origin IndexedDB. Content scripts receive only the settings they need. The warning broker verifies extension identity and the internal Firefox host assigned to the installed add-on. On desktop and Android, Firefox can report both blocks and ordinary cancellations as `NS_ERROR_ABORT`. This error alone never opens a warning page. The add-on asks for optional authentication information permission before contacting a custom HTTPS subscription that might include a token. Users can withdraw this permission in Firefox. [Firefox user guide](docs/user-guide.md#desktop-firefox)
 
 ## Release identity
 
