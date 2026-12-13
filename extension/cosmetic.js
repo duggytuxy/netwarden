@@ -702,7 +702,38 @@
     };
   }
 
+  function readerAds() {
+    // Reader controls and recommendations also use sticky wrappers. Only a
+    // dedicated ad header or a promoted inter-page card identifies a placement.
+    const header = '[data-e2e^="dismissible-ad-header-"]';
+    const controls = ':is(.outer_page, video, audio, form, input, dialog, [role="dialog"], [role="alertdialog"], ' +
+      '[role="toolbar"], [data-e2e="doc-reader-toolbar"], [data-e2e="recommender-list"])';
+    const keepControls = ":not(" + controls + "):not(:has(" + controls +
+      ', :is(button, [role="button"]):not(' + header + ' *)))';
+    const portal = "#document_container .outer_page_container > .between_page_portal_root";
+    const promotion = 'a[data-google-interstitial][data-google-vignette][href*="/oauth/signup"]';
+    const between = portal + keepControls + ":has(" + header + ", " + slot + ", " + promotion + ")";
+    // Do not collapse a sticky wrapper shared with document links or a consent dialog.
+    const adOnly = keepControls + ":not(:has(a[href]:not(" + header + " a), main, nav, article))";
+    // Check the direct child before walking the candidate's descendants.
+    const bottom = 'div[class]:has(> [data-e2e="dismissible-ad-header-scribd_adhesion"])' + adOnly;
+    const rail = "#sidebar > div" + adOnly + ":has(> div:only-child > " + header + ")";
+    const inline = "#sidebar > div > div" + adOnly + ":has(> " + header + ")";
+    return [between, bottom, rail, inline].join(", ") + collapseSlot;
+  }
+
+  function detectionNotice() {
+    // Match the exact pair, and collapse its tooltip only if nothing else is inside.
+    const message = "#adblock_detected_message:first-child";
+    const controls = ':is(form, dialog, [role="dialog"], [role="alertdialog"], input, video, audio, button)';
+    const protectedContent = ":not(" + controls + "):not(:has(" + controls + "))";
+    const notice = (container, path) => container + ":has(> " + path + message + " > .detected-message-header)" +
+      ":has(> " + path + message + " + #adblock_close_button:last-child)" + protectedContent;
+    return [notice("div.warning_block", ""), notice("#adblock_tooltip", "div.warning_block:only-child > ")].join(", ") + collapseSlot;
+  }
+
   function siteRules(host) {
+    if (host === "scribd.com" || host.endsWith(".scribd.com")) return readerAds();
     switch (videoSite.test(host) ? "youporn.com" : host) {
       case "dailymotion.com":
       case "www.dailymotion.com":
@@ -784,6 +815,7 @@
       if (!sheet) {
         sheet = new CSSStyleSheet();
         let extra = siteRules(location.hostname);
+        if (/(^|\.)you(?:r|-)?porn\.com$/.test(location.hostname)) extra += detectionNotice();
         if (videoSite.test(location.hostname)) stopWatchingCreatives = watchInlineCreatives();
         if (youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
         if (streaming) {

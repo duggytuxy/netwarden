@@ -12,7 +12,7 @@ npm test
 
 The release documentation test compares the manifest version with the package names, privacy coverage, issue template and installation examples. The previous CRX in the update test remains tied to the previous release.
 
-The browser suite requires Chromium and OpenSSL. It starts a temporary profile and serves its HTTPS fixtures on loopback. On Fedora it finds `chromium-browser` on your path.
+The Chromium and Firefox suites use OpenSSL to generate temporary test certificates. The Firefox reader test uses an isolated profile with local host resolution and a WebDriver certificate exception for that test session. It does not install a trusted certificate on the system. The Chromium suite serves its HTTPS fixtures on loopback in a temporary profile. On Fedora it looks for `chromium-browser` on your path.
 
 ```sh
 node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs tests/chromium-private.mjs tests/chromium-contracts.mjs

@@ -73,6 +73,8 @@ test("path, port, resource type and source checks retain native scope", async ()
 test("conversion pixels and their loader match only the published tracking paths and resource types", async () => {
   const {match} = setup();
   for (const [url, type] of [
+    ["https://pub.dv.tech/dvtag/sample/pub.js", "script"], ["https://px.ads.linkedin.com:8443/collect", "ping"],
+    ["https://ct.pinterest.com:123/v3/", "image"], ["https://s.pinimg.com:443/ct/core.js", "script"],
     ["https://px.ads.linkedin.com/collect/?pid=test", "image"], ["https://dc.ads.linkedin.com/collect", "ping"],
     ["https://ct.pinterest.com/v3/?event=pagevisit", "xmlhttprequest"], ["https://s.pinimg.com/ct/core.js", "script"]
   ]) {
@@ -80,9 +82,25 @@ test("conversion pixels and their loader match only the published tracking paths
     assert.equal(await match(url, {type: "main_frame", initiator: undefined}), null);
     assert.equal(await setup({blockResources: false}).match(url, {type}), null);
   }
-  for (const url of ["https://px.ads.linkedin.com/collection", "https://ct.pinterest.com/v30/",
+  for (const url of ["https://pub.dv.tech/dvtag-preview/", "https://pub.dv.tech/editor", "https://pub.dv.tech/collect",
+    "https://news.pub.dv.tech/dvtag/fixture", "https://pub.dv.tech.example/dvtag/fixture", "https://px.ads.linkedin.com/collection", "https://ct.pinterest.com/v30/",
     "https://s.pinimg.com/ct/core.js.map", "https://cdn.pinimg.com/ct/core.js", "https://s.pinimg.com/media/photo.jpg"]) {
     assert.equal(await match(url), null);
+  }
+});
+
+test("reader telemetry is distinct from documents, identity, consent and billing", async () => {
+  const {match} = setup();
+  const off = setup({blockResources: false});
+  for (const [type, path] of [["ping", "/log/dd"], ["xmlhttprequest", "/api/v1/events"]]) {
+    const url = "https://wa.scribd.com" + path;
+    assert.equal(await match(url, {type}), 50);
+    assert.equal(await match(url, {type: "main_frame", initiator: undefined}), null);
+    assert.equal(await off.match(url, {type}), null);
+  }
+  for (const host of ["fr.scribd.com", "html.scribdassets.com", "wa.scribd.com.example", "accounts.google.com",
+    "cmp.osano.com", "consent.api.osano.com", "js.stripe.com"]) {
+    assert.equal(await match("https://" + host + "/log/dd", {type: "xmlhttprequest"}), null);
   }
 });
 

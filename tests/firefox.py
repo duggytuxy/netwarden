@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -24,7 +25,9 @@ BLOCKED = "listed.firefox.test"
 CONTROL = "allowed.example.test"
 MISLEADING = "github.com.fixture.test"
 CHILD = "cdn." + BLOCKED
-HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING)
+READER = "fr.scribd.com"
+READER_EVENTS = "wa.scribd.com"
+HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS)
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -39,7 +42,8 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         host = self.headers.get("Host", "").partition(":")[0]
-        if host not in HOSTS or not self.path.startswith("/"):
+        if (host not in HOSTS or not self.path.startswith("/") or
+                (host in (READER, READER_EVENTS)) != isinstance(self.connection, ssl.SSLSocket)):
             self.send_error(403)
             return
         self.server.receipts[(host, self.path)] += 1
@@ -54,6 +58,47 @@ class Fixture(BaseHTTPRequestHandler):
             self.connection.recv(128)
             self.wfile.write(bytes([0x88, 0]))
             self.close_connection = True
+            return
+        if host == READER and self.path == "/fixture-decline" and self.command == "POST":
+            self.send_response(204)
+            self.send_header("Set-Cookie", "fixture_declined=1; Path=/; Secure; HttpOnly; SameSite=Lax")
+            self.end_headers()
+            return
+        if host == READER and self.path == "/document/fixture":
+            # Expose only the presence of the synthetic choice in this disposable profile.
+            declined = "fixture_declined=1" in self.headers.get("Cookie", "").split("; ")
+            body = b"""<!doctype html><meta charset=utf-8><title>Local reader</title>
+              <div id="bar" class="randomized">
+                <div data-e2e="dismissible-ad-header-scribd_adhesion">Ad</div></div>
+              <main id="document_container"><div class="outer_page_container">
+                <article id="page">Document text</article>
+                <div class="between_page_portal_root" id="slot">
+                  <a href="/oauth/signup" data-google-interstitial="false" data-google-vignette="false">Promo</a>
+                </div>
+                <div class="between_page_portal_root"><button id="next">Next page</button></div>
+              </div></main>
+              <div class="mixed">
+                <div data-e2e="dismissible-ad-header-scribd_adhesion">Ad</div>
+                <aside role="dialog" aria-label="Cookie choices">
+                  <button id="decline">Decline</button><button id="accept">Accept</button>
+                </aside>
+              </div>
+              <script>
+                document.querySelector('#next').onclick = () => document.querySelector('#page').textContent = 'Page two';
+                document.querySelector('#accept').onclick = () => document.body.dataset.accepted = 'true';
+                document.querySelector('#decline').onclick = async () => {
+                  const response = await fetch('/fixture-decline', {method:'POST'});
+                  if (response.ok) document.body.dataset.saved = 'true';
+                };
+              </script>"""
+            if declined:
+                body += b'<span id="declined">Choice retained</span>'
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if self.path.startswith("/source-check.js"):
             body = b"window.executed.push(new URL(document.currentScript.src).hostname)"
@@ -105,9 +150,12 @@ class Marionette:
         self.socket.settimeout(30)
         self.stream = self.socket.makefile("rb")
         assert self.read_packet()["applicationType"] == "gecko"
-        self.call("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {
-            "timeouts": {"pageLoad": 10000, "script": 10000}
-        }}})
+        # Direct Marionette sessions expect flat capabilities. Only the disposable
+        # profile accepts self-signed TLS, behind the loopback-only fixture proxy.
+        session = self.call("WebDriver:NewSession", {
+            "acceptInsecureCerts": True, "timeouts": {"pageLoad": 10000, "script": 10000}
+        })
+        assert session["capabilities"]["acceptInsecureCerts"] is True
 
     def read_packet(self):
         length = bytearray()
@@ -174,8 +222,10 @@ class Marionette:
         path.write_bytes(base64.b64decode(self.call("WebDriver:TakeScreenshot", params), validate=True))
 
 
-def exercise(browser, server, origin, screenshots, downloads):
+def exercise(browser, server, reader, origin, screenshots, downloads):
     def url(host, path):
+        if host in (READER, READER_EVENTS):
+            return f"https://{host}:{reader.server_port}{path}"
         return f"http://{host}:{server.server_port}{path}"
 
     def fetch(host, path):
@@ -338,6 +388,41 @@ def exercise(browser, server, origin, screenshots, downloads):
     original_tab = browser.call("WebDriver:GetWindowHandle")
     check_tab = browser.call("WebDriver:NewWindow", {"type": "tab"})["handle"]
     browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
+    # Keep the reader open while the settings tab changes one protection at a time.
+    browser.navigate(url(READER, "/document/fixture"))
+    reader_visible = """['page','next','decline','accept'].every(id =>
+        document.getElementById(id)?.getBoundingClientRect().height > 0)"""
+    ads_hidden = """['bar','slot'].every(id => document.getElementById(id)?.getBoundingClientRect().height === 0)"""
+    browser.wait(ads_hidden, "hidden reader promotion and adhesion bar")
+    assert browser.script("return " + reader_visible)
+    assert browser.script("return !document.body.dataset.accepted && !document.querySelector('#declined')")
+    assert not seen[READER, "/fixture-decline"]
+    assert fetch(READER, "/document/page-two") and seen[READER, "/document/page-two"] == 1
+    assert not fetch(READER_EVENTS, "/log/dd") and not seen[READER_EVENTS, "/log/dd"]
+    browser.click("#next")
+    assert browser.script("return document.getElementById('page').textContent") == "Page two"
+    browser.click("#decline")
+    browser.wait("document.body.dataset.saved === 'true'", "explicit cookie choice")
+
+    def change_reader_options(patch):
+        browser.call("WebDriver:SwitchToWindow", {"handle": original_tab})
+        browser.set_options(patch)
+        browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
+
+    change_reader_options({"cosmeticFiltering": False})
+    browser.wait("['bar','slot'].every(id => document.getElementById(id)?.getBoundingClientRect().height > 0)",
+                 "restored reader promotions")
+    assert not fetch(READER_EVENTS, "/log/dd") and not seen[READER_EVENTS, "/log/dd"]
+    change_reader_options({"cosmeticFiltering": True, "blockResources": False})
+    browser.wait(ads_hidden, "reapplied reader cosmetics")
+    assert fetch(READER_EVENTS, "/log/dd") and seen[READER_EVENTS, "/log/dd"] == 1
+    change_reader_options({"blockResources": True})
+    browser.call("WebDriver:Refresh")
+    browser.wait(ads_hidden, "restored reader protection")
+    assert browser.script("return " + reader_visible + " && !!document.querySelector('#declined') && !document.body.dataset.accepted")
+    assert seen[READER, "/fixture-decline"] == 1
+    assert not fetch(READER_EVENTS, "/log/dd") and seen[READER_EVENTS, "/log/dd"] == 1
+    print("Verified reader filtering, controls and explicit cookie choice on Firefox", flush=True)
     options()
     original = browser.message({"type": "getSettings"})["settings"]
     assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
@@ -664,11 +749,22 @@ def main():
     addon_uuid = str(uuid.uuid4())
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="netwarden-firefox-") as directory, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+    with (tempfile.TemporaryDirectory(prefix="netwarden-firefox-") as directory,
+          ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server,
+          ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as reader):
         profile = Path(directory) / "profile"
         profile.mkdir()
-        server.receipts = Counter()
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        # The reader is HSTS-preloaded. Keep HTTPS local without changing HSTS or installing a CA.
+        key, cert = Path(directory) / "reader.key", Path(directory) / "reader.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", f"/CN={READER}", "-addext", f"subjectAltName=DNS:{READER},DNS:{READER_EVENTS}",
+                        "-keyout", key, "-out", cert], check=True, stderr=subprocess.DEVNULL)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        reader.socket = tls.wrap_socket(reader.socket, server_side=True)
+        server.receipts = reader.receipts = Counter()
+        for fixture in (server, reader):
+            threading.Thread(target=fixture.serve_forever, daemon=True).start()
         with closing(socket.socket()) as port:
             port.bind(("127.0.0.1", 0))
             marionette_port = port.getsockname()[1]
@@ -702,7 +798,7 @@ def main():
                                                            "allowPrivateBrowsing": True})
                 assert installed == addon_id
                 browser.call("WebDriver:SetWindowRect", {"width": 1440, "height": 1024})
-                exercise(browser, server, "moz-extension://" + addon_uuid, args.screenshots, downloads)
+                exercise(browser, server, reader, "moz-extension://" + addon_uuid, args.screenshots, downloads)
             except Exception:
                 print(log.read_text(errors="replace")[-4500:], flush=True)
                 raise
@@ -713,6 +809,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+                reader.shutdown()
                 server.shutdown()
 
 

@@ -38,7 +38,8 @@ const doubleIdnFixture = new URL("https://g\u043e\u03bfgle.com").hostname;
 const conversionPixels = [
   ["px.ads.linkedin.com", "/collect/?pid=fixture", "/collection"],
   ["ct.pinterest.com", "/v3/?event=pagevisit", "/v30/"],
-  ["s.pinimg.com", "/ct/core.js", "/media/photo.jpg"]
+  ["s.pinimg.com", "/ct/core.js", "/media/photo.jpg"],
+  ["pub.dv.tech", "/dvtag/sample/pub.js", "/dvtag-preview/example.js"]
 ];
 const fixture = `<!doctype html><meta charset="utf-8"><title>Local inbox fixture</title>
   <a id="direct" href="${other}/cached">Direct link</a>
@@ -71,6 +72,13 @@ async function localServer(temp) {
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     recordReceipt(hits, { host: req.headers.host, path: req.url });
+    if (req.headers.host === "fr.scribd.com" && req.url === "/reader-choice") {
+      const declined = (req.headers.cookie || "").split("; ").includes("reader_choice=declined");
+      if (req.method === "POST") res.setHeader("Set-Cookie", "reader_choice=declined; Path=/; Secure; HttpOnly; SameSite=Lax");
+      res.writeHead(200, {"cache-control": "no-store"});
+      res.end(String(declined));
+      return;
+    }
     if (respondBaseUri(req, res)) return;
     if (respondStreamingEmbed(req, res)) return;
     if (subscription.respond(req, res)) return;
@@ -179,7 +187,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     server = site.server;
     sockets = await startWebSocketFixture(server);
     t.after(() => checkReceipts(site.hits, site.subscription.requests, sockets.requests, sockets.handshakes));
-    const maps = ["first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
+    const maps = ["fr.scribd.com", "wa.scribd.com", "scribd.com.example", "first-click.org", "mail.google.com", "destination.test", "safe.destination.test", "ads.doubleclick.net", "script.hotjar.com", "first-load.example",
       "www.linkedin.com", "www.youtube.com", "www.youporn.com", "fr.youporn.com", "www.it-connect.fr", "delivery.trafficjunky.net", "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
       doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts([...site.presets, ...categoryFixtures])]
@@ -1168,6 +1176,34 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         }
       }
       await set({ cosmeticFiltering: true });
+    });
+
+    await t.test("reader telemetry stops before transmission without changing an explicit cookie preference", async () => {
+      await set({enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [], blocklist: []});
+      const tab = await open("https://fr.scribd.com/document/fixture");
+      try {
+        await until("reader fixture", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+        const choice = () => tab.evaluate("fetch('/reader-choice').then(r=>r.text())");
+        const event = () => tab.evaluate("fetch('https://wa.scribd.com/log/dd', {mode:'no-cors',cache:'no-store'}).then(()=>true,()=>false)");
+        const arrivals = () => site.hits.filter(hit => hit.host === "wa.scribd.com" && hit.path === "/log/dd").length;
+        await tab.evaluate("document.body.innerHTML = '<div role=dialog><button id=decline>Decline</button></div>';" +
+          "document.getElementById('decline').onclick = () => fetch('/reader-choice', {method:'POST'}).then(()=>document.title='Saved')");
+        assert.equal(await choice(), "false");
+        assert.equal(await event(), false);
+        assert.equal(arrivals(), 0);
+        await tab.click("#decline");
+        await until("recorded a deliberate choice", () => tab.evaluate("document.title === 'Saved'"));
+        await set({blockResources: false});
+        assert.equal(await event(), true);
+        assert.equal(arrivals(), 1);
+        await set({blockResources: true, cosmeticFiltering: false});
+        assert.equal(await event(), false);
+        assert.equal(arrivals(), 1);
+        assert.equal(await choice(), "true");
+      } finally {
+        await tab.close();
+        await set({cosmeticFiltering: true});
+      }
     });
 
     await t.test("conversion tags stop before the network while other resources on each host load", async () => {

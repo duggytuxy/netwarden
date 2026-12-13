@@ -19,7 +19,7 @@ globalThis.NetwardenProtectionRules = (() => {
     "pebed.dm-event.net", "secure-gl.imrworldwide.com",
     "ep1.adtrafficquality.google", "ep2.adtrafficquality.google",
     "fresnel.vimeocdn.com", "fresnel-events.vimeocdn.com", "player-telemetry.vimeo.com",
-    "analytics.m7g.twitch.tv", "spade.twitch.tv"
+    "analytics.m7g.twitch.tv", "spade.twitch.tv", "wa.scribd.com"
   ]);
   const resourceHosts = [
     ...trackerHosts,
@@ -94,12 +94,16 @@ globalThis.NetwardenProtectionRules = (() => {
         condition: { initiatorDomains: videoSites, requestDomains: ["flffetre.net"],
           resourceTypes: ["main_frame", ...resourceTypes], regexFilter: "^https?://[^/?#]+/_[xz]/", isUrlFilterCaseSensitive: true }
       }, {
-        // Conversion tags also send events directly, without their loader script.
+        // Match conversion pixels and ad measurements at endpoint boundaries.
+        // Only a port can follow these canonical hosts. The compact suffix
+        // keeps the expression within Chromium's compiled pattern budget.
         id: 60, priority: 2, action: { type: "block" },
-        condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com"],
+        condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com",
+          "pub.dv.tech"],
           resourceTypes: ["sub_frame", ...imageTypes, ...pingTypes, "script", "xmlhttprequest"],
-          regexFilter: "^https?://((px|dc)[.]ads[.]linkedin[.]com(:[0-9]+)?/collect/?|ct[.]pinterest[.]com(:[0-9]+)?/v3/?|" +
-            "s[.]pinimg[.]com(:[0-9]+)?/ct/core[.]js)([?]|$)", isUrlFilterCaseSensitive: true }
+          regexFilter: "^https?://(pub[.]dv[.]tech/dvtag/|((px|dc)[.]ads[.]linkedin[.]com[:0-9]*/collect/?|" +
+            "ct[.]pinterest[.]com[:0-9]*/v3/?|s[.]pinimg[.]com[:0-9]*/ct/core[.]js)([?]|$))",
+          isUrlFilterCaseSensitive: true }
       }, {
         // Quality reports share a path with other player calls. Match the named streaming statistics event.
         id: 61, priority: 2, action: { type: "block" },

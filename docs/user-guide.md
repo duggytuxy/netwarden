@@ -90,6 +90,12 @@ Open **Firewall settings → Filter mode**. The modes are listed from least to m
 
 Enter one hostname per line under **Allowed domains** or **Blocked domains**, up to 256 distinct entries per list. An entry covers that host and its subdomains. For example, allowing `example.com` permits `docs.example.com`. Adding `accounts.example.com` to the blocklist still blocks that host and its subdomains. Manual blocks take priority over manual allows. Both take priority over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Use hostnames without a scheme, port, path or wildcard.
 
+## Reader ads and privacy
+
+On Scribd, **Hide ad spaces** removes identified bottom and sidebar ads and marked promotional cards inserted between pages. It also hides a specific promotional ad blocker notice on supported video pages. The filter leaves reader controls, access requirements and cookie choices in place. To see the original layout again, pause protection for the site or turn off **Hide ad spaces**.
+
+**Block ad and tracker requests** separately filters requests to the dedicated Scribd measurement host and a recognized ad measurement script path. It does not delete cookies, select consent options or block all analytics.
+
 ## Test a destination
 
 In a regular window, open **Firewall settings → Test a destination**. Enter a domain such as `shop.example` or an HTTP or HTTPS address without a username or password. Select **Test locally**. NETwarden treats a bare domain as an HTTPS address. To check a rule for a particular path or protocol, enter the full address.
