@@ -193,28 +193,12 @@ async function playFixture(page, ad, skip) {
   await until("ordinary video and captions advance", () => page.evaluate(
     "media.currentTime > 0.15 && media.videoWidth > 0 && [...media.textTracks].every(t => t.activeCues?.length === 1)"));
   assert.deepEqual(await page.evaluate("window.seekEvents"), [], "an editorial title and sponsored subtitle must keep playing");
-  // Wait for the decoder's event on this video, not just the synchronous time assignment.
-  await page.evaluate(`(() => {
-    media.pause();
-    media.addEventListener("seeked", () => { window.openingSeek = media.currentTime; }, {once: true});
-    media.currentTime = 3.8;
-  })()`);
-  await until("seek settled in the opening chapter", () => page.evaluate(
-    "Math.abs(window.openingSeek - 3.8) < 0.1 && media.paused && !media.seeking" +
-    " && media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA" +
-    " && [...media.textTracks].some(t => t.kind === 'chapters' && t.activeCues?.[0]?.startTime === 0)"));
-  // The trusted first click already activated playback. Resume the same media
-  // without a second coordinate click while the native controls are moving.
-  await page.evaluate(`(() => {
-    media.addEventListener("playing", () => { window.resumed = true; }, {once: true});
-    media.play().catch(error => { window.playError = error.name; });
-  })()`);
-  await until("playback resumed after the opening seek", () => page.evaluate("window.resumed || window.playError"));
-  assert.equal(await page.evaluate("window.playError || (!media.paused && window.resumed)"), true);
+  // Play across the real cue boundary. A setup seek could leave Chromium
+  // reporting the opening cue long after the playhead entered the sponsor.
   if (skip) {
     try {
       await until("active sponsor chapter skipped to the next chapter", () => page.evaluate(
-        "window.seekEvents.some(time => Math.abs(time - 12) < 0.25) && media.currentTime > 12.1"));
+        "Math.abs(window.seekEvents[0] - 12) < 0.25 && media.currentTime > 12.1"));
     } catch (error) {
       const state = await page.evaluate(`({
         host: location.hostname, paused: media.paused, seeking: media.seeking, time: media.currentTime,
@@ -232,6 +216,7 @@ async function playFixture(page, ad, skip) {
   } else {
     await until("sponsor plays when automatic skipping is inactive", () => page.evaluate("media.currentTime > 4.5"));
     assert.ok(await page.evaluate("media.currentTime < 6"), "there must be no automatic seek");
+    assert.deepEqual(await page.evaluate("window.seekEvents"), [], "inactive filtering must never move the playhead");
   }
   assert.ok(await page.evaluate("media.getVideoPlaybackQuality().totalVideoFrames > 0 && media.controls && !media.paused" +
     " && media.playbackRate === 1 && media.volume === 0.6" +
