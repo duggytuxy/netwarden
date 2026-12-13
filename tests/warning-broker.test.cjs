@@ -56,7 +56,7 @@ function setup(firefox = false) {
     feeds.push({id, priority: 2, action: {type: "block"}, condition: {resourceTypes: ["main_frame"], ...condition}});
     current.catalog.version++;
   };
-  return {origin, start, dest, source, tab, saved, rules, timers, events, broker, current, enqueue, list, page,
+  return {catalog: context.NetwardenListSources.catalog, origin, start, dest, source, tab, saved, rules, timers, events, broker, current, enqueue, list, page,
     advance: ms => { now += ms; }, open: (target = dest) => broker.link(source, target, current)};
 }
 
@@ -209,10 +209,8 @@ test("leaving one warning for another blocked visit retains the new native error
 });
 
 test("category evidence requires an exact publisher URL and excludes restored claims", async () => {
-  for (const variant of ["Gambling", "Porn", "Social"]) {
+  for (const {url, name} of Object.values(setup().catalog)) {
     const w = setup();
-    const url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/" +
-      variant.toLowerCase() + "-only/hosts";
     const condition = {requestDomains: ["login.test"]};
     w.list(101, "display", condition, url);
     w.list(102, "custom", condition, url + "?access=fixture");
@@ -221,8 +219,8 @@ test("category evidence requires an exact publisher URL and excludes restored cl
     assert.equal((await w.open()).ok, true);
     const result = await w.page("getWarning");
     const labels = result.evidence.filter(item => item.kind === "list").map(item => item.source);
-    assert.equal(labels[0], "StevenBlack " + variant);
-    assert.equal(labels[1], "raw.githubusercontent.com");
+    assert.equal(labels[0], name);
+    assert.equal(labels[1], new URL(url).hostname);
     assert.equal(labels[2], undefined);
     assert.equal(result.evidence.find(item => item.ruleId === 103).restored, true);
     assert.doesNotMatch(JSON.stringify(result), /fixture|restored-label/);

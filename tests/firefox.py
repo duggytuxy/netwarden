@@ -23,7 +23,8 @@ SECOND = "second.other.test"
 BLOCKED = "listed.firefox.test"
 CONTROL = "allowed.example.test"
 MISLEADING = "github.com.fixture.test"
-HOSTS = (SOURCE, SECOND, BLOCKED, CONTROL, MISLEADING)
+CHILD = "cdn." + BLOCKED
+HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING)
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -68,6 +69,7 @@ class Fixture(BaseHTTPRequestHandler):
           <a id=listed href="http://{BLOCKED}:{port}/link">Listed link</a>
           <a id=external href="http://{CONTROL}:{port}/external">External link</a>
           <a id=internal href="/internal">Internal link</a>
+          <div id=guard-probe data-ad-slot="fixture"></div>
           <a id=misleading href="http://{MISLEADING}:{port}/warning">Built-in warning fixture</a>
           <form action="/unsafe" method=get target=fixture_result><input name=fixture type=password>
           <button id=submit>Submit fixture</button></form><iframe name=fixture_result></iframe>""".encode()
@@ -236,7 +238,10 @@ def exercise(browser, server, origin, screenshots, downloads):
                  "document.querySelector('#category-gambling:enabled')", "failed category import")
     assert not browser.script("return document.querySelector('#category-gambling').checked")
     # Feed the packaged worker a synthetic publisher response and verify native rules on loopback.
-    for category in ("gambling", "adult", "social"):
+    categories = browser.script("return Object.keys(NetwardenListSources.categories)")
+    assert len(categories) == 18
+    assert browser.script("return document.querySelectorAll('#category-controls [role=switch]:enabled').length") == len(categories)
+    for category in categories:
         address = browser.script("return NetwardenListSources.categories[arguments[0]]", category)
         reply = browser.message({"type": "importList", "name": category, "text": "0.0.0.0 " + BLOCKED,
                                  "source": {"type": "https", "url": address, "category": category}})
@@ -249,6 +254,7 @@ def exercise(browser, server, origin, screenshots, downloads):
         path = "/category-" + category
         assert fetch(CONTROL, path) and not fetch(BLOCKED, path)
         assert seen[CONTROL, path] == 1 and not seen[BLOCKED, path]
+        assert not fetch(CHILD, path) and not seen[CHILD, path]
         options()
         selector = "#category-" + category
         browser.wait(f"document.querySelector('{selector}:enabled:checked')", "installed category")
@@ -257,8 +263,31 @@ def exercise(browser, server, origin, screenshots, downloads):
         assert not browser.message({"type": "getLists"})["lists"]
         browser.navigate(source)
         assert fetch(BLOCKED, path) and seen[BLOCKED, path] == 1
+        assert fetch(CHILD, path) and seen[CHILD, path] == 1
         options()
-    print("Verified category import failure, filtering and targeted removal")
+    print("Verified category import failure, domain and subdomain filtering and targeted removal")
+
+    # An exact URL entered manually must still require consent. Restoring an
+    # existing switch subscription must offer a real offline choice.
+    address = browser.script("return NetwardenListSources.categories.phishing")
+    download = {"type": "downloadSubscription", "url": address}
+    assert browser.message(download)["error"] == "customSubscriptionConsent"
+    reply = browser.message({"type": "importList", "name": "topic", "text": BLOCKED,
+                             "source": {"type": "https", "url": address, "category": "phishing"}})
+    assert reply["ok"] and reply["refresh"]["topic"]["viaCategory"]
+    token = str(uuid.uuid4())
+    assert browser.message({"type": "exportBackup", "token": token})["ok"]
+    restore = {"type": "restoreBackup", "token": token}
+    preview = browser.message(restore)
+    assert preview["error"] == "reviewSubscriptions" and preview["customSubscription"]
+    result = browser.message({**restore, "decision": "offline", "approval": preview["approval"]})
+    assert result["ok"] and result["refresh"]["topic"]["type"] == "snapshot"
+    browser.navigate(source)
+    assert not fetch(BLOCKED, "/restored-offline") and not seen[BLOCKED, "/restored-offline"]
+    options()
+    assert browser.message({"type": "removeList", "name": "topic"})["ok"]
+    assert not browser.message({"type": "getLists"})["lists"]
+    print("Verified same-profile restore consent and offline category filtering")
     if screenshots:
         for language in ("en", "fr"):
             browser.set_options({"language": language})
@@ -417,12 +446,20 @@ def exercise(browser, server, origin, screenshots, downloads):
     assert seen[CONTROL, "/socket"] == 1 and seen[BLOCKED, "/socket"] == 0
     print("Verified native HTTP, responsive image, beacon, WebSocket, form, base URI and click protections", flush=True)
 
+    def click_warning_link():
+        # Wait for the current document and its content script settings before each single click.
+        browser.wait("location.href === " + json.dumps(source) + " && document.readyState === 'complete' && "
+                     "document.querySelector('#guard-probe') && "
+                     "getComputedStyle(document.querySelector('#guard-probe')).display === 'none'",
+                     "active page guard on the warning fixture")
+        browser.click("#misleading")
+
     options()
     result = browser.message({"type": "importList", "name": "Local fixture", "text": url(CONTROL, "/imported")})
     assert result["ok"] and result["lists"][0]["urls"] == 1, result
     browser.navigate(source)
     assert not fetch(CONTROL, "/imported") and seen[CONTROL, "/imported"] == 0
-    browser.click("#misleading")
+    click_warning_link()
     browser.wait("location.pathname === '/warning.html' && document.querySelector('#warning-continue')?.hidden === false",
                  "built-in deceptive-link warning")
     assert browser.script("return document.querySelector('#warning-host').textContent") == MISLEADING
@@ -432,7 +469,7 @@ def exercise(browser, server, origin, screenshots, downloads):
                  "single-visit authorization")
     assert seen[MISLEADING, "/warning"] == 1
     browser.navigate(source)
-    browser.click("#misleading")
+    click_warning_link()
     browser.wait("location.pathname === '/warning.html'", "second warning for same address")
     assert seen[MISLEADING, "/warning"] == 1
     browser.wait("document.querySelector('#warning-back') && !document.querySelector('.warning-footer').hidden",

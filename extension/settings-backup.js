@@ -215,7 +215,15 @@ globalThis.NetwardenSettingsBackup = (() => {
   }
 
   function newSubscriptions(sources, installed) {
-    const known = new Set(installed.filter(entry => entry.source?.type === "https").map(entry => entry.source.url));
+    const known = new Set();
+    for (const {source} of installed) {
+      if (source?.type !== "https") continue;
+      // Backups do not confer switch ownership. Review an existing URL again
+      // if Firefox will treat the restored source as a custom subscription.
+      if (source.category && !NetwardenListSources.needsDataConsent(source.url, source.category) &&
+          NetwardenListSources.needsDataConsent(source.url)) continue;
+      known.add(source.url);
+    }
     const pending = new Map(), seen = new Set();
     for (const {entry, rules} of sources) {
       NetwardenFeedRefresh.migrate(entry);

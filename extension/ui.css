@@ -248,6 +248,9 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 .secondary-button:hover:enabled { border-color: var(--green); background: var(--selected); }
 #category-status:not(:empty), #import-status:not(:empty) { margin-top: 12px; }
 #category-status[data-error="true"], #import-status[data-error="true"] { color: var(--danger); }
+#category-controls h3 { font-size: 15px; margin: 20px 0 0; }
+#category-controls .protection-grid { margin-top: 9px; }
+#category-controls .protection-option { min-width: 0; }
 .category-scope { margin-top: 12px; }
 .category-scope span { display: block; }
 .category-scope a {

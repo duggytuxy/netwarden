@@ -180,7 +180,7 @@ globalThis.NetwardenFeedRefresh = (() => {
       let result;
       try {
         if (source.type === "https") {
-          result = await fetchUpdate(source.url, source.validators);
+          result = await fetchUpdate(source.url, source.validators, source.category);
         } else {
           const controller = new AbortController();
           let timer;

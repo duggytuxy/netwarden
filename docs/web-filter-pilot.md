@@ -1,8 +1,8 @@
-# Web filtering pilot for NETwarden 0.2.0
+# Web filtering pilot for NETwarden 0.2.1
 
 **Decision to make.** Can a managed browser enforce a named set of web access rules as reliably as the organization's current proxy, with less delay and acceptable operational risk? A successful pilot could move those decisions to the browser. The organization would still need a separate control for any required function outside that scope.
 
-**Status.** This local design and test plan starts from [v0.1.21](https://github.com/duggytuxy/netwarden/tree/v0.1.21). NETwarden 0.2.0 adds [three optional category subscriptions](user-guide.md#block-by-category), a [local dashboard](user-guide.md#protection-dashboard), a bounded browser rule sample and paired JSON and PDF exports. The proposed managed controls, fleet reporting, proxy comparison and performance targets below remain future work. No proxy equivalence or certification has been established.
+This local pilot compares NETwarden 0.2.1 against [v0.2.0](https://github.com/duggytuxy/netwarden/tree/v0.2.0). The baseline introduced three category subscriptions, a [local dashboard](user-guide.md#protection-dashboard), a bounded browser rule sample and paired JSON and PDF exports. The candidate offers [18 optional category subscriptions](user-guide.md#block-by-category). The proposed managed controls, fleet reporting, proxy comparison and performance targets below remain future work. No proxy equivalence or certification has been established.
 
 ## Define the boundary first
 
@@ -14,12 +14,18 @@ ANSSI [recommendations R28 to R30](https://messervices.cyber.gouv.fr/documents-g
 
 ## What the starting version can do
 
-| Component | Available in 0.1.21 | Consequence for the pilot |
+| Component | Available in 0.2.0 | Consequence for the pilot |
 | --- | --- | --- |
 | [Native request rules](../extension/background.js) | Manual blocks and allows, site pauses, imported domains and exact URLs, advertising and tracking filters, optional script profiles, new WebSocket connections and relative link protection | A global pause currently disables filtering. Subresource coverage for manual and imported HTTP rules depends on the ad and tracker switch. Separate mandatory policy from both controls before a managed trial. |
 | [Page checks](../extension/content.js) | Link and form checks, deceptive names, unsafe password forms and changes in the recipient after password focus | Use as extra context on accessible pages. These checks do not cover every navigation or arbitrary script submission. A password destination check does not read the field value. |
 | [List compiler](../extension/import-rules.js) and [refresh logic](../extension/feed-refresh.js) | Local files and HTTPS lists, grouped domains, source-specific exceptions and retained prior data on update failure | One rule can represent up to 4,096 domain entries. Each exact URL uses a rule. Separate list entries, skipped lines, compiled rules, installed rules and actual traffic. |
 | [Warnings](../extension/warning-broker.js) and [counters](../extension/block-count.js) | Explanations for eligible blocks, limited single-visit exceptions and a capped per-tab counter | Chromium client errors may involve another blocker. Firefox can report an ordinary cancellation identically to a network block. WebSocket activity is outside the Chromium HTTP error counter. The badge cannot serve as an audit log. See [security boundaries](../SECURITY.md). |
+
+### Validate categories separately
+
+Record which categories the policy requires, which subscriptions are active and which had successful checks. The dashboard’s category count includes matching manually added and restored subscriptions. It does not identify the approved set or eliminate overlaps. Check sources individually against the approved inventory. Record the publisher’s revision separately if available. Mark it unknown if the publisher provides no revision.
+
+For each category, divide correctly blocked test destinations by all expected blocks, and unexpected denials by all expected allows. Use synthetic destinations and an isolated test origin. Include a shared sign-in service, overlapping lists, a narrow exception and one unrelated host. Record missing results separately and retain the test plan with the PDF and JSON. A browser block on a VPN provider’s website says nothing about a separate VPN client.
 
 ## Delivery priorities
 
@@ -114,7 +120,7 @@ The report stages organize evidence for an audit cycle. Internal audits, managem
 ### Test procedure
 
 1. **Freeze the expected behavior.** The business owner and security team label allowed and denied scenarios independently of the current proxy. Record rule scope, expected action, priority, criticality and required evidence. Freeze browser versions, settings, policy and fixture digests. Keep a separate set of cases outside policy tuning.
-2. **Use four isolated configurations.** Compare a clean browser, the 0.1.21 baseline, NETwarden 0.2.0 and the reference proxy alone. Run a fifth combined configuration if both will coexist. Use equivalent policies for the comparable subset. For an ordinary HTTPS [CONNECT tunnel](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6), compare destination host and port. Report browser-only path, page and form checks separately. A proxy simulation can validate the harness. It cannot prove parity with a deployed product.
+2. **Use four isolated configurations.** Compare a clean browser, the 0.2.0 baseline, NETwarden 0.2.1 and the reference proxy alone. Run a fifth combined configuration if both will coexist. Use equivalent policies for the comparable subset. For an ordinary HTTPS [CONNECT tunnel](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6), compare destination host and port. Report browser-only path, page and form checks separately. A proxy simulation can validate the harness. It cannot prove parity with a deployed product.
 3. **Use controlled origins.** Run local HTTP and HTTPS services on reserved test names with synthetic data. Terminate TLS only at the intended test origin. Use fresh browser profiles, no unrelated blockers and a per-case opaque identifier. For connection-level tests, isolate connection reuse. Pair every denial with a successful reachability check and a permitted business request.
 4. **Capture independent evidence.** Record the attempted browser action, expected and actual decision, reason, policy revision, server receipt and completed business step. A denied case needs positive evidence of cancellation, a healthy control and no receipt at the prohibited origin. An allowed case needs the expected receipt and working UI. Check all redirect hops. Treat timeouts, missing attempts, truncated records, failed controls and ambiguous attribution as indeterminate. Never score them as a success.
 5. **Exercise boundaries.** Include direct visits, redirects, frames, new tabs, downloads, uploads, login, media, scripts, live messaging, cache and service worker behavior. Test pauses, manual blocks, exceptions, privacy boundaries, permission changes, cold starts, restored tabs, offline operation, stale lists, failed updates and upgrades. Verify both legitimate and prohibited actions. Test minimum supported and current browsers separately, including a representative Android device.
@@ -133,7 +139,7 @@ The following thresholds are proposals for the pilot owner to accept or revise b
 | Denial recall | Correct denials divided by conclusive expected denials | At least 99% on the labeled corpus |
 | False block rate | Incorrect denials divided by conclusive expected allows | At most 0.1% on the labeled corpus |
 | Comparator | Candidate and reference disagreement counts, grouped by the independently expected decision | Review each discrepancy, including shared errors against the labels. Require zero critical regressions. |
-| Responsiveness | Candidate p95 minus baseline p95 per paired workload, for both clean and 0.1.21 baselines | Increase at most the greater of 5% of baseline p95 or 10 ms. Agree CPU, memory and update budgets on pilot hardware first. |
+| Responsiveness | Candidate p95 minus baseline p95 per paired workload, for both clean and 0.2.0 baselines | Increase at most the greater of 5% of baseline p95 or 10 ms. Agree CPU, memory and update budgets on pilot hardware first. |
 | Operational health | Required HTTPS subscriptions whose last check was successful (current) in the last two hours divided by all required HTTPS subscriptions, counting a successful unchanged check and excluding a failed latest attempt from the numerator | Review every stale or unknown source. A successful check alone cannot establish the age or quality of its contents. |
 | Managed coverage | Profiles with fresh evidence of the required policy, version, permissions and active protection divided by all in-scope profiles in an independent inventory | At least 98% overall and 100% of critical profiles, with evidence at most 24 hours old. Count missing reports as gaps. |
 

@@ -2,7 +2,7 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test the local 0.2.0 source, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.1 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear, select **External links**, then **Save changes**. The controls opened in a separate tab apply globally.
 
@@ -14,13 +14,13 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, save and reload to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.0 with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.1 interface with protection on in the light theme and a site paused in the dark theme](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
 ### Protection dashboard
 
-In NETwarden 0.2.0, save your settings in a regular window and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard-in-020).
+In NETwarden 0.2.1, save your settings in a regular window and open **Firewall settings → Protection dashboard**. The report covers this profile at the displayed time. Select **Refresh** to read the current state again. This action does not fetch list updates. The metrics never query browser history or the automatic block cache. See [Privacy](../PRIVACY.md#protection-dashboard).
 
 | Indicator | Calculation and source | What to check |
 | --- | --- | --- |
@@ -54,11 +54,11 @@ Firefox applies network rules directly. Intercepted same-tab links can show NETw
 
 In External links and All links modes, Firefox registers a numeric IP initiator after the page guard starts. An early script navigation on a newly opened IP address can precede this step.
 
-Import local text files as snapshots. To refresh one, select the updated file again. The exact built-in HTTPS list presets can refresh automatically. For other HTTPS list addresses, Firefox prompts for the optional authentication information permission because the address can contain an access token. Removing that permission in Firefox stops subsequent custom downloads. Existing imported rules continue to filter.
+Import local text files as snapshots. To refresh one, select the updated file again. The five built-in presets and the category switches use fixed HTTPS addresses. Firefox requires the optional authentication information permission for custom URLs, which may contain access tokens. Manually adding or restoring an address from the 15 new categories counts as a custom subscription. The three original StevenBlack category addresses retain their existing permission behavior. Removing that permission in Firefox stops subsequent custom downloads. Existing imported rules continue to filter.
 
 ## Firefox for Android
 
-NETwarden 0.2.0 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.1 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
@@ -179,11 +179,21 @@ An import accepts up to 32 MiB and one million entries, subject to Chromium's ru
 
 ### Block by category
 
-In a regular window, open **Settings → Block by category**. **Gambling**, **Adult content** and **Social media** start off. Turning on a switch immediately downloads a separate [StevenBlack list](../README.md#filter-lists-and-sources) from GitHub. Each subscription uses the same hourly checks and import limits as other HTTPS lists. A failed update keeps the last working rules. Check **Imported filter lists** for the last check and any errors.
+In a regular window, open **Settings → Block by category**. NETwarden 0.2.1 offers 18 [domain lists](../README.md#category-subscriptions). A new installation starts with all switches off. An upgrade preserves your existing lists without subscribing to new ones.
 
-With the firewall on, NETwarden matches listed domains and their subdomains locally, including direct HTTP and HTTPS visits. **Block ad and tracker requests** extends coverage to supported page resources. **Filter WebSocket connections** applies domain rules to new WebSocket connections. Manual rules and site pauses still apply. The publisher classifies domains, so a shared host can affect unrelated content. Blocking social media can interrupt embedded services and sign-in on other sites.
+| Group in settings | Categories |
+| --- | --- |
+| Content and entertainment | Gambling, adult content, social media, online games, audio and video streaming, dating |
+| Threats and unwanted ads | Phishing, malware and unwanted software, scams and fake shops, cryptojacking, stalkerware vendors, pop-up ads |
+| Sites and online services | VPN and proxy sites, remote access, file hosting, AI services, URL shorteners, piracy sites |
 
-Turn a switch off to remove its subscription and stop its checks. Other lists can still block the same domains. If you subscribed to the same address manually or restored it with updates enabled, the switch appears checked and locked. Manage that subscription under **Imported filter lists**. An offline backup copy keeps its rules without checking the switch. Use a regular window to add or remove a subscription managed by a category switch.
+1. Review the publisher and intended scope. Enable one switch at a time. The first download starts immediately. The host can see the requested category. [What the provider receives](../PRIVACY.md#when-your-browser-contacts-another-service)
+2. Inspect **Imported filter lists** for errors and the last successful check. The normal import limits apply. Checks run about hourly, even with protection off. A failed update keeps the last working rules. A recent check cannot establish when the publisher last reviewed the domains.
+3. With protection on, test a permitted page and a known, harmless example from the chosen category. Verify everyday sign-in, file sharing and embedded content before wider deployment. Never visit suspected malicious sites just to test a rule.
+
+NETwarden matches listed domains and subdomains locally, including direct HTTP and HTTPS visits. **Block ad and tracker requests** extends coverage to supported page resources. **Filter WebSocket connections** applies domain rules to new WebSocket connections. Manual rules and site pauses still apply. A category cannot distinguish individual pages on the same host, inspect a VPN tunnel or disable a separate application. A listed host can support several services. Even a threat list may contain a false positive.
+
+Turn off a switch to remove its subscription and stop its checks. Other lists can still block the same domain. A subscription you entered manually or restored with updates enabled appears checked and locked when the address matches exactly. Manage it under **Imported filter lists**. On Firefox, restoring any of the 15 new addresses requires review if the address is new to the profile or currently managed by a switch. Choose to allow updates as a custom subscription or keep an offline copy. An offline copy keeps its rules without checking the switch. Use a regular window to add or remove a subscription managed by a category switch.
 
 ## Toolbar badge
 
@@ -201,6 +211,8 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
+Updating from 0.2.0 to 0.2.1 keeps your mode, protection state, site pauses, manual rules and imported lists. A previously subscribed URL that now matches a new category stays under **Imported filter lists**. On Firefox, check the [custom subscription permission](#desktop-firefox) if updates are unavailable.
+
 NETwarden 0.2.0 uses the existing 0.1.21 settings and backup formats. An update from 0.1.21 retains the global state, mode, site pauses, domain rules and imported lists. It does not subscribe to new categories. A matching existing HTTPS subscription stays under Imported filter lists. The PDF and JSON reports are separate from configuration backups.
 
 Updating from 0.1.20 to 0.1.21 keeps your global protection state, filter mode, domain rules, subscriptions and imported lists. Your saved site pauses are retained. Previously allowed destinations remain destination exceptions.
@@ -217,7 +229,7 @@ For a signed update, download the new CRX, change the file path and version in t
 
 The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, saved site pauses, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
-In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
+In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. In 0.2.1, Firefox prompts again if the current profile manages the address through one of the 15 new [category switches](#block-by-category). An existing manual subscription to the same address keeps its permission requirements. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
 
 A backup containing the new settings or profiles uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. A backup with no pauses still uses the earliest compatible format. Restoring a backup in formats 1 through 4 clears any saved pauses.
 

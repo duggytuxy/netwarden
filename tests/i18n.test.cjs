@@ -85,6 +85,17 @@ test("every declared popup, options, dashboard and warning label has a translati
   }
 });
 
+test("every category has a distinct translated switch label in each language", () => {
+  const context = loadCatalogs(true);
+  vm.runInContext(read("list-sources.js"), context);
+  const ids = Object.keys(context.NetwardenListSources.catalog);
+  for (const language of supported) {
+    const labels = ids.map(id => context.NetwardenInterfaceMessages[language]["category" + id[0].toUpperCase() + id.slice(1)]);
+    assert.ok(labels.every(label => label?.trim()), language);
+    assert.equal(new Set(labels).size, ids.length);
+  }
+});
+
 test("native manifest localization is present and within Chromium length limits", () => {
   const manifest = JSON.parse(read("manifest.json"));
   const keys = [...new Set([...JSON.stringify(manifest).matchAll(/__MSG_(\w+)__/g)].map(match => match[1]))];

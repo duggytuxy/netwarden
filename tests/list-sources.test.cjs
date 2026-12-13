@@ -129,20 +129,50 @@ test("category downloads are opt-in and only exact endpoints qualify for the Fir
     assert.equal(options.referrerPolicy, "no-referrer");
     return new Response("blocked.test\n");
   }, {NetwardenFirefox: true, browser: {permissions: {async getAll() { return {}; }}}});
-  assert.deepEqual(Object.keys(lists.categories), ["gambling", "adult", "social"]);
-  for (const [id, variant] of [["gambling", "gambling"], ["adult", "porn"], ["social", "social"]]) {
-    const url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/" + variant + "-only/hosts";
-    assert.equal(lists.categories[id], url);
+  const expected = {
+    gambling: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts",
+    adult: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts",
+    social: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts",
+    gaming: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/games/domains",
+    streaming: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/audio-video/domains",
+    dating: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/dating/domains",
+    phishing: "https://hole.cert.pl/domains/v2/domains.txt",
+    malware: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware",
+    scams: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/fake-onlydomains.txt",
+    mining: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/cryptojacking/domains",
+    stalkerware: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/stalkerware/domains",
+    popups: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/popupads-onlydomains.txt",
+    vpn: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tunnels",
+    remote: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/remote-control/domains",
+    files: "https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/filehosting/domains",
+    ai: "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/AI",
+    shorteners: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/urlshortener-onlydomains.txt",
+    piracy: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/anti.piracy-onlydomains.txt"
+  };
+  assert.deepEqual({...lists.categories}, expected);
+  const all = [...Object.values(lists.presets), ...Object.values(expected)];
+  assert.equal(new Set(all).size, all.length);
+  for (const [id, url] of Object.entries(expected)) {
+    const {group, name} = lists.catalog[id];
+    assert.ok(Object.isFrozen(lists.catalog[id]) && Object.isFrozen(lists.catalog));
+    assert.ok(["content", "threats", "services"].includes(group));
+    assert.ok(name && lists.normalizeUrl(url) === url && !/[?#]/.test(url));
     assert.equal(lists.categoryFor(url), id);
-    assert.equal(lists.needsDataConsent(url), false);
+    assert.equal(lists.needsDataConsent(url, id), false);
+    const custom = !["gambling", "adult", "social"].includes(id);
+    assert.equal(lists.needsDataConsent(url), custom);
+    if (custom) {
+      await assert.rejects(lists.fetchUpdate(url, {etag: '"cached"'}), /customSubscriptionConsent/);
+      await assert.rejects(lists.fetchUpdate(url, {}, "other"), /customSubscriptionConsent/);
+    }
     for (const extra of ["?key=fixture", "/", "s"]) {
       assert.equal(lists.categoryFor(url + extra), undefined);
-      assert.equal(lists.needsDataConsent(url + extra), true);
-      await assert.rejects(lists.fetchUpdate(url + extra), /customSubscriptionConsent/);
+      assert.equal(lists.needsDataConsent(url + extra, id), true);
+      await assert.rejects(lists.fetchUpdate(url + extra, {}, id), /customSubscriptionConsent/);
     }
-    await assert.rejects(lists.fetchUpdate(url + "#fragment"), /invalidUrl/);
+    await assert.rejects(lists.fetchUpdate(url + "#fragment", {}, id), /invalidUrl/);
   }
   assert.deepEqual(calls, []);
-  for (const url of Object.values(lists.categories)) await lists.fetchUpdate(url);
-  assert.deepEqual(calls, Object.values(lists.categories));
+  for (const [id, url] of Object.entries(expected)) await lists.fetchUpdate(url, {}, id);
+  assert.deepEqual(calls, Object.values(expected));
 });
