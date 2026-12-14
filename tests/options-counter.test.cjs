@@ -190,6 +190,88 @@ test("the options cache table requests at most one fifty-row page and follows bo
   assert.equal(find("auto-blocks-rows").children.length, 50);
 });
 
+async function listsPanel(sendMessage) {
+  const document = elements(), window = new EventTarget();
+  const find = id => document.getElementById(id);
+  const ctx = vm.createContext({document, window, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}}});
+  const source = find("list-source");
+  source.options = [{value: "url"}, {value: "file"}, {value: "hagezi", textContent: "HaGeZi Multi PRO"}];
+  source.value = "url";
+  find("list-file").files = [];
+  for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "list-sources.js", "options-lists.js"]) load(ctx, script);
+  await turn();
+  return {find, window, source, submit: async () => {
+    find("import-form").listeners.submit({preventDefault() {}});
+    await turn();
+  }};
+}
+
+test("list labels hide custom paths, preserve public names and remove the selected source by its internal key", async () => {
+  const origin = "https://lists.example";
+  const sources = [
+    ["lists.example/private-first", {type: "https", origin, id: "first"}],
+    ["lists.example/private-second", {type: "https", origin, id: "second"}],
+    ["private-preset", {type: "https", origin: "https://cdn.jsdelivr.net", preset: "hagezi"}],
+    ["private-category", {type: "https", origin: "https://hole.cert.pl", category: "phishing"}],
+    ["lists.example/private-backup", {type: "snapshot"}],
+    ["example\u202e.txt", {type: "file"}]
+  ];
+  const lists = sources.map(([name]) => ({name, blocked: 1, exceptions: 0, urls: 0, skipped: 0}));
+  const requests = [];
+  const {find} = await listsPanel(async payload => {
+    requests.push(payload);
+    return {ok: true, subscriptionsAllowed: true, lists, refresh: Object.fromEntries(sources)};
+  });
+  const rows = find("imported-lists").children;
+  const labels = rows.map(row => row.children[0].children[0].textContent);
+  assert.ok(labels[0].includes(origin) && labels[1].includes(origin));
+  assert.notEqual(labels[0], labels[1]);
+  assert.equal(labels[2], "HaGeZi Multi PRO");
+  assert.equal(labels[3], "CERT Polska Warning List");
+  assert.ok(labels[5].includes("example.txt"));
+  for (const [i, row] of rows.entries()) {
+    const remove = row.children[1].children[0];
+    assert.ok(remove["aria-label"].includes(labels[i]));
+    assert.doesNotMatch(JSON.stringify(row), /private|\u202e/);
+  }
+  await rows[1].children[1].children[0].listeners.click();
+  assert.equal(requests.at(-1).name, sources[1][0]);
+  assert.equal(requests.at(-1).sourceId, "second");
+  find("list-file").files = [{name: "local\u2066.txt"}];
+  find("list-file").listeners.change();
+  assert.equal(find("file-name").textContent, "local.txt");
+});
+
+test("custom addresses clear on success and page hide, preserving corrections and failed imports", async () => {
+  const address = "https://lists.example/path-secret?token=fixture";
+  const calls = [];
+  let success = false, change;
+  const {find, window, submit} = await listsPanel(async payload => {
+    calls.push(payload);
+    if (payload.type === "beginImport") return {ok: true, token: "intent"};
+    if (payload.type === "downloadSubscription") return {ok: true, text: "blocked.example"};
+    if (payload.type === "importList") {
+      change?.();
+      if (!success) return {ok: false, error: "invalidList"};
+    }
+    return {ok: true, subscriptionsAllowed: true, lists: []};
+  });
+  const input = find("list-url");
+  input.value = address;
+  await submit();
+  assert.equal(input.value, address);
+  success = true;
+  await submit();
+  assert.equal(calls.at(-1).source.url, address);
+  assert.equal(input.value, "");
+  input.value = address;
+  change = () => { input.value = "https://other.example/new"; };
+  await submit();
+  assert.equal(input.value, "https://other.example/new");
+  window.dispatchEvent(new Event("pagehide"));
+  assert.equal(input.value, "");
+});
+
 test("private options allow saved copies and removal while blocking subscriptions before downloading", async () => {
   const document = elements();
   const find = id => document.getElementById(id);
@@ -204,7 +286,7 @@ test("private options allow saved copies and removal while blocking subscription
   source.options = ["file", "url", "hagezi", "adguard", "threats", "oisd", "stevenblack"].map(value => ({value}));
   find("list-file").files = [{name: "copy.txt"}];
   const calls = [];
-  const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
+  const ctx = vm.createContext({document, window: new EventTarget(), URL, chrome: {runtime: {sendMessage}, storage: {onChanged: event()}},
     NetwardenListSources: {presets: {}, catalog: {gambling: {group: "content", publisher: "Example"}},
       fetchUpdate() { calls.push("https"); }, async readFile() { return "blocked.test"; }},
     showOpenFilePicker() { calls.push("handle"); }});

@@ -88,6 +88,24 @@ globalThis.NetwardenListsPanel = (() => {
     return request({type: "removeList", name, sourceId: info.id, category: info.viaCategory ? info.category : undefined});
   }
 
+  function cleanLabel(value) {
+    return value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+  }
+
+  // Keep the stored key for edits. An address or a restored key can contain a private path.
+  function displayName(name, info, index) {
+    if (info.type === "https") {
+      if (Object.hasOwn(NetwardenListSources.catalog, info.category)) return NetwardenListSources.catalog[info.category].name;
+      const preset = Array.from(source.options).find(option => option.value === info.preset);
+      if (preset && Object.hasOwn(NetwardenListSources.presets, info.preset)) return preset.textContent;
+      return info.origin + " (" + (index + 1) + ")";
+    }
+    // Older offline copies can retain the original server and path as their key.
+    const label = cleanLabel(name);
+    if (!label || /[\\/]/.test(label)) return translate("reasonFilterList") + " (" + (index + 1) + ")";
+    return label === name ? label : label + " (" + (index + 1) + ")";
+  }
+
   function showSource() {
     for (const option of source.options) option.disabled = !subscriptionsAllowed && option.value !== "file";
     if (!subscriptionsAllowed) source.value = "file";
@@ -101,19 +119,21 @@ globalThis.NetwardenListsPanel = (() => {
     document.getElementById("preset-url").textContent = preset || "";
     choose.textContent = translate(canLink() ? "linkFile" : "chooseFile");
     copy.hidden = !canLink();
-    document.getElementById("file-name").textContent = selectedHandle?.name || file.files[0]?.name || translate("noFile");
+    document.getElementById("file-name").textContent = cleanLabel(selectedHandle?.name || file.files[0]?.name || "") || translate("noFile");
   }
 
   function showLists() {
     showCategories();
     const numbers = new Intl.NumberFormat(NetwardenI18n.resolveLanguage(language));
     const dates = new Intl.DateTimeFormat(NetwardenI18n.resolveLanguage(language), {dateStyle: "short", timeStyle: "short"});
-    const entries = summaries.map(item => {
+    const entries = summaries.map((item, index) => {
+      const info = Object.hasOwn(refresh, item.name) ? refresh[item.name] : {};
+      const label = displayName(item.name, info, index);
       const row = document.createElement("li");
       const details = document.createElement("div");
       const name = document.createElement("strong");
       name.dir = "auto";
-      name.textContent = item.name;
+      name.textContent = label;
       const counts = document.createElement("small");
       counts.textContent = translate("ruleCounts", {
         domains: numbers.format(item.blocked),
@@ -121,13 +141,12 @@ globalThis.NetwardenListsPanel = (() => {
         urls: numbers.format(item.urls),
         skipped: numbers.format(item.skipped)
       });
-      const info = Object.hasOwn(refresh, item.name) ? refresh[item.name] : {};
       const sourceStatus = document.createElement("small");
       let sourceKey = "snapshotOnly";
       if (info.type === "https") sourceKey = "subscribedUrl";
       if (info.type === "file") sourceKey = info.status === "needsReconnect" ? "reconnectNeeded" : "linkedFile";
       const notes = [translate(sourceKey)];
-      if (info.origin) notes.push(info.origin);
+      if (info.origin && (info.category || info.preset)) notes.push(info.origin);
       if (info.status === "error") notes.push(translate("refreshFailed"));
       for (const key of ["lastChecked", "lastUpdated"]) {
         if (Number.isSafeInteger(info[key]) && info[key] > 0) notes.push(translate(key, {time: dates.format(info[key])}));
@@ -138,7 +157,7 @@ globalThis.NetwardenListsPanel = (() => {
       remove.type = "button";
       remove.className = "secondary-button";
       remove.textContent = translate("remove");
-      remove.setAttribute("aria-label", translate("removeNamedList", { name: item.name }));
+      remove.setAttribute("aria-label", translate("removeNamedList", { name: label }));
       remove.disabled = busy || (info.viaCategory && !subscriptionsAllowed);
       remove.addEventListener("click", async () => {
         await run(() => removeSubscription(item.name, info), "listRemoved");
@@ -155,7 +174,7 @@ globalThis.NetwardenListsPanel = (() => {
         connect.disabled = busy;
         connect.addEventListener("click", () => run(async () => {
           const handle = await pickFile();
-          return handle && importFile(handle, item.name, info.id);
+          return handle && importFile(handle, item.name, info.id, label);
         }, "listImported"));
         actions.append(connect);
       }
@@ -207,7 +226,7 @@ globalThis.NetwardenListsPanel = (() => {
 
   // Keep long display names distinct. HTTPS query parameters stay in the private source record.
   async function sourceName(value) {
-    const label = value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+    const label = cleanLabel(value);
     if (label === value && label.length <= 200) return label;
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
     const suffix = Array.from(digest.subarray(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -232,7 +251,7 @@ globalThis.NetwardenListsPanel = (() => {
     return result.token;
   }
 
-  async function importFile(handle, existingName, replaceSourceId) {
+  async function importFile(handle, existingName, replaceSourceId, existingLabel) {
     let text, selected;
     const filename = handle?.name || file.files[0]?.name;
     if (!filename || !/\.txt$/i.test(filename)) throw new Error("chooseFileError");
@@ -260,7 +279,7 @@ globalThis.NetwardenListsPanel = (() => {
         }
       } else result = await request(payload);
       if (result.ok) return result;
-      document.getElementById("collision-name").textContent = name;
+      document.getElementById("collision-name").textContent = existingLabel || name;
       const choice = await NetwardenUI.chooseInDialog(document.getElementById("file-collision"));
       if (choice === "replace") payload.replaceSourceId = result.id;
       else if (choice === "keep") {
@@ -284,10 +303,16 @@ globalThis.NetwardenListsPanel = (() => {
       source: {type: "https", url: location.href, validators: download.validators, category}});
   }
 
-  function importSource() {
+  async function importSource() {
     if (source.value === "file") return importFile(selectedHandle);
-    return importSubscription(NetwardenListSources.presets[source.value] || url.value.trim());
+    if (source.value !== "url") return importSubscription(NetwardenListSources.presets[source.value]);
+    const entered = url.value;
+    const result = await importSubscription(entered.trim());
+    if (url.value === entered) url.value = "";
+    return result;
   }
+
+  window.addEventListener("pagehide", () => { url.value = ""; });
 
   for (const {category, input} of switches) {
     input.addEventListener("change", async () => {

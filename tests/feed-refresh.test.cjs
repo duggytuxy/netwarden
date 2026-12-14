@@ -60,6 +60,20 @@ test("the earliest source retains its one-hour deadline independent of the impor
   assert.doesNotMatch(JSON.stringify(info), /token|secret|\/feed/);
 });
 
+test("public preset labels require an exact network source, independent of the stored name", () => {
+  const {feeds, sources} = fixture();
+  const url = sources.presets.hagezi;
+  const items = feeds.info([
+    {summary: {name: "renamed"}, source: {type: "https", url}},
+    {summary: {name: "copy"}, source: {type: "snapshot"}},
+    {summary: {name: "hagezi"}, source: {type: "https", url: url + "?access=fixture"}}
+  ]);
+  assert.equal(items.renamed.preset, "hagezi");
+  assert.equal(items.copy.preset, undefined);
+  assert.equal(items.hagezi.preset, undefined);
+  assert.doesNotMatch(JSON.stringify(items), /verified\.txt|access=fixture/);
+});
+
 test("only exact preset labels are reconnected during migration and each source retains its generation", () => {
   const {feeds, sources} = fixture();
   for (const [name, expected] of [["lists.example.test/verified.txt","https"],

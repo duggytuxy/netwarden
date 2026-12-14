@@ -101,10 +101,10 @@ globalThis.NetwardenBlockCount = (() => {
     if (n) await paint(tabId, n, language, true);
   }
 
-  async function isPrivate(tabId) {
+  async function isPrivate(tabId, closed) {
     if (!privateTabs.has(tabId)) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (!tab) return true;
+      if (!tab || closed?.()) return true;
       privateTabs.set(tabId, tab.incognito !== false);
     }
     return privateTabs.get(tabId);

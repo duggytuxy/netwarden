@@ -10,6 +10,11 @@ function mountPlayer() {
       <div class="video-ads ytp-ad-module">
         <button id="advertiser">Visit advertiser</button>
         <a id="sponsor-link" href="#advertiser"><button class="ytp-skip-ad-button">Visit advertiser</button></a>
+        <form id="survey"><button class="ytp-skip-ad-button" type="button">Survey</button></form>
+        <button class="ytp-skip-ad-button" type="button" form="survey">Save</button>
+        <button class="ytp-skip-ad-button" popovertarget="info">Info</button>
+        <button class="ytp-skip-ad-button" commandfor="info" command="--open">Open</button>
+        <button class="ytp-skip-ad-button" data-url="/details">Details</button>
         <div id="skip-wrap"><button id="skip" class="ytp-skip-ad-button">Skip</button></div>
       </div>
     </div>
@@ -196,16 +201,17 @@ export async function testYouTubePlayer(open, set) {
     await page.close();
   }
 
-  const other = await open("https://first-load.example/watch?v=first");
-  try {
-    await until("unrelated watch page", () => other.evaluate("document.title === 'Local inbox fixture'"));
-    await other.evaluate("(" + mountPlayer + ")()");
-    await other.evaluate("document.getElementById('movie_player').classList.add('ad-showing')");
-    await until("active cosmetics on unrelated host", () => other.evaluate("!document.getElementById('ad-slot').getClientRects().length"));
-    await other.evaluate(afterPaint);
-    assert.deepEqual(await other.evaluate("window.clickedControls"), []);
-  } finally {
-    await other.close();
+  for (const origin of ["https://first-load.example", "https://www.youtube.com:8443"]) {
+    const other = await open(origin + "/watch?v=first");
+    try {
+      await until("unrelated watch page", () => other.evaluate("document.title === 'Local inbox fixture'"));
+      assert.equal(await other.evaluate("location.origin"), origin);
+      await other.evaluate("(" + mountPlayer + ")()");
+      await other.evaluate("document.getElementById('movie_player').classList.add('ad-showing')");
+      await until("active cosmetics on unrelated origin", () => other.evaluate("!document.getElementById('ad-slot').getClientRects().length"));
+      await other.evaluate(afterPaint);
+      assert.deepEqual(await other.evaluate("window.clickedControls"), []);
+    } finally { await other.close(); }
   }
   for (const entry of ["watch", "search", "shared", "stale"]) await checkSeparateMedia(open, entry);
 }

@@ -257,6 +257,24 @@
   function watchInlineCreatives() {
     const marked = "[" + inlineAd + "]";
     const slots = new WeakSet();
+    let frame;
+    function restoreSheet() {
+      if (!sheet) return;
+      const installed = document.adoptedStyleSheets;
+      const missing = !installed.includes(sheet);
+      if (missing || sheet.disabled || !sheet.cssRules.length) {
+        sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
+        sheet.disabled = false;
+        if (missing) document.adoptedStyleSheets = [...installed, sheet];
+      }
+    }
+    function transition(event) {
+      if (!event.isTrusted || frame !== undefined || (event.type === "pageshow" && !event.persisted)) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        discoverSlots();
+      });
+    }
     function check(host) {
       if (!creativeHost(host)) return;
       const surface = inlineSurface(host);
@@ -312,6 +330,7 @@
       check(host);
     }
     function discoverSlots() {
+      restoreSheet();
       // Some engines omit the inline sheet event. Observe only known
       // reservations so an asynchronous replacement can still be recognized.
       for (const marker of document.querySelectorAll("ins.adsbytrafficjunky, ins[data-spot-id][data-site-id]")) {
@@ -326,6 +345,7 @@
     function stopPlayback(event) {
       const video = event.target;
       if (video.localName !== "video") return;
+      if (event.isTrusted) restoreSheet();
       const surface = video.parentElement;
       const host = surface?.parentElement?.parentElement;
       if (host && inlineSurface(host) === surface) {
@@ -338,9 +358,17 @@
     document.addEventListener("load", styleEvent, true);
     document.addEventListener("error", styleEvent, true);
     document.addEventListener("play", stopPlayback, true);
+    const navigation = window.navigation;
+    if (navigation) navigation.addEventListener("navigatesuccess", transition);
+    else window.addEventListener("popstate", transition);
+    window.addEventListener("pageshow", transition);
     discoverSlots();
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", discoverSlots, {once: true});
     return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      navigation?.removeEventListener("navigatesuccess", transition);
+      window.removeEventListener("popstate", transition);
+      window.removeEventListener("pageshow", transition);
       document.removeEventListener("DOMContentLoaded", discoverSlots);
       observer.disconnect();
       document.removeEventListener("load", styleEvent, true);
@@ -422,6 +450,21 @@
     return () => document.removeEventListener("timeupdate", check, true);
   }
 
+  // A page can reuse a player class on a form control, link or command button.
+  function directSkipButton(button) {
+    return button instanceof HTMLButtonElement && button.ownerDocument === document &&
+      !button.form && !button.closest("a, form, [role=link i]") &&
+      !button.matches("[form], [formaction], [href], [data-href], [data-url], [command], [commandfor], [popovertarget]");
+  }
+
+  function visibleSkipButton(button) {
+    if (button.matches(":disabled") || button.closest("[hidden], [inert], [aria-hidden=true i], [aria-disabled=true i]") ||
+        !button.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
+    const rect = button.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 &&
+      button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }
+
   function watchDailymotionSkip() {
     const selector = 'button.ad_button.ad_button_skip[data-testid="ad-button"]:enabled';
     const clicked = new WeakSet();
@@ -429,17 +472,15 @@
     let player, frame;
     function trySkip() {
       frame = undefined;
-      if (!player?.isConnected || !player.querySelector(":scope > .video_view > video#video")) return;
+      // Prune replaced controls even while a single-page route retains an inactive player.
+      const active = dailymotionPlayerPath.test(location.pathname) && player?.isConnected &&
+        player.matches("main > .player") && player.querySelector(":scope > .video_view > video#video");
       for (const button of pending) {
-        if (!player.contains(button) || !button.matches(selector) || button.form || button.closest("a, form")) {
+        if (!player.contains(button) || !button.matches(selector) || !directSkipButton(button)) {
           pending.delete(button);
           continue;
         }
-        if (button.closest("[hidden], [inert], [aria-hidden=true i], [aria-disabled=true i]") ||
-            !button.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
-        const rect = button.getBoundingClientRect();
-        if (!rect.width || !rect.height ||
-            !button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) continue;
+        if (!active || !visibleSkipButton(button)) continue;
         pending.delete(button);
         clicked.add(button);
         button.click();
@@ -663,11 +704,7 @@
       frame = undefined;
       if (!player?.isConnected || !player.matches("#movie_player.html5-video-player.ad-showing")) return;
       for (const button of player.querySelectorAll(skipControls)) {
-        if (button.matches(":disabled") || button.closest("a, [hidden], [inert], [aria-hidden=true i], [aria-disabled=true i]") ||
-            (button.form && button.type !== "button") || !button.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
-        const rect = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-        if (!rect.width || !rect.height || !button.contains(hit)) continue;
+        if (!directSkipButton(button) || !visibleSkipButton(button)) continue;
         if (button !== lastButton) {
           lastButton = button;
           clickedAt = performance.now();
@@ -815,8 +852,25 @@
     const banner = ':is(div, aside):is(#adblock-notice, .adblock-banner, [data-adblock-notice])' +
       ':has(> :is(.adblock-message, [data-adblock-message])):has(> ' + close + ")" + guard +
       ':not(:has(a[href], :is(button, [role="button"]):not(' + close + ")))";
-    return [notice("div.warning_block", ""), notice("div#adblock_tooltip", "div.warning_block:only-child > "), banner]
+    const standard = [notice("div.warning_block", ""), notice("div#adblock_tooltip", "div.warning_block:only-child > "), banner]
       .join(", ") + collapseSlot;
+    if (!videoSite.test(host)) return standard;
+
+    // A rebuilt header may add inert siblings and force both boxes open.
+    // Match the repaired link pair and a usable close control. Keep the
+    // enclosing header, player and any unrelated or interactive siblings.
+    const tooltip = "header.site-header > div#adblock_tooltip";
+    const box = "div.warning_block";
+    const children = ":is(#adblock_detected_message, #adblock_close_button)";
+    const specific = path => ":has(> " + path + "#adblock_detected_message > .detected-message-header)" +
+      ":has(> " + path + "#adblock_detected_message > " + offer + " + " + support + ")" +
+      ":has(> " + path + "#adblock_close_button" + available + ")" + guard +
+      ":not(:has(> " + path + ":not(" + children + ", script, template, style)))" +
+      ':not(:has(:is(button, [role="button"]):not(#adblock_close_button), a[href]:not(' + offer + ', ' + support + ')))';
+    const inner = tooltip + " > " + box + specific("");
+    const outer = tooltip + specific(box + ":only-child > ");
+    return standard + [outer, inner, inner + " > " + children].join(", ") + collapseSlot +
+      [outer, inner].join(", ") + " { max-height: 0 !important; max-width: 0 !important; }";
   }
 
   // Publisher reservations use separate labels and empty containers even
@@ -990,7 +1044,7 @@
     return result;
   }
 
-  function apply(settings, sourceURL, hostRules) {
+  function apply(settings, sourceURL, hostRules, replaced = false) {
     const parentOrigin = location.ancestorOrigins?.[0];
     const linkedInParent = linkedInOrigin.test(parentOrigin);
     const policy = globalThis.NetwardenPolicy;
@@ -1006,17 +1060,21 @@
       if (!sheet) {
         sheet = new CSSStyleSheet();
         let extra = siteRules(location.hostname) + detectionNotice(location.hostname);
-        if (videoSite.test(location.hostname)) stopWatchingCreatives = watchInlineCreatives();
-        if (youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
+        // Keep passive layout rules available in opaque frames and on other ports.
+        const securePlayer = location.protocol === "https:" && !location.port && globalThis.origin === location.origin;
+        if (securePlayer && youtubeSite.test(location.hostname) && window.top === window) stopWatchingCreatives = watchYouTubePlayer();
         if (streaming) {
           // A paid-link image is a separate placement. Text links and labels stay visible.
           extra += 'a[href][rel~="sponsored" i] > :is(img, picture):only-child' + collapseSlot;
           const stopChapters = watchNativeChapters(location.hostname);
+          stopWatchingCreatives = stopChapters;
           if (location.hostname === "geo.dailymotion.com" && dailymotionPlayerPath.test(location.pathname)) {
             extra += 'main > .player .companion_ad_slot .np_CompanionAdContainer:not(:has(button))' + withoutPlayer + collapseSlot;
-            const stopSkip = watchDailymotionSkip();
-            stopWatchingCreatives = () => { stopChapters(); stopSkip(); };
-          } else stopWatchingCreatives = stopChapters;
+            if (securePlayer) {
+              const stopSkip = watchDailymotionSkip();
+              stopWatchingCreatives = () => { stopChapters(); stopSkip(); };
+            }
+          }
         }
         if (linkedIn || filterEmbedded) {
           const ads = linkedInAds(linkedIn, linkedInParent);
@@ -1035,6 +1093,12 @@
         sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
       }
       if (!installedAlready) document.adoptedStyleSheets = [...installed, sheet];
+      // document.open() clears the event listeners even if this isolated
+      // world survives. Rebuild only the site-specific observation scope.
+      if (videoSite.test(location.hostname) && (!stopWatchingCreatives || replaced)) {
+        stopWatchingCreatives?.();
+        stopWatchingCreatives = watchInlineCreatives();
+      }
     } else {
       stopWatchingFrame?.();
       stopWatchingFrame = undefined;

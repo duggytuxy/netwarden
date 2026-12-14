@@ -27,7 +27,9 @@ MISLEADING = "github.com.fixture.test"
 CHILD = "cdn." + BLOCKED
 READER = "fr.scribd.com"
 READER_EVENTS = "wa.scribd.com"
-HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS)
+EXCEPTION = "safe." + BLOCKED
+HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS, BLOCKED + ".", CONTROL + ".",
+         EXCEPTION, EXCEPTION + ".", CHILD + ".")
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -314,6 +316,9 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         path = "/category-" + category
         assert fetch(CONTROL, path) and not fetch(BLOCKED, path)
         assert seen[CONTROL, path] == 1 and not seen[BLOCKED, path]
+        if category == categories[0]:
+            assert fetch(CONTROL + ".", path) and not fetch(BLOCKED + ".", path)
+            assert seen[CONTROL + ".", path] == 1 and not seen[BLOCKED + ".", path]
         assert not fetch(CHILD, path) and not seen[CHILD, path]
         options()
         selector = "#category-" + category
@@ -326,6 +331,37 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         assert fetch(CHILD, path) and seen[CHILD, path] == 1
         options()
     print("Verified category import failure, domain and subdomain filtering and targeted removal")
+
+    # Compare native decisions against the canonical list before and after a scope change.
+    domains = [CHILD, BLOCKED, "@@||" + EXCEPTION + "^", "@@||sub." + EXCEPTION + "^"]
+    reply = browser.message({"type": "importList", "name": "compact", "text": "\n".join(domains)})
+    assert reply["ok"] and reply["lists"][0]["blocked"] == 2 and reply["lists"][0]["exceptions"] == 2
+    for sockets in (True, False):
+        browser.set_options({"blockWebSockets": sockets})
+        installed = browser.promise("browser.declarativeNetRequest.getDynamicRules().then(rs => rs.filter(r => r.id >= 100))")
+        assert len(installed) == 1
+        condition = installed[0]["condition"]
+        assert set(condition["requestDomains"]) == {BLOCKED, BLOCKED + "."}
+        assert set(condition["excludedRequestDomains"]) == {EXCEPTION, EXCEPTION + "."}
+        assert ("websocket" in condition["resourceTypes"]) == sockets
+        browser.navigate(source)
+        path = "/compact-" + str(sockets)
+        for host in (BLOCKED, CHILD, EXCEPTION, CONTROL):
+            for suffix in ("", "."):
+                allowed = host in (EXCEPTION, CONTROL)
+                assert fetch(host + suffix, path) == allowed
+                assert seen[host + suffix, path] == int(allowed)
+        options()
+    # Preview the stored child even when its native parent also covers it.
+    for host in (CHILD, EXCEPTION, CONTROL):
+        destination = url(host, "/local-preview")
+        result = browser.message({"type": "previewNavigation", "address": destination})
+        assert result["ok"] and result["decision"] == ("blocked" if host == CHILD else "unmatched"), result
+        if host == CHILD:
+            assert result["evidence"][0]["domain"] == CHILD
+        assert not seen[host, "/local-preview"]
+    assert browser.message({"type": "removeList", "name": "compact"})["ok"]
+    print("Verified native suffix compaction, scoped exceptions, both DNS forms and retained list counts", flush=True)
 
     # An exact URL entered manually must still require consent. Restoring an
     # existing switch subscription must offer a real offline choice.
@@ -453,7 +489,55 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
                  "dismissible notice and marked ad")
     browser.script("document.querySelector('.adblock-banner').append(document.getElementById('choice'))")
     browser.wait("['choice','player'].every(id => document.getElementById(id).getClientRects().length)", "preserved controls")
+    browser.script("""
+        document.body.insertAdjacentHTML('beforeend', `<header class="site-header">
+          <div id="adblock_tooltip" style="display:block!important;height:48px!important"><div class="warning_block">
+            <template></template><div id="adblock_detected_message"><div class="detected-message-header">Notice</div>
+            <a class="random" href="/premium_signup?type=AdBlock">Offer
+            <a href="/support/tickets/new" target="_blank"><u>Support</u></a></a></div>
+            <div id="adblock_close_button"><i>Close</i></div>
+          </div></div><button id="account">Account</button></header>`);
+    """)
+    browser.wait("!document.querySelector('#adblock_tooltip').getBoundingClientRect().height && "
+                 "!document.querySelector('#adblock_detected_message').getClientRects().length && "
+                 "['account','player'].every(id => document.getElementById(id).getClientRects().length)",
+                 "reconstructed header notice without a residual gap")
+    browser.script("document.querySelector('.warning_block').setAttribute('data-consent', '')")
+    browser.wait("document.querySelector('#adblock_detected_message').getClientRects().length", "preserved consent controls")
     print("Verified targeted delivery, tracking, notice and player controls on Firefox", flush=True)
+    for step in range(1, 9):
+        started = time.monotonic()
+        address = url(video_host, "/watch/local-" + str(step))
+        browser.script("""
+            const link = document.createElement('a');
+            link.id = 'next-program';
+            link.href = arguments[0];
+            link.textContent = 'Next video';
+            if (arguments[1] > 4) link.onclick = event => {
+              event.preventDefault();
+              history.pushState({}, '', link.href);
+              document.adoptedStyleSheets = [];
+            };
+            document.body.prepend(link);
+        """, address, step)
+        browser.click("#next-program")
+        browser.wait("location.href === " + json.dumps(address) + " && document.readyState === 'complete'", "video transition")
+        browser.script("""
+            document.body.innerHTML = '<header class="site-header"><div id="adblock_tooltip">' +
+              '<div class="warning_block"><div id="adblock_detected_message"><div class="detected-message-header">Notice</div>' +
+              '<a href="/offer?type=AdBlock">Offer</a><a href="/support/tickets/new">Support</a></div>' +
+              '<div id="adblock_close_button">Close</div></div></div></header>' +
+              '<ins data-spot-id="a" data-site-id="b">Ad</ins><video id="program" controls></video>';
+        """)
+        denied = "/_xa/ads_batch?rapid=" + str(step)
+        allowed = "/_xa/tabinfo?rapid=" + str(step)
+        assert not fetch(video_host, denied) and not seen[video_host, denied]
+        assert fetch(video_host, allowed) and seen[video_host, allowed] == 1
+        time.sleep(max(0, .96 - (time.monotonic() - started)))
+        assert browser.script("""return !document.querySelector('ins').getClientRects().length &&
+          !document.querySelector('#adblock_tooltip').getClientRects().length &&
+          !!document.querySelector('#program').getClientRects().length"""), step
+    print("Verified eight rapid video transitions, blocked requests, visible controls and hidden placements", flush=True)
     options()
     original = browser.message({"type": "getSettings"})["settings"]
     assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
@@ -569,6 +653,9 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     assert fetch(CONTROL, "/fetch") and not fetch(BLOCKED, "/fetch")
     wait_for_guard()
     assert seen[CONTROL, "/fetch"] == 1 and seen[BLOCKED, "/fetch"] == 0
+    assert fetch(CONTROL + ".", "/fetch") and not fetch(BLOCKED + ".", "/fetch")
+    assert seen[CONTROL + ".", "/fetch"] == 1 and not seen[BLOCKED + ".", "/fetch"]
+    print("Verified both DNS forms for manual and imported domain rules with positive controls", flush=True)
     for host in (BLOCKED, CONTROL):
         browser.script("""
           const img = document.createElement('img');
@@ -587,6 +674,34 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     browser.click("#submit")
     browser.wait("document.querySelector('[data-netwarden-notice=unsafePassword]')", "unsafe password notice")
     assert not any(host == SOURCE and path.startswith("/unsafe") for host, path in seen)
+    # Keep the web document alive while the helper opens the real action panel.
+    helper = browser.call("WebDriver:NewWindow", {"type": "tab"})["handle"]
+    browser.call("WebDriver:SwitchToWindow", {"handle": helper})
+    try:
+        options()
+        gestures = browser.promise("""(async () => {
+          await browser.tabs.update(arguments[0], {active:true});
+          await browser.action.openPopup();
+          for (let i=0; i<100; ++i) {
+            const panel = browser.extension.getViews({type:'popup'})[0];
+            const doc = panel?.document;
+            const button = doc?.querySelector('#diagnose:enabled');
+            if (button && button.getClientRects().length) button.click();
+            if (doc?.querySelector('#report:not([hidden])')) {
+              const rows = [...doc.querySelectorAll('#report-interactions dd')];
+              const counts = Object.fromEntries(rows.map(node => [node.dataset.metric, Number(node.textContent)]));
+              panel.close();
+              return counts;
+            }
+            await new Promise(resolve => setTimeout(resolve, 40));
+          }
+          throw new Error('Timed out waiting for the interaction breakdown');
+        })()""", tab_id)
+        assert gestures == {"blocklist": 1, "blockUnsafePasswords": 1}, gestures
+        print("Verified separate link and password interaction counts in the Firefox panel", flush=True)
+    finally:
+        browser.call("WebDriver:CloseWindow")
+        browser.call("WebDriver:SwitchToWindow", {"handle": original_tab})
     browser.script("const base = document.createElement('base');base.href=arguments[0];document.head.append(base);",
                    url(CONTROL, "/base/"))
     assert browser.script("return document.baseURI") == source
@@ -692,7 +807,8 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
                   throw new Error('The diagnostic heading must receive initial focus and Back must remain touch accessible');
                 }
                 if (doc.querySelector('#report').hidden || doc.querySelector('#rules li') ||
-                    doc.querySelectorAll('#report-totals dd').length !== 1 ||
+                    !doc.querySelector('#report-totals [data-metric="hiddenSlots"]') ||
+                    doc.querySelector('#report-totals dd:not([data-metric="hiddenSlots"],[data-metric="ofWhichEnhanced"])') ||
                     !doc.querySelector('.report-note').textContent.includes('Firefox')) {
                   throw new Error('Firefox must distinguish unavailable network counts from zero');
                 }

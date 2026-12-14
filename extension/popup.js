@@ -128,30 +128,45 @@
     }
   }
 
-  function displayReport({rows, cosmetic, network, limited}) {
+  function displayReport({rows, cosmetic, interactions, related, network, limited}) {
     const translate = key => NetwardenI18n.t(language, key);
     const reasons = {ad: "reasonAds", tracker: "reasonTrackers", deceptive: "reasonDeceptive",
-      imported: "reasonFilterList", other: "reasonOther"};
+      imported: "reasonFilterList", manual: "blocklist", mode: "modeTitle", scripts: "restrictScriptSources", other: "reasonOther"};
+    const gestures = {siteAd: "reasonAds", deceptive: "reasonDeceptive", blocklist: "blocklist", mode: "modeTitle",
+      unsafePassword: "blockUnsafePasswords", domainBlocked: "protectDomains",
+      passwordDestination: "guardPasswordDestination", other: "reasonOther"};
     const totals = document.getElementById("report-totals");
+    const actions = document.getElementById("report-interactions");
+    const additional = document.getElementById("related-lists");
     const rules = document.getElementById("rules");
     document.getElementById("report-host").textContent = target.host;
-    document.getElementById("sample").hidden = !limited && !cosmetic?.limited;
+    document.getElementById("sample").hidden = !limited && !cosmetic?.limited && !interactions?.limited;
     document.querySelector(".report-note").textContent = translate(network ? "diagnosticScope" : "diagnosticFirefox");
     totals.replaceChildren();
+    actions.replaceChildren();
     rules.replaceChildren();
-    function metric(key, count) {
+    function metric(container, key, count) {
       const label = document.createElement("dt");
       label.textContent = translate(key);
       const value = document.createElement("dd");
+      value.dataset.metric = key;
       value.textContent = String(count);
-      totals.append(label, value);
+      container.append(label, value);
     }
     for (const [kind, label] of Object.entries(reasons)) {
       const count = rows.reduce((sum, row) => sum + (row.kind === kind ? row.count : 0), 0);
-      if (network && (count || kind === "ad" || kind === "tracker")) metric(label, count);
+      if (network && count) metric(totals, label, count);
     }
-    metric("hiddenSlots", cosmetic?.hidden ?? translate("unavailable"));
-    if (cosmetic?.enhanced) metric("ofWhichEnhanced", cosmetic.enhanced);
+    metric(totals, "hiddenSlots", cosmetic?.hidden ?? translate("unavailable"));
+    if (cosmetic?.enhanced) metric(totals, "ofWhichEnhanced", cosmetic.enhanced);
+    for (const [reason, label] of Object.entries(gestures)) {
+      const count = interactions?.counts?.[reason];
+      if (count) metric(actions, label, count);
+    }
+    actions.hidden = !actions.childElementCount;
+    document.getElementById("interaction-title").hidden = actions.hidden;
+    additional.hidden = !related?.length;
+    additional.textContent = additional.hidden ? "" : NetwardenI18n.t(language, "relatedLists", {names: related.join(", ")});
     document.getElementById("matched").hidden = !rows.length;
     for (const row of rows.sort((a, b) => b.count - a.count)) {
       const item = document.createElement("li");

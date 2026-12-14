@@ -104,6 +104,13 @@ globalThis.NetwardenImportStore = (() => {
     });
   }
 
+  const transferLifetime = 60 * 60 * 1000;
+
+  function currentTransfer(record, now) {
+    const created = record?.created;
+    return Number.isSafeInteger(created) && created >= 0 && created <= now && now - created < transferLifetime;
+  }
+
   function stageTransfer(token, blob) {
     return commit(["meta"], tx => tx.objectStore("meta").put({blob, created: Date.now()}, "transfer:" + token));
   }
@@ -115,8 +122,8 @@ globalThis.NetwardenImportStore = (() => {
       const key = "transfer:" + token;
       const request = meta.get(key);
       request.onsuccess = () => {
-        if (!request.result) return;
-        blob = request.result.blob;
+        // A sleeping browser can delay cleanup. Validate and consume in one transaction.
+        if (currentTransfer(request.result, Date.now())) blob = request.result.blob;
         meta.delete(key);
       };
     });
@@ -124,13 +131,13 @@ globalThis.NetwardenImportStore = (() => {
   }
 
   function clearTransfer() {
-    const cutoff = Date.now() - 60 * 60 * 1000;
     return commit(["meta"], tx => {
+      const now = Date.now();
       const request = tx.objectStore("meta").openCursor(IDBKeyRange.bound("transfer:", "transfer:\uffff"));
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        if (cursor.value.created <= cutoff) cursor.delete();
+        if (!currentTransfer(cursor.value, now)) cursor.delete();
         cursor.continue();
       };
     });

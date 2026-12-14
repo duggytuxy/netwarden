@@ -14,8 +14,10 @@ class MouseEvent {}
 
 class EventSource {
   listeners = new Map();
+  options = new Map();
   addEventListener(type, handler, options) {
     if (options?.signal?.aborted) return;
+    this.options.set(type, options);
     const listeners = this.listeners.get(type) ?? [];
     listeners.push(handler);
     this.listeners.set(type, listeners);
@@ -41,6 +43,7 @@ class EventSource {
 
 class Element extends EventSource {
   children = [];
+  get firstElementChild() { return this.children[0] ?? null; }
   constructor(localName, attributes = {}) {
     super();
     this.localName = localName;
@@ -49,6 +52,7 @@ class Element extends EventSource {
   }
   querySelectorAll(selector) {
     if (selector !== "*") return [];
+    this.treeQueries = (this.treeQueries || 0) + 1;
     return this.children.flatMap(child => [child, ...child.querySelectorAll("*")]);
   }
   append(...children) {
@@ -101,7 +105,8 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   const messages = [];
   const payloads = [];
   const clock = { now: Date.now() };
-  let receive;
+  let receive, rootChanged, descendantsChanged;
+  const observations = new Map();
   const chrome = {
     dom: { openOrClosedShadowRoot: node => node.root || null },
     extension: { inIncognitoContext: incognito },
@@ -117,7 +122,15 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   };
   const context = vm.createContext({ window, document, location: new URL(url), chrome, origin, URL, AbortController,
     Date: class extends Date { static now() { return clock.now; } },
-    ...(watchRoots ? {MutationObserver: class {observe() {} disconnect() {}}} : {}),
+    ...(watchRoots ? {MutationObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(target, options) {
+        if (target === document && !options.subtree) rootChanged = this.callback;
+        if (target === document && options.subtree) descendantsChanged = this.callback;
+        if (target instanceof ShadowRoot) observations.set(target, (observations.get(target) || 0) + 1);
+      }
+      disconnect() {}
+    }} : {}),
     MouseEvent, HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement, HTMLAnchorElement, HTMLAreaElement,
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout(callback, delay) {
       timers.set(callback, delay);
@@ -140,7 +153,15 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     return window.emit(type, { target: path[0], composedPath: () => path, ...extra });
   }
   return { document, window, chrome, make, activate, inject, messages, payloads, clock,
+    added: nodes => descendantsChanged([{addedNodes: nodes}]), observations,
     get cosmetic() { return context.NetwardenCosmetic; },
+    interactions: () => structuredClone(context.NetwardenInteractionSummary?.()),
+    replaceDocument() {
+      window.listeners.clear();
+      document.listeners.clear();
+      document.documentElement = make("html");
+      rootChanged([]);
+    },
     receive(message, sender = {id: chrome.runtime.id}) { receive(message, sender); },
     change(patch) {
       settings = { ...settings, ...patch };
@@ -217,9 +238,75 @@ test("counts only genuine, newly canceled primary and middle clicks, with no des
     assert.ok(p.activate(type, [link], extra).defaultPrevented);
   }
   p.activate("click", [p.make("a", { href: "/local" })], { isTrusted: true, button: 0 });
+  assert.equal(p.interactions().counts.mode, 2);
   p.change({ enabled: false });
   p.activate("click", [link], { isTrusted: true, button: 0 });
+  assert.equal(p.interactions().counts.mode, 0);
   assert.deepEqual(blocked().map(message => Object.keys(message)), [["type"], ["type"]]);
+});
+
+test("the interaction breakdown is local to a confirmed regular main document", async () => {
+  for (const options of [{incognito: true}, {incognito: null}, {iframe: true}, {origin: "null"}]) {
+    const p = page(options);
+    await settle();
+    p.change({enabled: true, mode: "all"});
+    assert.ok(p.activate("click", [p.make("a", {href: "/private"})], {button: 0}).defaultPrevented);
+    assert.equal(p.interactions(), undefined);
+    assert.deepEqual({...p.payloads.at(-1)}, {type: "blockedInteraction"});
+  }
+});
+
+test("only fixed counters survive an interaction, and only for the current document and policy", async () => {
+  const p = page({settings: {enabled: true, mode: "all", blocklist: ["deny.test"]}, watchRoots: true});
+  await settle();
+  const click = href => p.activate("click", [p.make("a", {href, target: "_blank"})], {button: 0});
+  const empty = {counts: {siteAd: 0, deceptive: 0, unsafePassword: 0, domainBlocked: 0,
+    passwordDestination: 0, blocklist: 0, mode: 0, other: 0}, limited: false};
+  assert.deepEqual(p.interactions(), empty);
+  for (const href of ["/ordinary", "https://deny.test/private?token=sample", "mailto:fixture@example.test"]) {
+    assert.ok(click(href).defaultPrevented);
+  }
+  const expected = {counts: {...empty.counts, mode: 1, blocklist: 1, other: 1}, limited: false};
+  p.inject();
+  p.change({language: "fr", theme: "dark"});
+  assert.deepEqual(p.interactions(), expected);
+  assert.ok(p.payloads.slice(1).every(message => Object.keys(message).join() === "type"));
+  p.change({blocklist: ["elsewhere.test"]});
+  assert.deepEqual(p.interactions(), empty);
+  click("/again");
+  p.change({blockDeceptive: false});
+  assert.deepEqual(p.interactions(), empty);
+  click("/again");
+  p.window.emit("pageshow", {persisted: true, isTrusted: false});
+  assert.equal(p.interactions().counts.mode, 1);
+  p.window.emit("pageshow", {persisted: true});
+  await settle();
+  assert.deepEqual(p.interactions(), empty);
+  click("/again");
+  p.replaceDocument();
+  assert.deepEqual(p.interactions(), empty);
+  click("/again");
+  assert.equal(p.interactions().counts.mode, 1);
+});
+
+test("each interaction counter saturates independently and flags dropped counts", async () => {
+  const p = page({settings: {enabled: true, mode: "all", blocklist: ["deny.test"]}});
+  await settle();
+  p.document.documentElement = null; // No notification UI needed for this counter test.
+  const link = p.make("a", {href: "/ordinary"});
+  const click = () => p.activate("click", [link], {button: 0});
+  for (let i = 0; i < 10000; i++) click();
+  assert.equal(p.interactions().counts.mode, 10000);
+  assert.equal(p.interactions().limited, false);
+  click();
+  link.setAttribute("href", "https://deny.test/");
+  click();
+  assert.equal(p.interactions().counts.mode, 10000);
+  assert.equal(p.interactions().counts.blocklist, 1);
+  assert.equal(p.interactions().limited, true);
+  p.change({enabled: false});
+  assert.equal(p.interactions().limited, false);
+  assert.equal(p.interactions().counts.mode, 0);
 });
 
 test("scripted non-navigation events leave page handlers and notices alone", async () => {
@@ -277,6 +364,7 @@ test("deceptive native destinations increment the aggregate and redact credentia
   assert.ok(p.activate("click", [submitter, form], click).stopped);
   assert.ok(p.activate("click", [p.make("button", { "data-href": href })], click).stopped);
   assert.ok(p.activate("click", [link], { ...click, isTrusted: false }).stopped);
+  assert.equal(p.interactions().counts.deceptive, 3);
   p.change({ blocklist: ["xn--bcher-kva.test"] });
   assert.ok(p.activate("click", [link], click).stopped);
   p.change({ allowlist: ["xn--bcher-kva.test"], blocklist: [] });
@@ -339,6 +427,7 @@ test("sponsored LinkedIn links stop on keyboard or new-tab activation and count 
   assert.ok(p.activate("click", [ad], { isTrusted: true, button: 0, detail: 0 }).stopped);
   const reports = () => p.payloads.filter(message => message.type === "blockedInteraction");
   assert.deepEqual(reports().map(m => ({...m})), [{ type: "blockedInteraction" }]);
+  assert.equal(p.interactions().counts.siteAd, 1);
   assert.equal(p.activate("click", [p.make("a", { href: "/jobs/view/1" })]).stopped, false);
   p.change({ allowlist: ["linkedin.com"] });
   assert.equal(p.activate("click", [ad]).stopped, false);
@@ -361,6 +450,7 @@ test("keyboard repeats, releases and keyboard-generated clicks count as one acti
   p.activate("keyup", [button], { ...key, timeStamp: 4000 });
   p.activate("click", [button], { isTrusted: true, button: 0, detail: 0, timeStamp: 4001 });
   assert.equal(p.messages.filter(value => value === "blockedInteraction").length, 1);
+  assert.equal(p.interactions().counts.mode, 1);
   p.activate("keydown", [button], { ...key, key: "Enter", timeStamp: 4100 });
   p.activate("click", [button], { isTrusted: true, button: 0, detail: 1, timeStamp: 4101 });
   assert.equal(p.messages.filter(value => value === "blockedInteraction").length, 3);
@@ -386,6 +476,7 @@ test("a form blocked on submit counts once per matching input activation", async
   p.activate("keydown", [field, form], { key: "Enter", isTrusted: true, timeStamp: 30 });
   p.activate("submit", [form], { isTrusted: true, timeStamp: 2300 });
   assert.equal(count(), 1);
+  assert.equal(p.interactions().counts.mode, 1);
 });
 
 test("closed shadow listeners attribute the same trusted event to one activation", async () => {
@@ -575,6 +666,7 @@ test("native password submissions honor transport, method and manual destination
   assert.equal(blocked.stopped, false);
   assert.equal(p.notice().getAttribute("data-netwarden-notice"), "unsafePassword");
   assert.deepEqual({ ...p.payloads.at(-1) }, { type: "blockedInteraction" });
+  assert.equal(p.interactions().counts.unsafePassword, 1);
   for (const method of ["GET", "Unrecognized", ""]) {
     form.setAttribute("method", method);
     assert.ok(send().defaultPrevented, method);
@@ -688,6 +780,29 @@ test("uses the inherited origin in srcdoc frames independently of their base URL
   assert.equal(p.messages.includes("getSettings"), true);
 });
 
+test("a site-specific invalidation reloads the receiving page and rejects a stale first reply", async () => {
+  const initialReply = Promise.withResolvers();
+  const p = page({settings: {enabled: true, mode: "all"}, initialReply: initialReply.promise});
+  assert.equal(p.interactions(), undefined);
+  const notify = {type: "refreshDocumentSettings"};
+  p.receive(notify, {id: "other-extension"});
+  p.receive(notify, {id: p.chrome.runtime.id, tab: {id: 4}});
+  assert.deepEqual(p.messages, ["getSettings"]);
+  p.receive(notify);
+  initialReply.resolve({ok: true, settings: {enabled: false}});
+  await settle();
+  assert.deepEqual(p.messages, ["getSettings", "getSettings"]);
+  const click = () => p.activate("click", [p.make("a", {href: "/local"})], {button: 0}).stopped;
+  assert.ok(click());
+  assert.equal(p.interactions().counts.mode, 1);
+  p.chrome.runtime.sendMessage = async () => { throw new Error("Worker suspended"); };
+  p.receive(notify);
+  assert.equal(p.interactions(), undefined);
+  await settle();
+  assert.ok(click());
+  assert.equal(p.interactions(), undefined);
+});
+
 test("an older worker reply cannot undo an authenticated settings notification", async () => {
   const initialReply = Promise.withResolvers();
   const p = page({settings: {enabled: false}, initialReply: initialReply.promise});
@@ -696,6 +811,24 @@ test("an older worker reply cannot undo an authenticated settings notification",
   await settle();
   assert.ok(p.activate("click", [p.make("a", {href: "/folder"})]).stopped);
   assert.equal(p.payloads.filter(m => m.type === "getSettings").length, 2);
+});
+
+test("only a transient initial read failure retries once, without overriding newer choices", async () => {
+  for (const error of ["notAllowed", "storageError"]) {
+    const p = page({settings: {enabled: true, mode: "all"}, initialReply: Promise.resolve({ok: false, error})});
+    await settle();
+    assert.equal(p.activate("click", [p.make("a", {href: "/local"})]).stopped, false);
+    p.tick(150);
+    await settle();
+    assert.equal(p.messages.length, error === "storageError" ? 2 : 1);
+    assert.equal(p.activate("click", [p.make("a", {href: "/local"})]).stopped, error === "storageError");
+  }
+  const p = page({initialReply: Promise.resolve({ok: false, error: "storageError"})});
+  await settle();
+  p.change({enabled: false});
+  p.tick(150);
+  await settle();
+  assert.deepEqual(p.messages, ["getSettings"]);
 });
 
 test("document registration reads settings once and rechecks restored active pages", async () => {
@@ -781,6 +914,48 @@ test("the password guard attaches to a newly announced form root before ordinary
   assert.equal(submit().defaultPrevented, true);
 });
 
+test("leaf additions keep closed shadow guards without subtree queries or duplicate observation", async () => {
+  const p = page({settings: {enabled: true, mode: "listed", blockUnsafePasswords: true}, watchRoots: true});
+  await settle();
+  const leaves = Array.from({length: 512}, () => p.make("div"));
+  const host = leaves[100];
+  const root = host.attachShadow({mode: "closed"});
+  p.document.documentElement.append(...leaves);
+  p.added(leaves);
+  assert.ok(leaves.every(leaf => !leaf.treeQueries));
+  assert.equal(p.observations.get(root), 1);
+  p.added([host]);
+  assert.equal(p.observations.get(root), 1);
+  p.change({blockUnsafePasswords: false});
+  p.change({blockUnsafePasswords: true});
+  assert.equal(p.observations.get(root), 2);
+  assert.equal(root.listeners.get("submit").length, 1);
+  const form = p.make("form", {method: "get", action: "/login"});
+  const password = p.make("input", {name: "account-secret"});
+  password.type = "password";
+  form.controls.push(password);
+  root.append(form);
+  assert.equal(root.emit("submit", {target: form, composedPath: () => [form, root]}).defaultPrevented, true);
+});
+
+test("nested shadow discovery stays iterative and uses the isolated element method", async () => {
+  const p = page({settings: {enabled: true, blockUnsafePasswords: true}, watchRoots: true});
+  await settle();
+  const host = p.make("div");
+  let root = host.attachShadow({mode: "closed"});
+  for (let i = 0; i < 2500; i++) {
+    const form = p.make("form");
+    form.querySelectorAll = p.make("input");
+    Object.defineProperty(form, "firstElementChild", {value: null});
+    const child = p.make("div");
+    form.append(child);
+    root.append(form);
+    root = child.attachShadow({mode: "open"});
+  }
+  p.document.emit("netwarden:form-root", {relatedTarget: host});
+  assert.equal(root.listeners.get("submit")?.length, 1);
+});
+
 test("final form data protection preserves ordinary fields on a guarded form", async () => {
   const p = page({settings: {enabled: true, mode: "listed", blockUnsafePasswords: true}});
   await settle();
@@ -835,6 +1010,7 @@ test("the first password focus pins the recipient origin per form without readin
     assert.match(p.noticeBody(), /https:\/\/id\.test to https:\/\/id\.test:8443/);
     assert.doesNotMatch(p.noticeBody(), /sample|private|path|token/);
     assert.deepEqual(p.payloads.slice(1).map(row => ({...row})), [{type: "blockedInteraction"}]);
+    assert.equal(p.interactions()?.counts.passwordDestination, incognito ? undefined : 1);
     const other = login(p, "https://id.test:8443/");
     other.focus();
     assert.equal(other.submit().defaultPrevented, false);
@@ -950,6 +1126,7 @@ test("late password changes remove only password names during the same submissio
   p.window.emit("formdata", {target: form, formData: second});
   assert.deepEqual([...second.keys()], ["account"]);
   assert.equal(p.notice().getAttribute("data-netwarden-notice"), "passwordRemoved");
+  assert.equal(p.interactions().counts.passwordDestination, 0);
   assert.doesNotMatch(p.noticeBody(), /sensitive|fixture|path/);
   assert.deepEqual(p.messages, ["getSettings"]);
   p.tick(0);
@@ -977,6 +1154,7 @@ test("protected domain blocks keep evidence local and honor exceptions, manual r
     assert.match(p.noticeBody(), /xn--/);
     assert.equal(click(p.make("a", {href: "https://login.example.test/"})).defaultPrevented, false);
     assert.deepEqual(p.payloads.slice(1).map(row => ({...row})), [{type: "blockedInteraction"}, {type: "blockedInteraction"}]);
+    assert.equal(p.interactions()?.counts.domainBlocked, incognito ? undefined : 2);
     p.change({allowlist: ["other.test"]});
     assert.equal(click(link).defaultPrevented, false);
     p.change({blocklist: ["example.test.other.test"]});
@@ -1010,6 +1188,9 @@ test("typos and short displayed hostname mismatches advise without stopping or r
   assert.equal(p.activate("click", [link], {button: 0}).defaultPrevented, false);
   assert.equal(p.notice(), undefined);
   label("https://example.test/private?token=sample");
+  assert.equal(p.window.options.get("pointerdown").passive, true);
+  assert.equal(p.window.options.get("pointerdown").capture, true);
+  assert.ok(!p.window.options.get("click").passive && !p.window.options.get("submit").passive);
   p.activate("pointerover", [link], {pointerType: "mouse"});
   p.activate("pointerdown", [link], {button: 0, isTrusted: false});
   assert.equal(p.notice(), undefined);

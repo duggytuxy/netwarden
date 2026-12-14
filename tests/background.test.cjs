@@ -15,7 +15,7 @@ const firefoxAdapter = readFileSync(path.join(__dirname, "../firefox/browser-api
 const id = "abcdefghijklmnopabcdefghijklmnop";
 const extensionOrigin = "chrome-extension://" + id;
 const popup = { id, url: extensionOrigin + "/popup.html", origin: extensionOrigin };
-const options = { id, url: extensionOrigin + "/options.html", origin: extensionOrigin, frameId: 0 };
+const options = { id, url: extensionOrigin + "/options.html", origin: extensionOrigin, frameId: 0, tab: {id: 6, incognito: false} };
 const website = { id, url: "https://sender.test/inbox", origin: "https://sender.test", tab: { id: 2, incognito: false }, frameId: 0 };
 const webmail = { ...website, url: "https://mail.google.com/mail/u/0", origin: "https://mail.google.com" };
 function localPage(host) {
@@ -512,6 +512,7 @@ function popupReloadFixture(firefoxOrigin, builtins = false) {
     window.top = window;
     const result = vm.runInNewContext("(" + func.toString() + ")(...args)", {
       args: args || [], window, NetwardenCosmetic: {summary: () => document.sample},
+      NetwardenInteractionSummary: () => document.interactions,
       document: { visibilityState: document.visible ? "visible" : "hidden" }, location: { href: tab.url }
     });
     return [{ documentId: document.id, frameId: 0, result }];
@@ -552,6 +553,13 @@ test("a site pause survives worker restart, covers child frames and leaves other
     const settings = (await next.send(sender, sender.origin === "null" ? {type: "getOpaqueSettings"} : get)).settings;
     assert.equal(settings.enabled, false);
     assert.equal(settings.webmailPrompt, false);
+    for (const key of ["pausedSites", "allowlist", "blocklist"]) assert.deepEqual(settings[key], []);
+  }
+  for (const sender of [website, embedded, {...website, tab: {id: 4, incognito: true}}]) {
+    const {settings} = await next.send(sender, get);
+    assert.deepEqual(settings.pausedSites, []);
+    assert.deepEqual(settings.blocklist, ["manual.test"]);
+    assert.deepEqual(settings.allowlist, ["trusted.test"]);
   }
   for (const sender of [website, embedded, options]) assert.equal((await next.send(sender, get)).settings.enabled, true);
   assert.deepEqual((await next.send(options, get)).settings.pausedSites, ["mail.test"]);
@@ -795,10 +803,148 @@ const catalog = { type: "getLists" };
 const fixture = ["||deny.test^", "@@||except.deny.test^", "||also.except.deny.test^",
   "https://url.test/Path?query=1", "https://except.deny.test/excluded", "||unsupported.test^$script"].join("\n");
 
+test("sensitive settings operations require a confirmed regular top-level options tab", async () => {
+  const {send, data} = worker();
+  const token = webcrypto.randomUUID();
+  for (const sender of [{...options, tab: undefined}, {...options, tab: {id: 5}},
+    {...options, tab: {id: -1, incognito: false}}, {...options, frameId: undefined},
+    {...options, tab: {id: 5, incognito: true}}]) {
+    assert.equal((await send(sender, catalog)).subscriptionsAllowed, false);
+    for (const type of ["exportBackup", "restoreBackup", "downloadSubscription"]) {
+      assert.deepEqual(await send(sender, {type, token}), {ok: false, error: "notAllowed"});
+    }
+    assert.deepEqual((await send(sender, {type: "getAutoBlocks"})).entries, []);
+  }
+  assert.equal(data.transfer, undefined);
+  assert.equal((await send(options, catalog)).subscriptionsAllowed, true);
+});
+
+test("settings notifications never deliver a site choice based on the tab query snapshot", async () => {
+  const {chrome, send} = worker();
+  const sent = [];
+  chrome.tabs.query = async () => [{id: 2, url: "https://pause.test/"}];
+  chrome.tabs.sendMessage = async (id, message) => { sent.push(structuredClone(message)); };
+  assert.ok((await send(options, patch({enabled: true, pausedSites: ["pause.test"], blocklist: ["deny.test"]}))).ok);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent.at(-1), {type: "refreshDocumentSettings"});
+  const {settings} = await send(website, get);
+  assert.equal(settings.enabled, true);
+  assert.deepEqual(settings.blocklist, ["deny.test"]);
+  assert.deepEqual(settings.pausedSites, []);
+  assert.ok((await send(options, patch({enabled: false}))).ok);
+  await new Promise(resolve => setImmediate(resolve));
+  const disabled = sent.at(-1).settings;
+  assert.equal(disabled.enabled, false);
+  assert.deepEqual(disabled.pausedSites, []);
+  assert.deepEqual(disabled.blocklist, []);
+});
+
+test("startup retries temporary rule cleanup independently before serving new requests", async () => {
+  for (const failedId of [40, 80]) {
+    const w = worker({local: {}, session: {}, rules: [], sessionRules: [{id: 40}, {id: 80}]});
+    const dnr = w.chrome.declarativeNetRequest;
+    const write = dnr.updateSessionRules;
+    let attempts = 0;
+    dnr.updateSessionRules = async change => {
+      if (change.removeRuleIds?.includes(failedId) && !attempts++) throw new Error("Transient failure");
+      await write(change);
+    };
+    assert.ok((await w.send(options, get)).ok);
+    assert.equal(attempts, 2);
+    assert.deepEqual(w.data.sessionRules, []);
+  }
+});
+
+test("Firefox upgrades native DNS conditions once and leaves backup domains canonical", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const w = worker(undefined, true, origin);
+  const sender = {...options, id: w.chrome.runtime.id, url: origin + "/options.html", origin};
+  assert.ok((await w.send(sender, importList("Feed", fixture))).ok);
+  assert.ok((await w.send(sender, patch({enabled: true, mode: "all", blockWebSockets: true, restrictBaseUri: true,
+    pausedSites: ["pause.test"], blocklist: ["child.ok.test", "192.0.2.1"], allowlist: ["ok.test"]}))).ok);
+  const {data} = w;
+  const condition = id => data.rules.find(rule => rule.id === id).condition;
+  const feed = () => data.rules.find(rule => rule.id >= 100 && rule.condition.requestDomains).condition;
+  assert.deepEqual(condition(3).requestDomains, ["child.ok.test", "child.ok.test.", "192.0.2.1"]);
+  assert.deepEqual(condition(2).requestDomains, ["ok.test", "ok.test."]);
+  assert.deepEqual(condition(8).requestDomains, ["child.ok.test", "child.ok.test."]);
+  assert.ok(condition(6).excludedRequestDomains.includes("ok.test."));
+  assert.ok(data.sessionRules.find(rule => rule.id === 1).condition.excludedRequestDomains.includes("ok.test."));
+  assert.ok(feed().resourceTypes.includes("websocket"));
+  const saved = structuredClone(data.feeds);
+  condition(4).regexFilter = "^(?!https?://|wss?://)";
+  feed().requestDomains = ["deny.test"];
+  feed().excludedRequestDomains = ["except.deny.test"];
+  data.rules.push({id: 5099, priority: 2, action: {type: "block"}, condition: {requestDomains: ["orphan.test"]}});
+  const interrupted = worker(structuredClone(data), true, origin);
+  interrupted.failures.rules = true;
+  assert.equal((await interrupted.send(sender, get)).error, "storageError");
+  assert.deepEqual(interrupted.data.rules, data.rules);
+  const migrated = worker(data, true, origin);
+  const dnr = migrated.chrome.declarativeNetRequest;
+  const read = dnr.getDynamicRules;
+  dnr.getDynamicRules = filter => {
+    assert.ok(filter?.ruleIds.every(id => id < 100), "migration must not load existing domain payloads");
+    return read(filter);
+  };
+  assert.ok((await migrated.send(sender, get)).ok);
+  assert.equal(migrated.counts.payloadReads, 1);
+  assert.ok(!data.rules.some(rule => rule.id === 5099));
+  assert.deepEqual(feed().requestDomains, ["deny.test", "deny.test."]);
+  assert.deepEqual(feed().excludedRequestDomains, ["except.deny.test", "except.deny.test."]);
+  assert.deepEqual(structuredClone(data.feeds), saved);
+  const restarted = worker(data, true, origin);
+  assert.ok((await restarted.send(sender, get)).ok);
+  assert.equal(restarted.counts.payloadReads, 0);
+});
+
+test("Firefox compacts only redundant native suffixes inside one condition and preserves all canonical evidence", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const w = worker(undefined, true, origin);
+  const sender = {...options, id: w.chrome.runtime.id, url: origin + "/options.html", origin};
+  const {data} = w;
+  const deep = "a.b.c.d.e.root.test";
+  const names = ["first.root.test", "root.test", "notroot.test", "192.0.2.1", "[2001:db8::1]", deep];
+  while (names.length < 4096) names.push("host" + names.length + ".flat.test");
+  names.push("second.root.test", "sub.second.root.test");
+  const exact = "https://exact.test/Case?key=one";
+  const entries = [...names, "@@||safe.second.root.test^", "@@||child.safe.second.root.test^", exact];
+  assert.ok((await w.send(sender, patch({enabled: true, mode: "listed", blockWebSockets: true}))).ok);
+  assert.ok((await w.send(sender, importList("A", entries.join("\n")))).ok);
+  assert.ok((await w.send(sender, importList("B", "safe.second.root.test"))).ok);
+  const native = () => data.rules.filter(rule => rule.id >= 100).sort((a, b) => a.id - b.id);
+  const [first, second, third, separate] = native().map(rule => rule.condition);
+  assert.deepEqual(first.requestDomains.slice(0, 6), ["root.test", "root.test.", "notroot.test", "notroot.test.", "192.0.2.1", "[2001:db8::1]"]);
+  assert.deepEqual(first.requestDomains.slice(6, 8), [deep, deep + "."]);
+  assert.deepEqual(second.requestDomains, ["second.root.test", "second.root.test."]);
+  for (const condition of [first, second]) {
+    assert.deepEqual(condition.excludedRequestDomains, ["safe.second.root.test", "safe.second.root.test."]);
+    assert.ok(condition.resourceTypes.includes("websocket"));
+  }
+  assert.equal(third.urlFilter, "|" + exact + "|");
+  assert.deepEqual(separate.requestDomains, ["safe.second.root.test", "safe.second.root.test."]);
+  const stored = structuredClone(data.feeds.get("A"));
+  assert.deepEqual(stored.rules.flatMap(r => r.condition.requestDomains || []), names);
+  assert.equal(stored.entry.summary.blocked, names.length);
+  assert.equal(stored.entry.summary.exceptions, 2);
+  assert.equal(stored.entry.summary.urls, 1);
+  const original = structuredClone(native());
+  w.failures.local = true;
+  assert.ok(!(await w.send(sender, patch({blockWebSockets: false}))).ok);
+  assert.deepEqual(native(), original);
+  assert.ok((await w.send(sender, patch({enabled: false}))).ok);
+  assert.deepEqual(native(), []);
+  assert.ok((await w.send(sender, patch({enabled: true}))).ok);
+  assert.deepEqual(native(), original);
+  assert.deepEqual(structuredClone(data.feeds.get("A")), stored);
+  assert.ok((await w.send(sender, removeList("B"))).ok);
+  assert.deepEqual(native(), original.slice(0, 3));
+});
+
 test("Firefox authenticates its UUID origin and builds network rules for its resource types and HTTP methods", async () => {
   const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
   const {chrome, send, data} = worker(undefined, true, origin);
-  const sender = {id: chrome.runtime.id, url: origin + "/options.html", origin, frameId: 0};
+  const sender = {...options, id: chrome.runtime.id, url: origin + "/options.html", origin};
   assert.equal((await send(sender, get)).settings.mode, "listed");
   assert.equal((await send(sender, importList("Feed", fixture))).ok, true);
   for (const invalid of [{...sender, id}, {...sender, origin: extensionOrigin}, {...sender, url: extensionOrigin + "/options.html"},
@@ -1817,7 +1963,7 @@ test("script source preview requires the settings page and one matching public t
     assert.equal(world, "ISOLATED");
     return [{frameId, result}];
   };
-  for (const source of [popup, website, options, {...options, tab: {id: 1, incognito: true}}]) {
+  for (const source of [popup, website, {...options, tab: undefined}, {...options, tab: {id: 1, incognito: true}}]) {
     assert.equal((await send(source, request)).ok, false);
   }
   assert.equal((await send(sender, {...request, site: "*.test"})).ok, false);
@@ -1916,7 +2062,7 @@ test("Firefox reviews a switch becoming a manual subscription even on a same-pro
   const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
   for (const decision of ["offline", "resume"]) {
     const w = worker(undefined, true, origin);
-    const sender = {id: w.chrome.runtime.id, url: origin + "/options.html", origin, frameId: 0};
+    const sender = {...options, id: w.chrome.runtime.id, url: origin + "/options.html", origin};
     const send = payload => w.send(sender, payload);
     const token = webcrypto.randomUUID();
     for (const source of [categorySource, phishingSource]) {
@@ -2127,7 +2273,7 @@ test("navigation previews accept only bounded HTTP addresses from a regular top-
   const {send, chrome, counts} = worker(undefined, true);
   const request = previewMessage("example.test");
   const denied = {ok: false, error: "notAllowed"};
-  for (const sender of [website, popup, options, dashboard, {...previewTab, id: "other"}, {...previewTab, origin: "null"},
+  for (const sender of [website, popup, {...options, tab: undefined}, dashboard, {...previewTab, id: "other"}, {...previewTab, origin: "null"},
     {...previewTab, frameId: 1}, {...previewTab, frameId: undefined}, {...previewTab, url: options.url + "#extra"},
     {...previewTab, url: options.url + "?debug"}, {...previewTab, tab: {id: -1, incognito: false}},
     {...previewTab, tab: {id: 7}}, {...previewTab, tab: {id: 9, incognito: true}}]) {
@@ -2466,6 +2612,62 @@ test("tab diagnostics omit URLs, file names, private data, stale documents and s
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual((await read()).rows, []);
   assert.equal((await read()).cosmetic, null);
+});
+
+test("the diagnostic attributes one observation to a single rule and separates other public matches and gestures", async () => {
+  const w = popupReloadFixture(undefined, true);
+  const read = () => w.send(popup, {type: "getSiteDiagnostics", target: w.toggle(true).target});
+  w.tab.incognito = false;
+  w.chrome.tabs.get = async () => w.tab;
+  w.document.interactions = {counts: {siteAd: 0, deceptive: 0, unsafePassword: 2, domainBlocked: 0,
+    passwordDestination: 1, blocklist: 0, mode: 0, other: 0, privateField: 17}, limited: false};
+  for (const source of [categorySource, phishingSource, undefined]) {
+    const item = importList(source?.category || "private-name", "shared.test");
+    assert.ok((await w.send(options, {...item, source})).ok);
+  }
+  assert.ok((await w.send(options, patch({enabled: true, mode: "listed", blocklist: ["manual.test"],
+    restrictScriptSources: true, scriptProfiles: ["mail.test"]}))).ok);
+  function observe(host, extra) {
+    w.chrome.webRequest.onErrorOccurred.emit({error: "net::ERR_BLOCKED_BY_CLIENT", tabId: w.tab.id,
+      type: "image", method: "GET", frameId: 0, documentId: w.document.id, initiator: "https://mail.test",
+      url: "https://" + host + "/pixel", ...extra});
+  }
+  observe("shared.test");
+  observe("manual.test");
+  observe("other.test", {type: "script"});
+  observe("shared.test", {frameId: 2, parentFrameId: 1, documentId: "nested"});
+  await new Promise(resolve => setImmediate(resolve));
+  const result = await read();
+  assert.equal(result.limited, true);
+  assert.deepEqual(result.rows.map(row => [row.kind, row.count]), [["imported", 1], ["manual", 1], ["scripts", 1]]);
+  assert.deepEqual([result.rows[0].source, ...result.related].sort(), ["CERT Polska Warning List", "StevenBlack Gambling"]);
+  assert.deepEqual(result.interactions, {counts: {unsafePassword: 2, passwordDestination: 1}, limited: false});
+  assert.doesNotMatch(JSON.stringify(result), /private|shared\.test|manual\.test|nested|https:/);
+  w.document.interactions.counts.deceptive = 10001;
+  assert.equal((await read()).interactions, null);
+});
+
+test("pending observations mark a report as partial and never recreate a closed tab's badge", async () => {
+  const w = popupReloadFixture(undefined, true);
+  w.tab.incognito = false;
+  await w.send(options, patch({enabled: true, mode: "listed"}));
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  w.chrome.tabs.get = async () => { started.resolve(); return resume.promise; };
+  for (const host of ["script.hotjar.com", "doubleclick.net"]) {
+    w.chrome.webRequest.onErrorOccurred.emit({error: "net::ERR_BLOCKED_BY_CLIENT", tabId: w.tab.id,
+      type: "image", method: "GET", frameId: 0, documentId: w.document.id, initiator: "https://mail.test",
+      url: "https://" + host + "/sample"});
+  }
+  await started.promise;
+  const read = () => w.send(popup, {type: "getSiteDiagnostics", target: w.toggle(true).target});
+  assert.equal((await read()).limited, true);
+  w.chrome.tabs.onRemoved.emit(w.tab.id);
+  await w.send(options, get);
+  resume.resolve(w.tab);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await w.send(popup, {type: "getBlockCount", tabId: w.tab.id})).count, 0);
+  assert.equal(w.data.session["badge." + w.tab.id], undefined);
+  assert.deepEqual((await read()).rows, []);
 });
 
 test("the first congested observation queue marks both sampled and entirely dropped tabs as partial", async () => {

@@ -91,9 +91,11 @@ globalThis.NetwardenFeedRefresh = (() => {
   }
 
   function info(entries) {
+    const presets = new Map(Object.entries(NetwardenListSources.presets).map(([id, url]) => [url, id]));
     return Object.fromEntries(entries.map(({summary, source}) => [summary.name, {
       type: source?.type || "snapshot", status: source?.status || "needsReconnect",
       id: source?.id, origin: source?.type === "https" ? new URL(source.url).origin : undefined,
+      preset: source?.type === "https" ? presets.get(source.url) : undefined,
       // A manually added or restored URL never grants the category switch removal rights.
       category: source?.type === "https" ? NetwardenListSources.categoryFor(source.url) : undefined,
       viaCategory: source?.type === "https" && !!source.category && source.category === NetwardenListSources.categoryFor(source.url),

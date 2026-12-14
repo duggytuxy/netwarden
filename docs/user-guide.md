@@ -2,7 +2,7 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.3 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.4 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear and select **External links**. The controls opened in a separate tab apply globally.
 
@@ -27,11 +27,27 @@ A level does not turn on a disabled global protection or change **Blocklist only
 
 ### Tab diagnostics
 
-In a regular web tab, open **Tab diagnostics**. The main page is sampled only when you open this view. The placement count is an estimate. A site can also hide its own elements. Nested frames are excluded. The enhanced count is part of the total. **Partial count** indicates that an observation or sampling limit was reached.
+In a regular web tab, open **Tab diagnostics**. Read the three measurements separately. A placement may issue several requests and a canceled click can prevent a request entirely. The [toolbar badge](#toolbar-badge) accumulates blocks over the life of the tab. The breakdown has a shorter lifetime. **Partial count** means that some observations are pending, incomplete or beyond a sampling limit.
 
-On Chromium, the breakdown shows recent network errors consistent with active rules. A single rule may cover ads and trackers. For imported rules, recognized public sources can be named. Custom addresses and filenames are omitted. These are observations in this tab, not a complete log or proof that a destination is malicious. Navigation, filtering changes, a list replacement or a background restart can reset the breakdown. The [toolbar badge](#toolbar-badge) has a different lifetime and also counts blocked interactions.
+Chromium compares recent HTTP(S) request errors with active rules. A counted request has one primary explanation. A recognized public list can be shown by name. Other compatible public lists can be shown separately without adding more blocks. This is a sample. An integrated match only consults a ready list index. Another extension may have blocked the same request. Navigation, filtering changes, a list replacement or a background restart can reset this breakdown. Custom addresses and filenames stay out of the report.
 
-On Firefox, the panel explains why network figures are unavailable. Firefox can report the same error for a blocked request and a cancellation. The main panel shows blocked interactions. The site level and placement count remain available on desktop and Android.
+Firefox cannot reliably distinguish a network refusal from a canceled request. The panel omits network counts there. Both browsers can show confirmed interactions and an estimate of hidden placements on the main page. The enhanced count is included in that estimate. Layout changes and a page's own styles can affect it.
+
+| Control or rule | What the diagnostic can show | What to check independently |
+| --- | --- | --- |
+| Advertising and tracking requests | Recent Chromium network observations and separate intercepted ad links | Check that permitted resources and the player still work. |
+| Misleading links | Intercepted gestures and matching Chromium network errors | A redirect and a canceled click can follow different paths. |
+| Cosmetic filtering | Estimated hidden placements in the main document when you open the report | Check the layout and neighboring controls. A hidden placement need not have made a request. |
+| Unsafe password forms | Confirmed blocked submission gestures | Programmatic submissions and fields removed late are outside the gesture counter. |
+| WebSocket filtering | No reliable handshake counter | Check the denied and permitted connections at the server. |
+| Relative link protection | No separate counter for the base URI policy | Check that a relative destination stays on the intended origin. |
+| Domain imitations | Blocked gestures matching the protected-domain policy | Advice alone does not count. |
+| Password destinations | Canceled gestures after a recipient change | No field value is collected. |
+| Script sources | Matching Chromium HTTP(S) script rules | Verify a permitted script from the same document. |
+| Manual domains and link modes | Separate reasons for observed requests and actions | Site pauses and allowlist entries can change the decision. |
+| [18 categories](../README.md#category-subscriptions) and other lists | Matching rule number and recognized public source on Chromium | A source may overlap another. The dashboard counts configuration and samples installed IDs, independently of traffic. |
+
+With cosmetic filtering enabled, a supported video page can recover its presentation rules when a new video changes the route, replaces the document or drops the stylesheet. The rule only collapses recognized dismissible notices. The notice filter does not click dismissal, access or consent controls. Essential mode omits cosmetic filtering.
 
 ### Pause one site
 
@@ -41,7 +57,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.3 toolbar popup with site protection controls](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.4 toolbar popup with site protection controls](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -85,7 +101,7 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.2.3 targets Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.4 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
@@ -113,7 +129,7 @@ Enter one hostname per line under **Allowed domains** or **Blocked domains**, up
 
 ## Advertising requests and page layout
 
-In 0.2.3, request filtering also covers selected video ad delivery routes, popunders, tag loaders and ad failure reports. These checks are scoped to the supported hosts and endpoints. Other sites can still use the same tag service.
+Request filtering also covers selected video ad delivery routes, popunders, tag loaders and ad failure reports. These checks are scoped to the supported hosts and endpoints. Other sites can still use the same tag service.
 
 **Balanced** and **Enhanced** recognize additional embedded ads and dismissible ad blocker banners by their markup. NETwarden does not click their controls or unlock restricted content. If you need a hidden element, choose **Essential** for the site to retain network protection without layout changes. A hidden placement can have been embedded in the original page. Its absence does not prove a network block.
 
@@ -139,7 +155,7 @@ This test uses the address you enter, independently of your current tab. It does
 
 ## Navigation warnings
 
-**Network blocks in Chromium.** In 0.2.3, Chromium keeps its own error page after a blocked visit, including an address you entered directly. You can go back or open another address immediately. NETwarden does not automatically replace the tab or retry the request.
+**Network blocks in Chromium.** Since 0.2.3, Chromium keeps its own error page after a blocked visit, including an address you entered directly. You can go back or open another address immediately. NETwarden does not automatically replace the tab or retry the request.
 
 1. To investigate a block, stay in the affected regular tab and select the NETwarden toolbar icon.
 2. If the popup shows **Navigation blocked**, choose **Review block** to see the details. This leaves the destination blocked.
@@ -272,6 +288,8 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
+Updating to NETwarden 0.2.4 preserves the existing backup format and your choices. Custom HTTPS labels show the server origin and current list position. The number can change when lists are added or removed. Keep exported files private because they contain full subscription addresses. If an unfinished transfer expires after an hour, start the transfer again.
+
 Upgrading from 0.2.2 to 0.2.3 keeps your site levels, link mode, protection state, lists and backup format. The update requires no additional browser permissions.
 
 Updating from 0.2.1 to 0.2.2 keeps your protection state, filter mode, site pauses, rules and subscriptions. Sites without a pause use [Balanced](#choose-a-site-level) when protection is on. The update adds no browser permissions.
@@ -310,7 +328,7 @@ NETwarden filters browser requests by hostname and URL. To help protect LAN devi
 
 - On accessible HTTP and HTTPS pages and eligible frames, NETwarden checks identifiable anchors, image-map links, form submissions and buttons with explicit URL attributes. It handles keyboard activation, middle-clicks and links added after the page loads. It also suppresses the context menu and drag action on blocked links. External and All links modes block identifiable links using other schemes, such as `mailto:`.
 - For page scripts that open a destination without declaring a link, Chromium's network rules cover eligible top-level HTTP and HTTPS navigations. In External links mode these rules use Chromium's third-party site classification. A script-only button that changes subdomain or port within one site can therefore open, even though a normal link to that destination would be stopped. Typed addresses and browser-controlled navigation without a web initiator bypass link modes. Explicitly blocked domains, imported rules and enabled known hostname impersonation rules still apply to direct visits. Manual exceptions keep their usual precedence.
-- The page guard reads preferences asynchronously at document startup. When either stricter mode is active, a native rule covers bundled public DNS suffixes and IPv4 initiators. Chromium clears session rules on restart, and NETwarden restores the mode rule when its background worker starts. This lets Chromium block an eligible external redirect even when the first link is clicked before the page guard receives its settings. Hosts outside the bundled coverage need to register with the extension first, so an early navigation there can precede protection. From 0.1.16, enabled manual, imported and built-in network rules persist across browser restarts. They protect the first requests from restored tabs without waiting for the service worker or the page guard. Turning protection off globally removes these rules from future sessions. A site pause keeps the network rules active elsewhere.
+- The page guard reads preferences asynchronously at document startup. When either stricter mode is active, a native rule covers bundled public DNS suffixes. Chromium includes IPv4 initiators in this rule. Firefox registers them on demand. Chromium clears session rules on restart, and NETwarden restores the mode rule when its background worker starts. This lets Chromium block an eligible external redirect even when the first link is clicked before the page guard receives its settings. Hosts outside the bundled coverage need to register with the extension first, so an early navigation there can precede protection. From 0.1.16, enabled manual, imported and built-in network rules persist across browser restarts. They protect the first requests from restored tabs without waiting for the service worker or the page guard. Turning protection off globally removes these rules from future sessions. A site pause keeps the network rules active elsewhere.
 - From 0.1.16, page-generated keyboard, context menu, drag and synthetic submit events receive no filtering verdict. For programmatic links and native form submissions without a user gesture, eligible HTTP and HTTPS requests are filtered by Chromium. A site can still observe a cancelled action when the page guard must enforce a stricter link mode or stop an unsafe password form. It can also observe the result of a real request.
 - Browser-restricted pages and withheld site access limit in-page protection. Webmail recognition uses the page address. Link and network rules use destinations and request URLs. The YouTube player filter processes placement fields inside the tab. Host and URL lists can contain errors or miss new threats. Ads served through unrecognized endpoints and slots can still appear.
 - Preferences and domain lists are stored in the local browser profile. External links and All links use a bundled list of public DNS suffixes. Where session registration is needed, the browser can retain a host suffix, an IPv6 literal or a single-label network name. Private tabs have separate session records that expire on tab closure. Blocklist only mode and turning protection off globally clear these identifiers. Imported filters are stored locally in the extension database. Importing an HTTPS source and its scheduled updates contact the exact address you chose, including its query string. Requests omit cookies and referrers and reject redirects. Source addresses are stored in the extension database. Page visits do not trigger reputation lookups.

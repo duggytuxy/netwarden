@@ -134,7 +134,7 @@ h1, h2 { line-height: 1.12; }
 .button:not(:disabled):hover { background: var(--button-hover); }
 .button:disabled { border-color: var(--line); background: var(--paper); color: var(--muted); }
 #review-block { width: 100%; min-height: 44px; margin: 12px 0 14px; }
-#level-title, #matched { font-size: 13px; font-weight: 700; margin: 15px 0 8px; }
+#level-title, #report h2 { font-size: 13px; font-weight: 700; margin: 15px 0 8px; }
 .site-levels { margin-top: 0; gap: 7px; }
 .site-levels .button {
   background: var(--paper);
@@ -184,9 +184,9 @@ h1, h2 { line-height: 1.12; }
 #report { overflow-wrap: anywhere; }
 #report-title { font-size: 21px; letter-spacing: -.035em; }
 #report-host { font-size: 13px; color: var(--green); margin: 4px 0 12px; }
-#exception, #sample, .report-note { font-size: 12px; color: var(--muted); }
+#exception, #sample, .report-note, #related-lists { font-size: 12px; color: var(--muted); }
 #sample { color: var(--coral); font-weight: 650; }
-#report-totals {
+#report dl {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
@@ -197,11 +197,11 @@ h1, h2 { line-height: 1.12; }
   font-size: 13px;
   margin: 10px 0;
 }
-#report-totals dd { margin: 0; font-weight: 700; text-align: end; }
+#report dd { margin: 0; font-weight: 700; text-align: end; }
 #rules { margin: 0 0 10px; padding: 0; max-height: 126px; overflow-y: auto; }
 #rules li { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-block: 7px; font-size: 13px; }
 #rules strong { white-space: nowrap; }
-#rules strong, #report-totals dd { font-variant-numeric: tabular-nums; }
+#rules strong, #report dd { font-variant-numeric: tabular-nums; }
 .global-toggle {
   display: block;
   margin: 14px auto 0;
