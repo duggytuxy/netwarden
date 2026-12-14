@@ -25,7 +25,7 @@ test("the release documentation and installation examples match the extension ma
   assert.ok(read("PRIVACY.md").includes("through " + version + " for desktop Firefox"));
 });
 
-function fixture(t, firefox = false) {
+function fixture(t, {firefox = false, mainWorld = false} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "netwarden-packaging-"));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const env = {...process.env};
@@ -41,7 +41,7 @@ function fixture(t, firefox = false) {
   const manifest = JSON.parse(fs.readFileSync(path.join(project, "extension/manifest.json"), "utf8"));
   manifest.version = "1.2.3";
   if (firefox) {
-    manifest.content_scripts.push({world: "MAIN", matches: ["https://publisher.test/*"], js: ["player.js"]});
+    if (mainWorld) manifest.content_scripts.push({world: "MAIN", matches: ["https://publisher.test/*"], js: ["player.js"]});
     for (const name of ["firefox-api.js", "firefox-storage.js"]) write("firefox/" + name, "// Firefox fixture\n");
     write("firefox/browser-api.js", "// Firefox adapter fixture\n");
     write("extension/browser-api.js", "// Chromium adapter fixture\n");
@@ -87,7 +87,8 @@ test("complete ZIPs match their selected revision, including artwork and archive
 });
 
 test("Firefox packages preserve script order, content isolation and supported network rule types", t => {
-  const f = fixture(t, true);
+  // The converter must never put the isolated adapter in a page-world script, even in a rejected build.
+  const f = fixture(t, {firefox: true, mainWorld: true});
   const archive = "dist/netwarden-1.2.3-firefox.zip";
   const read = (file, zip = archive) => f.python(["-c",
     "import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))", zip, file]).stdout;
@@ -107,6 +108,8 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.deepEqual(manifest.host_permissions, f.manifest.host_permissions);
   assert.deepEqual(manifest.content_scripts[0].js, [api, ...f.manifest.content_scripts[0].js]);
   assert.deepEqual(manifest.content_scripts[1], f.manifest.content_scripts[1]);
+  assert.ok(manifest.content_scripts.every(group => !group.js.includes(storage)));
+  assert.match(f.verify(["--firefox"], 1).stderr, /isolated world/);
   for (const page of ["options.html", "popup.html", "warning.html"]) {
     const scripts = [...read(page).matchAll(/<script defer src="([^"]+)"/g)].map(match => match[1]);
     assert.deepEqual(scripts, page === "warning.html" ? [api, "first.js"] : [api, storage, "first.js"]);
@@ -126,6 +129,39 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.equal(read("browser-api.js", "dist/netwarden-1.2.3.zip"), "// Chromium adapter fixture\n");
   assert.deepEqual(JSON.parse(read("manifest.json", "dist/netwarden-1.2.3.zip")), f.manifest);
   f.python(["-c", "import zipfile; assert 'firefox-api.js' not in zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist()"]);
+});
+
+test("Firefox verification checks the selected revision and every ZIP byte without a Chromium build", t => {
+  const f = fixture(t, {firefox: true});
+  const tagged = ["--firefox", "--tag", "v1.2.3"];
+  f.build("--firefox", "--revision", "HEAD");
+  f.verify(tagged);
+  f.write("firefox/firefox-storage.js", "// Pending Firefox changes\n");
+  f.build("--firefox");
+  f.verify(["--firefox"]);
+  assert.match(f.verify(tagged, 1).stderr, /trusted build/);
+  f.python(["-c", "import zipfile\nwith zipfile.ZipFile('dist/netwarden-1.2.3-firefox.zip', 'a') as z: z.comment = b'fixture'"]);
+  assert.match(f.verify(["--firefox"], 1).stderr, /trusted build/);
+});
+
+test("release verification restricts capabilities, external access and extension page policy", t => {
+  const f = fixture(t);
+  const {permissions, host_permissions: hosts, content_security_policy: policy} = f.manifest;
+  for (const [change, reason] of [
+    [{permissions: [...permissions, "history"]}, /required permissions/],
+    [{permissions: permissions.slice(1)}, /required permissions/],
+    [{permissions: [...permissions.slice(1), permissions[1]]}, /required permissions/],
+    [{host_permissions: [...hosts, "file:///*"]}, /required host_permissions/],
+    [{optional_permissions: ["storage"]}, /optional_permissions/],
+    [{optional_host_permissions: hosts}, /optional_host_permissions/],
+    [{externally_connectable: {matches: ["https://publisher.test/*"]}}, /externally_connectable/],
+    [{web_accessible_resources: [{resources: ["*.js"], matches: hosts}]}, /web_accessible_resources/],
+    [{content_security_policy: {extension_pages: policy.extension_pages.replace("connect-src https:", "connect-src *")}},
+      /content security policy/]
+  ]) {
+    f.write("extension/manifest.json", JSON.stringify({...f.manifest, ...change}));
+    assert.match(f.verify([], 1).stderr, reason);
+  }
 });
 
 test("release policy verifies every content script, browser settings and portable archive paths", t => {

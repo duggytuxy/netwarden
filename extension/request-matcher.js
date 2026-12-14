@@ -10,6 +10,8 @@ globalThis.NetwardenRequestMatcher = (() => {
   let coreMatchers;
   let indexedVersion;
   let feedIndex;
+  let readyIndex;
+  let releaseTimer;
 
   function hostSuffixes(host) {
     const suffixes = [];
@@ -112,6 +114,7 @@ globalThis.NetwardenRequestMatcher = (() => {
 
   function indexFeeds(rules) {
     const domains = new Map();
+    const groups = globalThis.NetwardenFirefox ? [] : null;
     const urls = new Map();
     for (const rule of rules) {
       const c = rule.condition;
@@ -119,13 +122,32 @@ globalThis.NetwardenRequestMatcher = (() => {
           c.resourceTypes?.length !== 1 || c.resourceTypes[0] !== "main_frame") continue;
       if (Array.isArray(c.requestDomains) && Object.keys(c).every(key => domainKeys.has(key))) {
         const candidate = {id: rule.id, excluded: new Set(c.excludedRequestDomains), methods: c.requestMethods && new Set(c.requestMethods)};
-        for (const domain of c.requestDomains) addCandidate(domains, domain, candidate);
+        // Gecko uses this index only for interactive lookups. Keep each
+        // chunk's own membership set instead of mapping every name to a rule.
+        if (groups) groups.push({names: new Set(c.requestDomains), candidate});
+        else for (const domain of c.requestDomains) addCandidate(domains, domain, candidate);
       } else if (Object.keys(c).every(key => exactKeys.has(key)) && c.isUrlFilterCaseSensitive === true &&
                  typeof c.urlFilter === "string" && c.urlFilter.startsWith("|") && c.urlFilter.endsWith("|")) {
         addCandidate(urls, c.urlFilter.slice(1, -1), rule.id);
       }
     }
-    return {domains, urls};
+    return {domains, groups, urls};
+  }
+
+  function candidateDomains(index, suffixes) {
+    if (!index.groups) return index.domains;
+    // Keep only matches for this call. Never cache the address being checked.
+    const matches = new Map();
+    for (const {names, candidate} of index.groups) {
+      // The most specific suffix wins. Methods and exclusions apply to
+      // the entire rule, so another ancestor cannot add a second decision.
+      for (const suffix of suffixes) {
+        if (!names.has(suffix)) continue;
+        addCandidate(matches, suffix, candidate);
+        break;
+      }
+    }
+    return matches;
   }
 
   function matchingCandidate(candidate, requestSuffixes, method) {
@@ -133,33 +155,65 @@ globalThis.NetwardenRequestMatcher = (() => {
     return candidate.excluded.size && includesDomain(candidate.excluded, requestSuffixes) ? null : candidate.id;
   }
 
-  function matchFeed(index, url, requestSuffixes, method) {
+  // The ninth additional rule tells the toolbar to mark its eight-item sample as partial.
+  function addMatch(matches, primary, id) {
+    if (matches.length < 9 && id !== primary && !matches.includes(id)) matches.push(id);
+    return matches.length >= 9;
+  }
+
+  function matchFeed(index, url, requestSuffixes, method, matches, primary) {
     // When both scopes match, a verified domain is better cache evidence.
+    const domains = candidateDomains(index, requestSuffixes);
     for (const suffix of requestSuffixes) {
-      const candidates = index.domains.get(suffix);
+      const candidates = domains.get(suffix);
       if (!candidates) continue;
-      if (Array.isArray(candidates)) {
-        for (const candidate of candidates) {
-          const id = matchingCandidate(candidate, requestSuffixes, method);
-          if (id !== null) return id;
-        }
-      } else {
-        const id = matchingCandidate(candidates, requestSuffixes, method);
-        if (id !== null) return id;
+      const multiple = Array.isArray(candidates);
+      const count = multiple ? candidates.length : 1;
+      for (let i = 0; i < count; i++) {
+        const id = matchingCandidate(multiple ? candidates[i] : candidates, requestSuffixes, method);
+        if (id === null) continue;
+        if (!matches) return id;
+        primary ??= id;
+        if (addMatch(matches, primary, id)) return primary;
       }
     }
+    // The worker groups dedicated ad and tracker requests by host. A path
+    // observed on one request cannot explain the rest of that group.
+    if (primary === 50) return primary;
     const exact = index.urls.get(url.href);
-    return (Array.isArray(exact) ? exact[0] : exact) ?? null;
+    if (exact === undefined) return primary;
+    primary ??= Array.isArray(exact) ? exact[0] : exact;
+    if (matches) {
+      for (const id of Array.isArray(exact) ? exact : [exact]) {
+        if (addMatch(matches, primary, id)) break;
+      }
+    }
+    return primary;
   }
 
   async function indexedFeeds(version, readFeeds) {
     if (indexedVersion !== version || !feedIndex) {
-      indexedVersion = version;
+      releaseFeeds();
       feedIndex = readFeeds().then(indexFeeds);
+      indexedVersion = version;
+      readyIndex = undefined;
     }
     const pending = feedIndex;
     try {
-      return await pending;
+      const index = await pending;
+      if (feedIndex === pending) {
+        readyIndex = index;
+        // Gecko needs this index only for interactive previews and warnings.
+        // Share nearby reads, then release the maps independently of the DNR rules.
+        if (globalThis.NetwardenFirefox) {
+          if (releaseTimer !== undefined) clearTimeout(releaseTimer);
+          const timer = setTimeout(() => {
+            if (releaseTimer === timer) releaseFeeds();
+          }, 10000);
+          releaseTimer = timer;
+        }
+      }
+      return index;
     } catch (error) {
       if (feedIndex === pending) feedIndex = undefined;
       throw error;
@@ -172,9 +226,10 @@ globalThis.NetwardenRequestMatcher = (() => {
     if (!catalog.entries.length) return [];
     const index = await indexedFeeds(catalog.version, readFeeds);
     const suffixes = hostSuffixes(url.hostname);
+    const domains = candidateDomains(index, suffixes);
     const result = new Map();
     for (const domain of suffixes) {
-      const found = index.domains.get(domain);
+      const found = domains.get(domain);
       if (found === undefined) continue;
       for (const candidate of Array.isArray(found) ? found : [found]) {
         if (matchingCandidate(candidate, suffixes, "get") !== null && !result.has(candidate.id)) {
@@ -191,14 +246,21 @@ globalThis.NetwardenRequestMatcher = (() => {
     return [...result.values()];
   }
 
+  function releaseFeeds() {
+    if (releaseTimer !== undefined) clearTimeout(releaseTimer);
+    releaseTimer = undefined;
+    indexedVersion = undefined;
+    feedIndex = undefined;
+    readyIndex = undefined;
+  }
+
   function clear() {
     lastCore = undefined;
     coreMatchers = undefined;
-    indexedVersion = undefined;
-    feedIndex = undefined;
+    releaseFeeds();
   }
 
-  async function match(details, current, readFeeds) {
+  async function match(details, current, readFeeds, matches) {
     if (details.error !== "net::ERR_BLOCKED_BY_CLIENT" || !Number.isInteger(details.tabId) || details.tabId < 0 ||
         !current.settings.enabled) return null;
     let url;
@@ -221,34 +283,43 @@ globalThis.NetwardenRequestMatcher = (() => {
       const normalized = new URL(details.initiator);
       normalized.hostname = initiator.replace(/\.+$/, "");
       const normalizedId = await matchHost(details, url, normalized.hostname, current, readFeeds);
-      const literalId = await matchHost(details, url, initiator, current, readFeeds);
-      return normalizedId === literalId ? literalId : null;
+      // Imported rules do not depend on the initiator. Retain their evidence
+      // only when both spellings agree on the primary decision.
+      const compatible = matches && [];
+      const literalId = await matchHost(details, url, initiator, current, readFeeds, compatible);
+      if (normalizedId !== literalId) return null;
+      if (compatible) for (const id of compatible) addMatch(matches, literalId, id);
+      return literalId;
     }
-    return matchHost(details, url, initiator, current, readFeeds);
+    return matchHost(details, url, initiator, current, readFeeds, matches);
   }
 
-  async function matchHost(details, url, initiator, current, readFeeds) {
+  async function matchHost(details, url, initiator, current, readFeeds, additional) {
     const host = url.hostname;
     // The core rules and imported sources share the same DNS suffixes for this request.
     const requestSuffixes = hostSuffixes(host);
     const initiatorSuffixes = hostSuffixes(initiator);
-    let navigationMode = null;
+    let navigationMode = null, nativeId = null;
     for (const {rule, matches} of coreFor(current.rules)) {
       if (!matches(details, url, requestSuffixes, initiatorSuffixes)) continue;
       if (rule.action.type === "allow") return null;
-      if (rule.id !== 1 && rule.id !== 7) return rule.id;
-      navigationMode = rule.id;
+      if (rule.id === 1 || rule.id === 7) navigationMode = rule.id;
+      // Never start or wait for an index to explain a conclusive native rule.
+      else if (additional && rule.priority === 2 && rule.id >= 50 && readyIndex &&
+          indexedVersion === current.catalog.version) nativeId = rule.id;
+      else return rule.id;
       break;
     }
     const {catalog, settings} = current;
     if (details.type === "main_frame" && settings.pausedSites?.length &&
-        NetwardenPolicy.pausedSite(settings, host)) return navigationMode;
+        NetwardenPolicy.pausedSite(settings, host)) return nativeId ?? navigationMode;
     if (!catalog.entries.length || (details.type !== "main_frame" &&
-        !(settings.blockResources && NetwardenProtectionRules.resourceTypes.includes(details.type)))) return navigationMode;
-    const index = await indexedFeeds(catalog.version, readFeeds);
+        !(settings.blockResources && NetwardenProtectionRules.resourceTypes.includes(details.type)))) return nativeId ?? navigationMode;
+    const index = nativeId ? readyIndex : await indexedFeeds(catalog.version, readFeeds);
     const raw = details.method?.toLowerCase();
     const method = raw && (knownMethods.has(raw) ? raw : "other");
-    return matchFeed(index, url, requestSuffixes, method) ?? navigationMode;
+    const compatible = index === readyIndex && current.catalog === catalog ? additional : undefined;
+    return matchFeed(index, url, requestSuffixes, method, compatible, nativeId) ?? navigationMode;
   }
 
   return Object.freeze({match, directNavigation, navigationEvidence, clear});

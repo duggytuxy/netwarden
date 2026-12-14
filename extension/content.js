@@ -9,6 +9,8 @@
   const i18n = globalThis.NetwardenI18n;
   const cosmetic = globalThis.NetwardenCosmetic;
   const attribute = Function.prototype.call.bind(Element.prototype.getAttribute);
+  const descendants = Function.prototype.call.bind(Element.prototype.querySelectorAll);
+  const firstChildElement = Object.getOwnPropertyDescriptor(Element.prototype, "firstElementChild").get;
   const formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get;
   const observedRoots = new WeakSet();
   const submitting = new WeakMap();
@@ -34,6 +36,36 @@
   let noticeTimer;
   let noticeSheet;
   let latestActivation;
+  // Keep the breakdown in this document's isolated world. The tab badge has a
+  // separate lifetime and its message never carries a reason or a destination.
+  const canSummarize = window === window.top && networkOrigin && globalThis.origin === networkOrigin &&
+    chrome.extension?.inIncognitoContext === false;
+  let interactions;
+  let summaryRevision = -1;
+
+  function emptySummary() {
+    return {counts: {siteAd: 0, deceptive: 0, unsafePassword: 0, domainBlocked: 0,
+      passwordDestination: 0, blocklist: 0, mode: 0, other: 0}, limited: false};
+  }
+
+  if (canSummarize) {
+    globalThis.NetwardenInteractionSummary = () => {
+      // An invalidation can precede a delayed or failed site-specific settings read.
+      if (summaryRevision !== revision) return;
+      return interactions ? {counts: {...interactions.counts}, limited: interactions.limited} : emptySummary();
+    };
+  }
+
+  function policyChanged(previous, next) {
+    for (const key of ["enabled", "mode", "filterLevel", "blockResources", "blockDeceptive", "cosmeticFiltering",
+      "blockUnsafePasswords", "blockWebSockets", "restrictBaseUri", "protectDomains",
+      "guardPasswordDestination", "restrictScriptSources"]) {
+      if (previous[key] !== next[key]) return true;
+    }
+    return ["allowlist", "blocklist", "protectedDomains"].some(key =>
+      previous[key].length !== next[key].length || previous[key].some((host, i) => host !== next[key][i]));
+  }
+
   function sourceURL() {
     if (location.protocol === "http:" || location.protocol === "https:") return location;
     // For inherited frames, a page-controlled <base> must never determine the source origin.
@@ -47,6 +79,7 @@
     shadowDiscovery?.disconnect();
     revision++;
     latestActivation = undefined;
+    interactions = undefined;
     closeNotice();
     cosmetic.apply({ enabled: false }, sourceURL());
   }
@@ -284,26 +317,44 @@
     }
   }
 
-  function discoverTree(node) {
-    if (!(node instanceof Element)) return;
-    discoverRoot(node);
-    for (const child of node.querySelectorAll("*")) discoverRoot(child);
+  function discoverTrees(pending) {
+    // Visit overlapping mutation records once. A nested shadow tree must
+    // never grow the call stack or dispatch through a form's named fields.
+    const seen = new WeakSet();
+    while (pending.length) {
+      const node = pending.pop();
+      if (!(node instanceof Element) || seen.has(node)) continue;
+      seen.add(node);
+      discoverRoot(node, pending);
+      // Check the host itself even when it has no light-DOM children.
+      if (!firstChildElement.call(node)) continue;
+      for (const child of descendants(node, "*")) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        discoverRoot(child, pending);
+      }
+    }
   }
 
-  function discoverRoot(host) {
+  function discoverRoot(host, pending) {
     const root = NetwardenBrowser.shadowRoot(host) || host.shadowRoot;
-    if (!root || scannedRoots.has(root)) return;
+    if (!(root instanceof ShadowRoot) || scannedRoots.has(root)) return;
     scannedRoots.add(root);
-    observeShadow(root);
-    // An earlier click may already have registered this root while discovery was off.
-    shadowDiscovery.observe(root, {childList: true, subtree: true});
-    for (const child of root.children) discoverTree(child);
+    // A previous click or an earlier settings cycle can leave listeners
+    // installed. Only those roots need the observer reattached here.
+    if (observedRoots.has(root)) shadowDiscovery.observe(root, {childList: true, subtree: true});
+    else observeShadow(root);
+    for (const child of root.children) pending.push(child);
   }
 
   function newShadowRoot(event) {
     if (!shadowDiscovery) return;
     const host = event.target instanceof Element ? event.target : event.relatedTarget;
-    if (host instanceof Element && host.ownerDocument === document) discoverRoot(host);
+    if (host instanceof Element && host.ownerDocument === document) {
+      const pending = [];
+      discoverRoot(host, pending);
+      if (pending.length) discoverTrees(pending);
+    }
   }
 
   function watchPasswordRoots() {
@@ -316,10 +367,15 @@
     if (shadowDiscovery || typeof MutationObserver === "undefined") return;
     scannedRoots = new WeakSet();
     shadowDiscovery = new MutationObserver(records => {
-      for (const record of records) for (const node of record.addedNodes) discoverTree(node);
+      if (!shadowDiscovery) return;
+      const pending = [];
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof Element) pending.push(node);
+      }
+      if (pending.length) discoverTrees(pending.reverse());
     });
     shadowDiscovery.observe(document, {childList: true, subtree: true});
-    discoverTree(document.documentElement);
+    discoverTrees([document.documentElement]);
   }
 
   function protectFormData(event) {
@@ -380,9 +436,16 @@
     return activation;
   }
 
-  async function reportBlock(activation) {
+  async function reportBlock(activation, reason) {
     if (!activation || activation.counted) return;
     activation.counted = true;
+    if (canSummarize) {
+      interactions ??= emptySummary();
+      const {counts} = interactions;
+      const key = reason === "all" || reason === "external" ? "mode" : Object.hasOwn(counts, reason) ? reason : "other";
+      if (counts[key] < 10000) counts[key]++;
+      else interactions.limited = true;
+    }
     try {
       await chrome.runtime.sendMessage({type: "blockedInteraction"});
     } catch { /* A tab may outlive its extension context. */ }
@@ -437,7 +500,7 @@
       // JavaScript sign-in handlers can still process the submit event themselves.
       const password = blocked.reason === "unsafePassword" || blocked.reason === "passwordDestination";
       if (!password) event.stopImmediatePropagation();
-      if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation);
+      if (!alreadyCanceled && event.defaultPrevented) void reportBlock(activation, blocked.reason);
       if (!alreadyCanceled && event.defaultPrevented && blocked.warningTarget) {
         // The worker checks its own rules before replacing this top-level document.
         chrome.runtime.sendMessage({type: "openLinkWarning", target: blocked.warningTarget}).catch(() => {});
@@ -564,6 +627,8 @@
     const previous = settings;
     settings = policy.normalizeSettings(value);
     if (value?.filterLevel === "essential" || value?.filterLevel === "enhanced") settings.filterLevel = value.filterLevel;
+    if (interactions && policyChanged(previous, settings)) interactions = undefined;
+    summaryRevision = revision;
     hostRules = settings.enabled ? policy.compileHostRules(settings) : undefined;
     ready = true;
     if (!settings.enabled || !settings.guardPasswordDestination) recipients = new WeakMap();
@@ -582,13 +647,21 @@
     return {type: globalThis.origin === "null" ? "getOpaqueSettings" : "getSettings", ...options};
   }
 
-  async function loadSettings() {
+  async function loadSettings(retry = true) {
     if (!hasLiveContext()) return;
     const before = revision;
+    let response;
     try {
-      const response = await chrome.runtime.sendMessage(settingsMessage({hadPasswordGuard: settings.enabled && settings.blockUnsafePasswords}));
+      response = await chrome.runtime.sendMessage(settingsMessage({hadPasswordGuard: settings.enabled && settings.blockUnsafePasswords}));
       if (response?.ok && revision === before && hasLiveContext()) applySettings(response.settings);
-    } catch { /* The tab or extension may be closing. */ }
+    } catch { /* The document or the extension context may have gone away. */ }
+    // Retry a transient first read only. A refusal or a rendering error
+    // after receiving a valid response must never start a second request.
+    if (!ready && retry && revision === before && (!response || response.error === "storageError")) {
+      setTimeout(() => {
+        if (!ready && revision === before) void loadSettings(false);
+      }, 150);
+    }
   }
 
   globalThis[installed] = true;
@@ -601,6 +674,8 @@
   function resumeDocument(event) {
     if (event.isTrusted && event.persisted) {
       revision++;
+      interactions = undefined;
+      latestActivation = undefined;
       void loadSettings();
     }
   }
@@ -614,7 +689,7 @@
   function attachDocumentGuards() {
     for (const type of activationEvents) window.addEventListener(type, guard, capture);
     window.addEventListener("focus", rememberRecipient, capture);
-    window.addEventListener("pointerdown", previewDomain, capture);
+    window.addEventListener("pointerdown", previewDomain, {...capture, passive: true});
     window.addEventListener("formdata", protectFormData, capture);
     window.addEventListener("formdata", protectFormData, {signal: lifetime.signal});
     document.addEventListener("netwarden:form-root", newShadowRoot, capture);
@@ -637,11 +712,13 @@
           !records.some(record => Array.from(record.removedNodes).includes(observedDocumentRoot))) return;
       observedDocumentRoot = document.documentElement;
       if (!hasLiveContext()) return;
+      interactions = undefined;
+      latestActivation = undefined;
       attachDocumentGuards();
       if (settings.enabled && settings.blockUnsafePasswords) {
         void chrome.runtime.sendMessage(settingsMessage({includeSettings: false})).catch(() => {});
       }
-      if (ready) cosmetic.apply(settings, sourceURL(), hostRules);
+      if (ready) cosmetic.apply(settings, sourceURL(), hostRules, true);
     });
     rootChanges.observe(document, {childList: true});
   }
@@ -649,6 +726,10 @@
     if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== "refreshDocumentSettings") return;
     const previous = settings;
     revision++;
+    if (!message.settings) {
+      void loadSettings();
+      return;
+    }
     applySettings(message.settings);
     if ((settings.enabled && (!previous.enabled || previous.mode !== settings.mode)) ||
         (settings.blockUnsafePasswords && settings.enabled) !== (previous.blockUnsafePasswords && previous.enabled)) {

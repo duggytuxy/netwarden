@@ -6,9 +6,11 @@ import "../../extension/policy.js";
 import "../../extension/list-parser.js";
 import "../../extension/list-sources.js";
 import { until } from "./chromium.mjs";
+import { withToolbar } from "./toolbar-reload.mjs";
 import { nativeReceipt } from "./warning-navigation.mjs";
 
 const neutral = "preset-control.test";
+const manual = "manual-diagnostic.test";
 
 export const categoryFixtures = Object.entries(NetwardenListSources.categories).map(([id, address]) => {
   const blocked = id + ".category.test";
@@ -95,7 +97,96 @@ export async function presetFixtures(directory) {
 }
 
 export function presetHosts(presets) {
-  return [neutral, ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.child, p.excepted].filter(Boolean))];
+  return [neutral, manual, ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.child, p.excepted].filter(Boolean))];
+}
+
+export async function testCategoryDiagnostics(browser, options, open, targets, extensionUrl, set, site, listRecords) {
+  const hosts = categoryFixtures.map(({blocked}) => blocked);
+  assert.equal(new Set(hosts).size, 18);
+  assert.deepEqual(await listRecords(), []);
+  await set({enabled: true, mode: "listed", blockResources: true, blockDeceptive: false, blocklist: [manual], allowlist: [], pausedSites: []});
+  const address = "https://destination.test/category-diagnostics";
+  const probe = await open(address);
+  const installed = [];
+  async function checkRequests(stage, filtered) {
+    const path = "/preset-probe/category-diagnostics/" + stage + "?token=fixture-only";
+    const urls = [...hosts, neutral].map(host => "https://" + host + path);
+    const results = await probe.evaluate(`Promise.all(${JSON.stringify(urls)}.map(url =>
+      fetch(url, {cache: "no-store"}).then(response => response.text()).catch(() => null)))`);
+    const expected = filtered ? [neutral] : [...hosts, neutral];
+    assert.deepEqual(results, [...hosts, neutral].map(host => expected.includes(host) ? "Preset probe" : null));
+    assert.deepEqual(site.hits.filter(hit => hit.path === path).map(hit => hit.host).sort(), expected.sort());
+  }
+  async function toggle(id, enable) {
+    const selector = "#category-" + id;
+    await until("category switch ready " + id, () => options.evaluate(
+      "!document.hidden && document.querySelector('" + selector + ":enabled')?.checked === " + !enable));
+    await options.click(selector);
+    await until("category switch saved " + id, () => options.evaluate(
+      "document.querySelector('" + selector + ":enabled')?.checked === " + enable));
+  }
+  try {
+    await until("category fixture document", () => probe.evaluate("document.readyState === 'complete' && document.title === 'Local inbox fixture'"));
+    await checkRequests("before", false);
+    try {
+      await options.call("Page.bringToFront");
+      for (const {id} of categoryFixtures) {
+        await toggle(id, true);
+        installed.push(id);
+      }
+      const ruleIds = await options.evaluate(`chrome.declarativeNetRequest.getDynamicRules().then(rules =>
+        Object.fromEntries(rules.filter(rule => rule.id >= 100).map(rule => [rule.condition.requestDomains[0], rule.id])))`);
+      assert.deepEqual(Object.keys(ruleIds).sort(), [...hosts].sort());
+      await probe.call("Page.bringToFront");
+      await checkRequests("filtered", true);
+      // Exercise a separate, real click cancellation without changing this document or its settings.
+      await probe.evaluate(`(() => {
+        const link = document.createElement("a");
+        link.id = "manual-probe";
+        link.textContent = "Manual rule";
+        link.href = "https://${manual}/preset-probe/manual?token=fixture-only";
+        document.body.append(link);
+      })()`);
+      await probe.click("#manual-probe");
+      // The toolbar reads a snapshot. Wait for 18 network observations and one canceled interaction.
+      await until("category requests and one interaction counted in this tab", () => options.evaluate(`(async () => {
+        const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+        return tab?.url === ${JSON.stringify(address)} && await chrome.action.getBadgeText({tabId: tab.id}) === "19";
+      })()`));
+      assert.ok(!site.hits.some(hit => hit.host === manual), "The manually blocked click must not reach the server");
+      await withToolbar(browser, options, targets, extensionUrl, probe, async panel => {
+        await until("category diagnostics ready", () => panel.evaluate("document.querySelector('#diagnose:enabled')?.checkVisibility()"));
+        await panel.click("#diagnose");
+        await until("category report visible", () => panel.evaluate("!document.querySelector('#report').hidden"));
+        const report = await panel.evaluate(`({
+          host: document.getElementById("report-host").textContent,
+          total: document.querySelector("#report-totals dd[data-metric=reasonFilterList]")?.textContent,
+          manualClick: document.querySelector("#report-interactions dd[data-metric=blocklist]")?.textContent,
+          manualNetwork: document.querySelector("#report-totals dd[data-metric=blocklist]")?.textContent,
+          rows: Array.from(document.querySelectorAll("#rules li"), row => row.textContent)
+        })`);
+        assert.equal(report.host, new URL(address).hostname);
+        assert.equal(Number(report.total), hosts.length);
+        assert.equal(report.manualClick, "1");
+        assert.equal(report.manualNetwork, undefined);
+        assert.equal(report.rows.length, hosts.length);
+        assert.doesNotMatch(JSON.stringify(report), /fixture-only|\.category\.test|manual-diagnostic|preset-probe/);
+        for (const {id, blocked} of categoryFixtures) {
+          const label = NetwardenListSources.catalog[id].name;
+          const rule = new RegExp("\\b" + ruleIds[blocked] + "\\b");
+          assert.ok(report.rows.some(row => row.includes(label) && rule.test(row)), "Missing rule and public label for " + id);
+        }
+      });
+    } finally {
+      await options.call("Page.bringToFront");
+      for (const id of installed.reverse()) await toggle(id, false);
+    }
+    assert.deepEqual(await listRecords(), []);
+    await checkRequests("removed", false);
+  } finally {
+    await probe.close();
+    await set({blocklist: []});
+  }
 }
 
 export async function testPresetFiltering(preset, site, open, options, selectValue, listRecords) {

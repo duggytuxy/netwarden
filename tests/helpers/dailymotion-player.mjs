@@ -14,6 +14,8 @@ export async function testDailymotionSkip(open, set) {
         '<button id="play">Play</button><button id="details" data-testid="ad-button">Learn more</button>' +
         '<button id="countdown" class="ad_button" data-testid="ad-button" disabled>Skip in 5</button>' +
         '<a href="#advertiser"><button id="link" ' + signature + '>Sponsor</button></a>' +
+        '<button id="info" popovertarget="details" ' + signature + '>Info</button>' +
+        '<button id="command" commandfor="details" command="--open" ' + signature + '>Open</button>' +
         '<form><button id="form" ' + signature + '>Submit</button></form></div></main>' +
         '<button id="outside" ' + signature + '>Unrelated</button>';
       window.clicked = [];
@@ -60,10 +62,20 @@ export async function testDailymotionSkip(open, set) {
     assert.deepEqual(await page.evaluate("window.clicked"), ["countdown"]);
     assert.ok(await page.evaluate("!video.paused && video.playbackRate === 1 && video.controls"));
 
+    await page.evaluate(`(() => {
+      history.replaceState(null, "", "/details");
+      const next = skip.cloneNode(true);
+      skip.replaceWith(next);
+      window.skip = next;
+    })()`);
+    await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    assert.deepEqual(await page.evaluate("window.clicked"), ["countdown"], "ignore a player retained on an unrelated route");
+    await page.evaluate("history.replaceState(null, '', '/player/x8lr5.html?video=x84sh87')");
+    await until("replacement skip control on the restored player route", () => page.evaluate("window.clicked.length === 2"));
     await set({cosmeticFiltering: false});
     await until("companion returns on opt-out", () => visible("companion"));
     await page.evaluate("skip.replaceWith(skip.cloneNode(true))");
     await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-    assert.deepEqual(await page.evaluate("window.clicked"), ["countdown"], "opt-out leaves the replacement control untouched");
+    assert.deepEqual(await page.evaluate("window.clicked"), ["countdown", "countdown"], "opt-out leaves the replacement control untouched");
   } finally { await page.close(); }
 }

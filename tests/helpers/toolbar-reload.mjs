@@ -3,6 +3,23 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { until } from "./chromium.mjs";
 
+export async function withToolbar(browser, driver, targets, extensionUrl, tab, check) {
+  await tab.call("Page.bringToFront");
+  const existing = new Set((await targets()).map(target => target.targetId));
+  await driver.evaluate("chrome.action.openPopup()");
+  const entry = await until("the new toolbar popup", async () => (await targets()).find(target =>
+    !existing.has(target.targetId) && target.url === extensionUrl + "/popup.html"));
+  const panel = await browser.page(entry.targetId);
+  try {
+    await check(panel);
+  } finally {
+    if ((await targets()).some(target => target.targetId === entry.targetId)) {
+      await panel.evaluate("window.close()");
+      await until("toolbar popup closed", async () => !(await targets()).some(target => target.targetId === entry.targetId));
+    }
+  }
+}
+
 export async function testToolbarReload(browser, driver, open, targets, extensionUrl, set, site) {
   const path = "/toolbar-reload";
   const secureUrl = "https://first-load.example" + path;
@@ -39,13 +56,7 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
   }
 
   async function toggle(tab, control, enabled, pausedSites = [], level, expectedHidden) {
-    await tab.call("Page.bringToFront");
-    const existing = new Set((await targets()).map(target => target.targetId));
-    await driver.evaluate("chrome.action.openPopup()");
-    const entry = await until("the new toolbar popup", async () => (await targets()).find(target =>
-      !existing.has(target.targetId) && target.url === extensionUrl + "/popup.html"));
-    const panel = await browser.page(entry.targetId);
-    try {
+    await withToolbar(browser, driver, targets, extensionUrl, tab, async panel => {
       await until("toolbar control ready " + control, () => panel.evaluate(
         "!!document.querySelector(" + JSON.stringify(control + ":enabled") + ")?.getClientRects().length"));
       await until("full-width toolbar popup without horizontal scrolling", () => panel.evaluate(
@@ -55,15 +66,16 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
         assert.equal(await panel.evaluate("document.querySelectorAll('.site-levels .button').length"), 4);
         await panel.click("#diagnose");
         await until("diagnostic in the active toolbar", () => panel.evaluate(
-          "!document.querySelector('#report').hidden && document.querySelectorAll('#report-totals dd').length >= 3"));
+          "!document.querySelector('#report').hidden && !!document.querySelector('#report-totals dd[data-metric=hiddenSlots]')"));
         assert.ok(await panel.evaluate("document.activeElement.id === 'report-title' && !document.querySelector('#back').matches(':focus')"));
         await panel.call("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8});
         await panel.call("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8});
         assert.ok(await panel.evaluate("document.querySelector('#back').matches(':focus-visible') && getComputedStyle(document.querySelector('#back')).outlineStyle !== 'none'"));
-        const stats = await panel.evaluate("Array.from(document.querySelectorAll('#report-totals dd'), e => e.textContent)");
-        assert.ok(Number(stats[1]) >= 1, "observed tracker");
-        assert.equal(Number(stats[2]), expectedHidden);
-        assert.ok(await panel.evaluate("document.querySelector('#rules li')?.textContent.includes('50')"));
+        const stats = await panel.evaluate(`Object.fromEntries(Array.from(document.querySelectorAll('#report-totals dd'),
+          e => [e.dataset.metric, Number(e.textContent)]))`);
+        assert.ok(stats.reasonTrackers >= 1, "observed tracker");
+        assert.equal(stats.hiddenSlots, expectedHidden);
+        assert.ok(await panel.evaluate("Array.from(document.querySelectorAll('#rules li')).some(row => row.textContent.includes('50'))"));
         await panel.click("#back");
         await until("level control restored", () => panel.evaluate("!document.querySelector('#controls').hidden && document.activeElement.id === 'diagnose'"));
       }
@@ -74,12 +86,7 @@ export async function testToolbarReload(browser, driver, open, targets, extensio
         return settings.enabled === enabled && JSON.stringify(settings.pausedSites) === JSON.stringify(pausedSites) &&
           (!level || JSON.stringify(settings.siteLevels || []) === JSON.stringify(wanted));
       });
-    } finally {
-      if ((await targets()).some(target => target.targetId === entry.targetId)) {
-        await panel.evaluate("window.close()");
-        await until("toolbar popup closed", async () => !(await targets()).some(target => target.targetId === entry.targetId));
-      }
-    }
+    });
   }
 
   try {

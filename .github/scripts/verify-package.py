@@ -11,7 +11,7 @@ from tempfile import TemporaryFile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from package import ROOT, archives, git, inventory, source_bytes, write_archive
+from package import ROOT, archives, firefox_archive, git, inventory, source_bytes, write_archive
 
 
 def verify_version(version, supported, expected_tag=None):
@@ -39,30 +39,52 @@ def verify_version(version, supported, expected_tag=None):
         raise SystemExit(f"Update the supported release in SECURITY.md to {version}.")
 
 
-def verify_manifest(manifest):
-    allowed = {"storage", "declarativeNetRequest", "webRequest", "alarms", "scripting"}
-    hosts = {"http://*/*", "https://*/*"}
-    if manifest["manifest_version"] != 3:
+def verify_manifest(manifest, *, firefox=False):
+    if manifest.get("manifest_version") != 3:
         raise SystemExit("Expected a Manifest V3 extension.")
-    for key in ("permissions", "optional_permissions"):
-        if not set(manifest.get(key, [])) <= allowed:
-            raise SystemExit(f"Review the new capabilities in {key}.")
-    for key in ("host_permissions", "optional_host_permissions"):
-        if not set(manifest.get(key, [])) <= hosts:
-            raise SystemExit(f"Review the new URL schemes in {key}.")
+    required = {
+        "permissions": {"storage", "declarativeNetRequest", "webRequest", "alarms", "scripting"},
+        "host_permissions": {"http://*/*", "https://*/*"},
+    }
+    for key, expected in required.items():
+        values = manifest.get(key)
+        if (not isinstance(values, list) or len(values) != len(expected)
+                or not all(isinstance(value, str) for value in values) or set(values) != expected):
+            raise SystemExit(f"Review changes to the required {key}.")
+    for key in ("optional_permissions", "optional_host_permissions"):
+        if manifest.get(key, []) != []:
+            raise SystemExit(f"Review the additional capabilities in {key}.")
+    for key in ("externally_connectable", "web_accessible_resources"):
+        if key in manifest:
+            raise SystemExit(f"Review external access through {key}.")
     if "chrome_settings_overrides" in manifest:
         raise SystemExit("Review the browser settings override.")
-    for script in manifest.get("content_scripts", []):
-        matches = script.get("matches", [])
-        if not matches or any(not isinstance(pattern, str) or not pattern.startswith(("https://", "http://"))
-                              for pattern in matches):
+    scripts = manifest.get("content_scripts")
+    if not isinstance(scripts, list) or not scripts:
+        raise SystemExit("Expected the packaged content script.")
+    for script in scripts:
+        if not isinstance(script, dict) or script.get("world", "ISOLATED") != "ISOLATED":
+            raise SystemExit("Keep declared content scripts in the isolated world.")
+        matches = script.get("matches")
+        if (not isinstance(matches, list) or not matches or
+                any(not isinstance(pattern, str) or not pattern.startswith(("https://", "http://")) for pattern in matches)):
             raise SystemExit("Review the URL patterns for the content script.")
+    if firefox:
+        gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
+        if gecko.get("id") != "netwarden@data-shield.eu":
+            raise SystemExit("Review the Firefox add-on identity.")
+        if gecko.get("data_collection_permissions") != {"required": ["none"], "optional": ["authenticationInfo"]}:
+            raise SystemExit("Review the Firefox data collection permissions.")
     allowed_csp = {
         "default-src": "'self'", "script-src": "'self'", "object-src": "'none'",
         "connect-src": "https:", "base-uri": "'none'", "frame-ancestors": "'none'",
         "form-action": "'none'",
     }
-    directives = [part.split() for part in manifest["content_security_policy"]["extension_pages"].split(";") if part.strip()]
+    policy = manifest.get("content_security_policy", {})
+    pages = policy.get("extension_pages") if isinstance(policy, dict) else None
+    if not isinstance(pages, str):
+        raise SystemExit("Expected an extension page content security policy.")
+    directives = [part.split() for part in pages.split(";") if part.strip()]
     if sorted(directives) != sorted([name, value] for name, value in allowed_csp.items()):
         raise SystemExit("Review the extension page content security policy.")
 
@@ -93,6 +115,7 @@ def verify_archive(path, files, entries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Check a proposed release tag against the manifest version.")
+    parser.add_argument("--firefox", action="store_true", help="Verify the Firefox ZIP for desktop and Android.")
     args = parser.parse_args()
     check_repository()
     revision = os.environ.get("GITHUB_SHA")
@@ -105,7 +128,7 @@ def main():
     if tag and subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/tags/" + tag]).returncode == 0:
         if git("rev-parse", "refs/tags/" + tag + "^{commit}") != git("rev-parse", "HEAD^{commit}"):
             raise SystemExit("The specified tag does not identify this checkout.")
-    entries = inventory(revision)
+    entries = inventory(revision, firefox=args.firefox)
     extension, artwork = archives(entries)
     source = extension["manifest.json"]
     manifest = json.loads(source_bytes(source, entries[source]))
@@ -117,6 +140,12 @@ def main():
     for ruleset in manifest.get("declarative_net_request", {}).get("rule_resources", []):
         if ruleset.get("path") not in extension:
             raise SystemExit("A declared ruleset is missing from the tracked extension files.")
+    if args.firefox:
+        firefox = firefox_archive(extension, entries, manifest)
+        verify_manifest(json.loads(firefox["manifest.json"]), firefox=True)
+        verify_archive(ROOT / "dist" / f"netwarden-{version}-firefox.zip", firefox, entries)
+        print(f"Verified the security policy and {len(firefox)} Firefox extension files.")
+        return
     verify_archive(ROOT / "dist" / f"netwarden-{version}.zip", extension, entries)
     verify_archive(ROOT / "dist" / "netwarden-watchcat-kit.zip", artwork, entries)
     print(f"Verified the security policy, {len(extension)} extension files and {len(artwork)} artwork files.")

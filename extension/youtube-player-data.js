@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  // Chromium also serializes this function to update documents already open when
+  // Both browsers serialize this function to update documents already open when
   // the user changes protection. Keep all page-world logic inside the function.
   function configurePlayer(active) {
     if (window !== window.top || location.protocol !== "https:" || location.port ||
@@ -212,6 +212,8 @@
     restore.push(() => { if (window.fetch === fetchPlayer) window.fetch = originalFetch; });
   }
 
-  if (typeof window === "undefined") globalThis.NetwardenConfigureYouTubePlayer = configurePlayer;
-  else configurePlayer();
+  // Firefox runs the background scripts in an extension page with a window.
+  if (typeof window === "undefined" || location.protocol === "moz-extension:") {
+    globalThis.NetwardenConfigureYouTubePlayer = configurePlayer;
+  } else configurePlayer();
 })();

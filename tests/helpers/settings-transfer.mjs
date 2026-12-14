@@ -3,11 +3,44 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { until } from "./chromium.mjs";
 
+async function checkTransferLifetime(options) {
+  // Freeze only this disposable options page's clock. Chromium owns the real transactions.
+  const result = await options.evaluate(`(async () => {
+    const {stageTransfer, takeTransfer, clearTransfer} = NetwardenImportStore;
+    const original = Date.now, now = original(), hour = 3600000;
+    const stage = async created => {
+      const token = crypto.randomUUID();
+      Date.now = () => created;
+      await stageTransfer(token, "fixture");
+      return token;
+    };
+    try {
+      const valid = await stage(now - hour + 1);
+      const expired = await stage(now - hour);
+      const future = await stage(now + 1);
+      const malformed = await stage(undefined);
+      const abandoned = await stage(now - hour);
+      const recent = await stage(now);
+      Date.now = () => now;
+      const reads = await Promise.all([takeTransfer(valid), takeTransfer(valid)]);
+      const denied = await Promise.all([expired, future, malformed].map(takeTransfer));
+      await clearTransfer();
+      const retained = await takeTransfer(recent);
+      Date.now = () => now - hour;
+      const removed = await Promise.all([expired, abandoned].map(takeTransfer));
+      return {accepted: reads.filter(value => value === "fixture").length,
+        denied: denied.every(value => value === undefined), retained, removed: removed.every(value => value === undefined)};
+    } finally { Date.now = original; }
+  })()`);
+  assert.deepEqual(result, {accepted: 1, denied: true, retained: "fixture", removed: true});
+}
+
 export async function testSettingsTransfer(browser, options, set, directory, subscription) {
   const message = payload => options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(payload) + ")");
   const original = (await message({type: "getSettings"})).settings;
   const name = "portable-test.txt";
   await options.call("Page.bringToFront");
+  await checkTransferLifetime(options);
   await browser.send("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: directory});
   try {
     await set({language: "it", theme: "dark", pausedSites: ["pause.example"], allowlist: ["trusted.example"], blocklist: ["custom.example"],

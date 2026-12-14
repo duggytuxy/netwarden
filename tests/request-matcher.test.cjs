@@ -6,8 +6,12 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function setup(preferences = {}, firefox = false) {
-  const ctx = vm.createContext({URL, NetwardenFirefox: firefox});
+function setup(preferences = {}, firefox = false, mapType) {
+  const timers = new Map();
+  const ctx = vm.createContext({URL, NetwardenFirefox: firefox,
+    ...(mapType && {Map: mapType}),
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); }});
   for (const file of ["threats.js", "policy.js", "protection-rules.js", "import-rules.js", "request-matcher.js"]) {
     vm.runInContext(readFileSync(path.join(__dirname, "../extension", file), "utf8"), ctx, {filename: file});
   }
@@ -33,10 +37,85 @@ function setup(preferences = {}, firefox = false) {
   const read = async () => { reads++; return feedRules; };
   const request = (url, patch = {}) => ({url, error: "net::ERR_BLOCKED_BY_CLIENT", tabId: 7, type: "image", method: "GET",
     initiator: "https://source.test", ...patch});
-  const match = (url, patch, reader = read) => ctx.NetwardenRequestMatcher.match(request(url, patch), state, reader);
-  return {state, match, protection: ctx.NetwardenProtectionRules, reads: () => reads, replace: rules => { state.catalog = {entries: [1], version: state.catalog.version + 1}; feedRules = rules; },
+  const match = (url, patch, reader = read, matches) => ctx.NetwardenRequestMatcher.match(request(url, patch), state, reader, matches);
+  return {state, match, timers, matcher: ctx.NetwardenRequestMatcher, read, protection: ctx.NetwardenProtectionRules,
+    reads: () => reads, replace: rules => { state.catalog = {entries: [1], version: state.catalog.version + 1}; feedRules = rules; },
     first: a, second: b, third: c};
 }
+
+test("Firefox shares short bursts of previews and releases only the idle index", async () => {
+  for (const firefox of [true, false]) {
+    const {matcher, timers, read, reads, state} = setup({}, firefox);
+    const lookup = () => matcher.navigationEvidence(new URL("https://cdn.feed.test/"), state.catalog, read);
+    const first = await lookup();
+    assert.equal(first.length, 2);
+    const expired = [...timers.keys()][0];
+    assert.deepEqual(await lookup(), first);
+    assert.equal(reads(), 1);
+    assert.equal(timers.size, firefox ? 1 : 0);
+    if (!firefox) continue;
+    assert.equal([...timers.values()][0], 10000);
+    expired();
+    assert.deepEqual(await lookup(), first);
+    assert.equal(reads(), 1);
+    const release = [...timers.keys()][0];
+    release();
+    assert.equal(timers.size, 0);
+    assert.deepEqual(await lookup(), first);
+    assert.equal(reads(), 2);
+    const stale = [...timers.keys()][0];
+    state.catalog.version++;
+    await lookup();
+    stale();
+    await lookup();
+    assert.equal(reads(), 3);
+    matcher.clear();
+    assert.equal(timers.size, 0);
+    await lookup();
+    assert.equal(reads(), 4);
+  }
+});
+
+test("Firefox indexes chunks without mapping every name and keeps the most specific evidence per rule", async () => {
+  const keys = [];
+  class ObservedMap extends Map {
+    set(key, value) {
+      if (typeof key === "string") keys.push(key);
+      return super.set(key, value);
+    }
+  }
+  const {first, matcher, replace, timers, read, reads, state, match} = setup({}, true, ObservedMap);
+  const [base, exact] = first;
+  const rule = (id, names, excluded = [], methods = ["get"]) => ({...base, id, condition: {
+    ...base.condition, requestDomains: names, excludedRequestDomains: excluded, requestMethods: methods
+  }});
+  const names = Array.from({length: 4094}, (_, i) => "unused-" + i + ".test");
+  names.push("feed.test", "cdn.feed.test");
+  const url = new URL("https://" + "nested.".repeat(15) + "cdn.feed.test/Exact?x=Yes");
+  replace([
+    rule(120, names, ["safe.cdn.feed.test"]), rule(121, ["feed.test"]),
+    rule(122, ["cdn.feed.test"], [], ["post"]), rule(123, ["feed.test"], ["cdn.feed.test"]),
+    {...exact, id: 124, condition: {...exact.condition, urlFilter: "|" + url.href + "|"}}
+  ]);
+  keys.length = 0;
+  const lookup = async target => structuredClone(await matcher.navigationEvidence(target, state.catalog, read));
+  const expected = [{ruleId: 120, domain: "cdn.feed.test"}, {ruleId: 121, domain: "feed.test"}, {ruleId: 124, exact: true}];
+  assert.deepEqual(await lookup(url), expected);
+  // Two sources can upgrade a single candidate to an array under the same key.
+  assert.deepEqual(new Set(keys), new Set(["cdn.feed.test", "feed.test", url.href]));
+  assert.ok(keys.length <= 5);
+  assert.deepEqual(await lookup(new URL("https://safe.cdn.feed.test/")), [expected[1]]);
+  assert.deepEqual(await lookup(new URL(url.href.replace("Exact", "exact"))), expected.slice(0, 2));
+  assert.equal(await match(url.href, {method: "POST"}), 122);
+  assert.equal(reads(), 1);
+  const [expire] = timers.keys();
+  expire();
+  assert.deepEqual(await lookup(url), expected);
+  assert.equal(reads(), 2);
+  replace([rule(125, ["other.test"])]);
+  assert.deepEqual(await lookup(url), []);
+  assert.equal(reads(), 3);
+});
 
 test("error matching honors native core allow priority and does not load feeds for conclusive decisions", async () => {
   const {match, reads, state} = setup();
@@ -410,6 +489,76 @@ test("feed evidence enforces per-source exclusions, exact URLs, method and curre
   assert.equal(await match("https://cdn.feed.test/"), null);
   assert.equal(await match("https://cdn.feed.test/", {method: "POST"}), first[0].id);
   assert.equal(reads(), 2);
+});
+
+test("overlapping list rules preserve the primary decision, source exceptions and exact URL scope", async () => {
+  const {match, first, second, replace, state, reads} = setup();
+  const [domain, exact] = first;
+  const url = "https://cdn.feed.test/Exact?x=Yes";
+  const literal = {...exact, condition: {...exact.condition, urlFilter: "|" + url + "|"}};
+  const post = {...domain, id: 120, condition: {...domain.condition, requestMethods: ["post"]}};
+  replace([domain, ...second, post, literal, {...literal, id: 121}]);
+  const check = async (target, patch, expected, other) => {
+    const matches = [];
+    assert.equal(await match(target, patch, undefined, matches), expected);
+    assert.equal(await match(target, patch), expected);
+    assert.deepEqual(matches, other);
+  };
+  await check(url, {}, domain.id, [second[0].id, exact.id, 121]);
+  await check(url + "#part", {method: "POST"}, domain.id, [second[0].id, 120, exact.id, 121]);
+  await check(url + "#part", {type: "main_frame"}, domain.id, [second[0].id]);
+  await check(url.toLowerCase(), {}, domain.id, [second[0].id]);
+  await check("https://other.feed.test/", {}, domain.id, []);
+  await check("https://safe.feed.test/", {}, null, []);
+  state.settings.blockResources = false;
+  await check(url, {}, null, []);
+  await check(url, {type: "main_frame"}, domain.id, [second[0].id, exact.id, 121]);
+  assert.equal(reads(), 1);
+  replace([literal, {...literal, id: 121}]);
+  await check(url, {type: "main_frame"}, exact.id, [121]);
+});
+
+test("the overlap sample counts distinct rule IDs and stops after the overflow indicator", async () => {
+  const {match, first, replace} = setup();
+  const rules = Array.from({length: 15}, (_, i) => ({...first[0], id: 120 + i,
+    condition: {...first[0].condition, requestDomains: i < 3 ? ["cdn.feed.test", "feed.test"] : ["feed.test"]}}));
+  replace(rules);
+  const matches = [];
+  assert.equal(await match("https://cdn.feed.test/", {}, undefined, matches), 120);
+  assert.deepEqual(matches, [121, 122, 123, 124, 125, 126, 127, 128, 129]);
+});
+
+test("native matches use only a ready index with the same version and no grouped path evidence", async () => {
+  const {match, replace, first, state} = setup();
+  const [domain, exact] = first;
+  const grouped = "https://ads.doubleclick.net/pixel";
+  const route = "https://ads.example/Ad/";
+  const rules = [{...domain, condition: {...domain.condition,
+    requestDomains: ["doubleclick.net", "safe.example", "ads.example"]}},
+    {...exact, condition: {...exact.condition, urlFilter: "|" + grouped + "|"}},
+    {...exact, id: 121, condition: {...exact.condition, urlFilter: "|" + route + "|"}}];
+  replace(rules);
+  const check = async (url, expected, other, patch = {}) => {
+    const matches = [];
+    assert.equal(await match(url, patch, () => assert.fail("Unexpected feed read"), matches), expected);
+    assert.deepEqual(matches, other);
+  };
+  await check(grouped, 50, []);
+  const pending = Promise.withResolvers();
+  const building = match("https://unrelated.test/", {}, () => pending.promise);
+  await check(grouped, 50, []);
+  pending.resolve(rules);
+  await building;
+  await check(grouped, 50, [domain.id]);
+  await check(route, 71, [domain.id, 121]);
+  await check("https://safe.doubleclick.net/pixel", null, []);
+  await check("https://deny.safe.example/", 3, []);
+  await check(grouped, 50, [domain.id], {initiator: "https://reader.test."});
+  state.rules = [{id: 5, priority: 10, action: {type: "allow"},
+    condition: {initiatorDomains: ["reader.test"], resourceTypes: ["image"]}}, ...state.rules];
+  await check(grouped, null, [], {initiator: "https://reader.test."});
+  replace([]);
+  await check(grouped, 50, []);
 });
 
 test("a dotted initiator preserves independent evidence and defers ambiguous exceptions", async () => {

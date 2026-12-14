@@ -27,7 +27,7 @@ import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
 import { registerPackage } from "./helpers/packed-profile.mjs";
-import { categoryFixtures, presetFixtures, presetHosts, testPresetFiltering } from "./helpers/preset-filtering.mjs";
+import { categoryFixtures, presetFixtures, presetHosts, testPresetFiltering, testCategoryDiagnostics } from "./helpers/preset-filtering.mjs";
 
 const extension = fileURLToPath(new URL("../extension", import.meta.url));
 const packed = process.env.NETWARDEN_CRX;
@@ -829,7 +829,12 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await options.click("#import-list");
         await until("custom direct HTTPS import", async () =>
           (await listRecords()).some(entry => entry.urls === 1 && entry.name === name));
-        await options.click('#imported-lists button[aria-label*="destination.test/custom.txt"]');
+        await until("private subscription label", () => options.evaluate(`
+          document.querySelector('#imported-lists button[aria-label*="destination.test"]') &&
+          !document.querySelector('#imported-lists').textContent.includes('custom.txt') &&
+          !document.querySelector('#imported-lists [aria-label*="custom.txt"]') &&
+          !document.querySelector('#list-url').value`));
+        await options.click('#imported-lists button[aria-label*="destination.test"]');
         await until("custom import removed", async () => !(await listRecords()).some(entry => entry.name === name));
       } finally {
         if ((await listRecords()).some(entry => entry.name === name)) {
@@ -1136,6 +1141,78 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       }
     });
 
+    await t.test("rapid video changes keep network filtering, inline placements and the current player independent", async () => {
+      await set({enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [], blocklist: []});
+      const tab = await open("https://" + videoHost + "/watch/local-0");
+      try {
+        await tab.call("Page.bringToFront");
+        const ready = index => until("loaded video " + index, () => tab.evaluate(
+          "location.pathname === '/watch/local-" + index + "' && document.readyState === 'complete'"));
+        await ready(0);
+        const outcomes = [];
+        for (let i = 1; i <= 8; i++) {
+          const start = performance.now();
+          await tab.evaluate(`(() => {
+            const link = document.createElement('a');
+            link.id = 'next-program';
+            link.href = '/watch/local-${i}';
+            link.textContent = 'Next video';
+            if (${i} > 4) link.onclick = event => {
+              event.preventDefault();
+              history.pushState({}, '', link.href);
+              if (${i} === 6) {
+                const siteSheet = new CSSStyleSheet();
+                siteSheet.replaceSync('#account { padding-left: 13px; }');
+                document.adoptedStyleSheets = [siteSheet];
+              }
+              if (${i} === 7) {
+                document.open();
+                document.write('<!doctype html><title>Replacement</title><body>Replacement</body>');
+                document.close();
+              }
+            };
+            document.body.prepend(link);
+          })()`);
+          await tab.click("#next-program");
+          await ready(i);
+          const denied = "/_xa/ads_batch?rapid=" + i;
+          const allowed = "/_xa/tabinfo?rapid=" + i;
+          await tab.evaluate(`(() => {
+            document.body.innerHTML = '<header class="site-header"><div id="adblock_tooltip">' +
+              '<div class="warning_block"><div id="adblock_detected_message"><div class="detected-message-header">Notice</div>' +
+              '<a href="/offer?type=AdBlock">Offer</a><a href="/support/tickets/new">Support</a></div>' +
+              '<div id="adblock_close_button">Close</div></div></div><button id="account">Settings</button></header>' +
+              '<video id="program" muted loop controls src="/media/blank.webm"></video>' +
+              '<div id="sponsor"><ins data-spot-id="a" data-site-id="b">Ad</ins></div>' +
+              '<aside id="rail"><qrzvta><div><style>.rail170000000000${i}{height:90px}</style>' +
+              '<div id="creative" class="rail170000000000${i}">Ad</div></div></qrzvta></aside>';
+          })()`);
+          if (i === 6) {
+            await until("route recovery before any playback event", () => tab.evaluate(
+              "!document.querySelector('#adblock_tooltip').getClientRects().length && !document.querySelector('ins').getClientRects().length"));
+          }
+          const results = await tab.evaluate(`(async () => {
+            await document.getElementById('program').play();
+            return Promise.all(['${denied}', '${allowed}'].map(path => fetch(path).then(r => r.ok, () => false)));
+          })()`);
+          assert.deepEqual(results, [false, true], "network decisions for video " + i);
+          assert.ok(!site.hits.some(hit => hit.host === videoHost && hit.path === denied));
+          assert.ok(site.hits.some(hit => hit.host === videoHost && hit.path === allowed));
+          await until("decoded video " + i, () => tab.evaluate("document.getElementById('program').currentTime > 0"));
+          await new Promise(resolve => setTimeout(resolve, Math.max(0, 960 - (performance.now() - start))));
+          const state = await tab.evaluate(`(() => {
+            const visible = selector => document.querySelector(selector).getBoundingClientRect().height > 0;
+            return ['#program', '#account', 'ins', '#creative', '#adblock_tooltip'].map(visible);
+          })()`);
+          outcomes.push(state);
+          if (i === 6) assert.ok(await tab.evaluate("getComputedStyle(document.getElementById('account')).paddingLeft === '13px'"));
+        }
+        assert.deepEqual(outcomes, Array.from({length: 8}, () => [true, true, false, false, false]));
+      } finally {
+        await tab.close();
+      }
+    });
+
     await t.test("first-party pre-roll and batch requests are blocked while a video plays", async () => {
       const host = localizedVideoHost;
       await set({ enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true, allowlist: [] });
@@ -1407,6 +1484,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await testPresetFiltering(preset, site, open, options, selectValue, listRecords);
       });
     }
+
+    await t.test("the real toolbar attributes one blocked request to each of the 18 category sources", () =>
+      testCategoryDiagnostics(browser, options, open, targets, extensionUrl, set, site, listRecords));
 
     const presetIds = ["hagezi", "adguard", "threats", "oisd", "stevenblack"];
     await t.test("all five HTTPS presets import through the options page and survive reopening", async () => {

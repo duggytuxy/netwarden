@@ -2,6 +2,8 @@
 
 globalThis.NetwardenImportRules = (() => {
   const chunkSize = 4096;
+  const firstId = 100;
+  const maxRules = 5000;
   const methods = Object.freeze(["connect", "delete", "get", "head", "options", "patch", "post", "put", "other"]);
   const domainKeys = new Set(["resourceTypes", "requestDomains", "excludedRequestDomains", "requestMethods"]);
 
@@ -23,17 +25,35 @@ globalThis.NetwardenImportRules = (() => {
   function compile(parsed, occupied, limit) {
     const exceptions = new Set(parsed.exceptions);
     function excepted(host) {
-      for (const suffix of suffixes(host)) if (exceptions.has(suffix)) return true;
-      return false;
+      while (true) {
+        if (exceptions.has(host)) return true;
+        const dot = host.indexOf(".");
+        if (dot === -1) return false;
+        host = host.slice(dot + 1);
+      }
     }
     const chunks = [];
     const positions = exceptions.size ? new Map() : null;
+    // A small exception list can reference only a few of the blocked hosts.
+    // Limit the prospective suffix index before allocating it. Otherwise
+    // keep the dense path for exception-heavy feeds.
+    let budget = parsed.domains.length / 2;
+    for (const host of exceptions) {
+      budget -= host.length;
+      if (budget < 0) break;
+    }
+    const sparse = positions && budget >= 0;
+    if (sparse) {
+      for (const host of exceptions) {
+        for (const suffix of suffixes(host)) positions.set(suffix, undefined);
+      }
+    }
     let count = 0;
     for (const host of parsed.domains) {
       if (exceptions.size && excepted(host)) continue;
       const index = Math.floor(count++ / chunkSize);
       if (!chunks[index]) chunks.push({ domains: [], exclusions: new Set() });
-      positions?.set(host, index);
+      if (positions && (!sparse || positions.has(host))) positions.set(host, index);
       chunks[index].domains.push(host);
     }
     // A feed's exceptions belong only to chunks with a matching blocked ancestor.
@@ -49,7 +69,7 @@ globalThis.NetwardenImportRules = (() => {
       }
     }
     const rules = [];
-    let id = 100;
+    let id = firstId;
     function add(condition) {
       if (rules.length >= limit) throw new Error("ruleLimit");
       while (occupied.has(id)) id++;
@@ -81,5 +101,5 @@ globalThis.NetwardenImportRules = (() => {
     return {name, blocked, exceptions: exclusions.size, urls, skipped};
   }
 
-  return Object.freeze({ compile, coversDomain, methods, summary });
+  return Object.freeze({ compile, coversDomain, methods, summary, chunkSize, firstId, maxRules });
 })();

@@ -375,6 +375,49 @@ async function testDismissibleNotices(page, set, host) {
 }
 
 async function testDetectionNotice(page, set) {
+  // The HTML parser repairs the nested support link. Rotating link classes
+  // and a later header replacement must not affect the control or the player.
+  const alert = '<header class="site-header"><div id="adblock_tooltip" class="clearfix">' +
+    '<div class="warning_block"><div id="adblock_detected_message">' +
+    '<div class="detected-message-header">Ad blocker detected</div>' +
+    '<a class="random" href="https://offers.example.test/premium_signup?type=AdBlock">Offer ' +
+    '<a href="https://support.example.test/support/tickets/new" target="_blank"><u>Support</u></a></a></div>' +
+    '<div id="adblock_close_button"><i class="icon-thin-x">Close</i></div></div></div>' +
+    '<button id="account">Account</button></header><video id="program" controls></video>';
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(alert));
+  const layout = () => page.evaluate(`(() => {
+    const height = selector => document.querySelector(selector).getBoundingClientRect().height > 0;
+    return ['#adblock_tooltip', '#adblock_detected_message', '#adblock_close_button',
+      '#account', '#program'].map(height);
+  })()`);
+  const filtered = [false, false, false, true, true];
+  assert.deepEqual(await layout(), filtered);
+  await page.evaluate(`(() => {
+    const old = document.querySelector('#adblock_tooltip');
+    const replacement = old.cloneNode(true);
+    replacement.querySelector('a').className = 'rotated';
+    replacement.querySelector('.warning_block').prepend(document.createElement('template'));
+    replacement.querySelector('.warning_block').append(document.createElement('script'));
+    for (const node of [replacement, replacement.firstElementChild]) {
+      node.style.cssText = 'display:block !important; height:48px !important; visibility:visible !important';
+    }
+    replacement.onclick = () => { document.body.dataset.noticeClicked = 'true'; };
+    old.replaceWith(replacement);
+  })()`);
+  assert.deepEqual(await layout(), filtered);
+  for (const marker of ['data-consent', 'data-paywall', 'aria-live']) {
+    await page.evaluate(`document.querySelector('.warning_block').setAttribute('${marker}', 'polite')`);
+    assert.ok((await layout()).every(Boolean));
+    await page.evaluate(`document.querySelector('.warning_block').removeAttribute('${marker}')`);
+  }
+  await page.evaluate("document.querySelector('.warning_block').append(document.createElement('button'))");
+  assert.ok((await layout()).every(Boolean));
+  await page.evaluate("document.querySelector('.warning_block > button').remove()");
+  await set({cosmeticFiltering: false});
+  await until("restored video header", async () => (await layout()).every(Boolean));
+  await set({cosmeticFiltering: true});
+  await until("reapplied video header rule", async () => !(await layout())[1]);
+  assert.equal(await page.evaluate("document.body.dataset.noticeClicked"), undefined);
   await page.evaluate("document.body.innerHTML = " + JSON.stringify(notice));
   const visible = id => page.evaluate("!!document.getElementById(" + JSON.stringify(id) + ").getClientRects().length");
   assert.equal(await visible("notice"), false);

@@ -109,15 +109,15 @@
 
     for (const line of rules(text, tally)) {
       if (line === null) { yield; continue; }
-      if (disabled.has(line)) continue;
-      if (/\$badfilter$/i.test(line) && disabled.has(line.slice(0, -"$badfilter".length))) continue;
+      if (disabled.size && (disabled.has(line) ||
+          (/\$badfilter$/i.test(line) && disabled.has(line.slice(0, -"$badfilter".length))))) continue;
       if (/^https?:\/\//i.test(line)) {
         const url = exactURL(line);
         if (url) add(urls, url);
         else tally.skipped++;
         continue;
       }
-      const adblock = wholeHost.exec(line);
+      const adblock = (line[0] === "|" || line[0] === "@") && wholeHost.exec(line);
       if (adblock) {
         const host = importableHost(adblock[2]);
         if (host) add(adblock[1] ? exceptions : domains, host);
@@ -126,6 +126,15 @@
       }
       // Only domain and hosts formats permit a trailing comment. Keep cosmetic markers
       // intact so that malformed or unsupported selectors cannot become a host rule.
+      // Avoid allocating an array of fields for each bare hostname.
+      if (!/[ \t]/.test(line)) {
+        if (++tokens > 2_000_000) throw new RangeError("Filter list exceeds the hostname token budget");
+        if (tokens % 2048 === 0) yield;
+        const host = importableHost(line);
+        if (host) add(domains, host);
+        else tally.skipped++;
+        continue;
+      }
       const comment = line.search(/[ \t]#(?![#@%$?])/);
       const row = comment < 0 ? line : line.slice(0, comment).trimEnd();
       const fields = row.split(/[ \t]+/);
