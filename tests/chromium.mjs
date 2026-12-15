@@ -422,9 +422,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await page.click("#source");
       await until("ordinary external article opens", () => page.evaluate("location.href === " + JSON.stringify(other + "/article")));
       assert.equal(count("/article"), 1);
-      await set({ blocklist: ["destination.test"] });
+      await set({ blocklist: ["destination.test"], cosmeticFiltering: true });
       try {
-        await goInbox();
+        await goProtectedInbox();
         await page.click("#source");
         await until("blocklisted article shows a notice", () => page.evaluate("!!" + notice("blocked")));
         assert.equal(await page.evaluate("location.href"), inbox);
@@ -549,19 +549,19 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("allowlist, explicit deny precedence and all-links mode", async () => {
-      await set({ allowlist: ["destination.test"] });
-      await goInbox();
+      await set({ allowlist: ["destination.test"], cosmeticFiltering: true });
+      await goProtectedInbox();
       await page.click("#nested button");
       await until("allowlisted destination", () => count("/nested") === 2);
       await set({ blocklist: ["destination.test"], mode: "listed" });
-      await goInbox();
+      await goProtectedInbox();
       await page.click("#nested button");
       await until("explicit deny notice", () => page.evaluate("!!" + notice("blocked")));
       assert.equal(count("/nested"), 2);
       await page.click("#local");
       await until("local navigation in listed mode", () => page.evaluate("location.pathname === '/local'"));
       await set({ mode: "all" });
-      await goInbox();
+      await goProtectedInbox();
       await page.click("#local");
       await until("blocked same-origin link", () => page.evaluate("!!" + notice("blocked")));
       assert.equal(await page.evaluate("location.href"), inbox);
