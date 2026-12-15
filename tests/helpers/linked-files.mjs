@@ -22,15 +22,21 @@ export async function testLinkedFiles(options) {
     if (!entry) return [];
     return (await NetwardenImportStore.read(entry.summary.name)).flatMap(r => r.condition.requestDomains || []);
   })()`);
+  // The background commits a source before the options page finishes updating its fieldset.
+  async function clickEditor(selector) {
+    await until(selector + " enabled", () => options.evaluate(
+      "!!document.querySelector(" + JSON.stringify(selector + ":enabled") + ")"));
+    await options.click(selector);
+  }
   await options.call("Page.bringToFront");
   try {
     await write("before.example\n");
     await choose();
     await options.evaluate(`const control = document.getElementById("list-source");
       control.value = "file"; control.dispatchEvent(new Event("change")); true`);
-    await options.click("#choose-file");
+    await clickEditor("#choose-file");
     await until("linked file selection", () => options.evaluate("document.getElementById('file-name').textContent === 'hourly-linked.txt'"));
-    await options.click("#import-list");
+    await clickEditor("#import-list");
     await until("persistent file subscription", async () => (await info())?.type === "file");
     assert.deepEqual(await blockedHosts(), ["before.example"]);
     await write("updated.example\n");
@@ -60,6 +66,8 @@ export async function testLinkedFiles(options) {
     await choose();
     await options.click("#imported-lists .list-actions button:nth-child(2)");
     await until("local file reconnected", async () => (await info())?.status === "current");
+    await until("reconnect action cleared", () => options.evaluate(
+      "!document.querySelector('#imported-lists .list-actions button:nth-child(2)')"));
 
     await options.evaluate(`globalThis.showOpenFilePicker = async () => {
       const directory = await (await navigator.storage.getDirectory()).getDirectoryHandle("another-folder", {create:true});
@@ -68,9 +76,9 @@ export async function testLinkedFiles(options) {
       await writer.write("second.example"); await writer.close();
       return [handle];
     }; true`);
-    await options.click("#choose-file");
+    await clickEditor("#choose-file");
     await until("second file selected", () => options.evaluate("document.getElementById('file-name').textContent === 'hourly-linked.txt'"));
-    await options.click("#import-list");
+    await clickEditor("#import-list");
     await until("collision dialog", () => options.evaluate("document.getElementById('file-collision').open"));
     await options.click('#file-collision button[value="keep"]');
     const labels = async () => (await message({type:"getLists"})).lists.map(row => row.name);
@@ -78,7 +86,7 @@ export async function testLinkedFiles(options) {
     assert.deepEqual(await blockedHosts(), ["updated.example"]);
     const second = async () => (await message({type:"getLists"})).refresh[name + " (2)"];
     const original = (await second()).id;
-    await options.click("#import-list");
+    await clickEditor("#import-list");
     await until("same linked file updates its numbered entry", async () => (await second()).id !== original);
     assert.deepEqual(await labels(), [name, name + " (2)"]);
     // Removing the original keeps the distinct source and its rules installed.

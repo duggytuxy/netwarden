@@ -154,7 +154,10 @@ async function mountMedia(ad) {
   media.addEventListener("seeking", () => window.seekEvents.push(media.currentTime));
   document.getElementById("play").onclick = () => media.play();
   media.src = URL.createObjectURL(await (await fetch("/media/chapters.webm")).blob());
+}
 
+function mountTracks(captions) {
+  const media = document.getElementById("media");
   function addTrack(kind, entries) {
     // Vimeo's player creates hidden chapter tracks and cues directly in JavaScript.
     if (kind === "chapters" && location.hostname === "player.vimeo.com") {
@@ -173,7 +176,7 @@ async function mountMedia(ad) {
     track.track.mode = "hidden";
   }
 
-  addTrack("subtitles", [[0, 12, "Sponsored by Example"]]);
+  addTrack("subtitles", captions);
   addTrack("chapters", [[0, 4, "How sponsorship works"], [4, 12, "Sponsored by Example"],
     [12, 16, "Interview"], [16, 20, "Sponsor"], [24, 40, "Closing credits"]]);
 }
@@ -182,6 +185,15 @@ async function playFixture(page, ad, skip) {
   await until("local video fixture", () => page.evaluate("document.title === 'Local inbox fixture'"));
   await page.call("Page.bringToFront");
   await page.evaluate("(" + mountMedia + ")(" + JSON.stringify(ad) + ")");
+  // Finish selecting the media resource before attaching the two tracks.
+  await until("visible player with metadata", () => page.evaluate(
+    "document.visibilityState === 'visible' && media.readyState >= media.HAVE_METADATA && media.duration === 40"));
+  // Stagger caption boundaries across the 4 s chapter transition. Chromium can
+  // report the opening cue on the boundary until the next timed text update.
+  // Keep the continuous 12 s caption on the disabled and live controls.
+  const captions = skip ? [[0, 3, "Sponsored by Example"], [3, 5, "Sponsored by Example"],
+    [5, 7, "Sponsored by Example"], [7, 12, "Sponsored by Example"]] : [[0, 12, "Sponsored by Example"]];
+  await page.evaluate("(" + mountTracks + ")(" + JSON.stringify(captions) + ")");
   await until("seekable media and loaded WebVTT tracks", () => page.evaluate(
     "media.seekable.length > 0 && media.seekable.end(0) === 40 && media.textTracks.length === 2" +
     " && [...media.textTracks].every(t => t.cues?.length)"));
@@ -189,6 +201,14 @@ async function playFixture(page, ad, skip) {
     // The extension installs its media listener and ad styles together after settings arrive.
     await until("streaming protection applied", () => page.evaluate("!document.getElementById('ad').getClientRects().length"));
   }
+  // Observe the browser's real cues for diagnostics. Never synthesize a cue or a seek.
+  await page.evaluate(`(() => {
+    const track = [...media.textTracks].find(t => t.kind === "chapters");
+    window.chapterChanges = [];
+    track.addEventListener("cuechange", () => {
+      if (window.chapterChanges.length < 8) window.chapterChanges.push([media.currentTime, track.activeCues?.[0]?.startTime]);
+    });
+  })()`);
   await page.click("#play");
   await until("ordinary video and captions advance", () => page.evaluate(
     "media.currentTime > 0.15 && media.videoWidth > 0 && [...media.textTracks].every(t => t.activeCues?.length === 1)"));
@@ -203,6 +223,7 @@ async function playFixture(page, ad, skip) {
       const state = await page.evaluate(`({
         host: location.hostname, paused: media.paused, seeking: media.seeking, time: media.currentTime,
         ready: media.readyState, seeks: window.seekEvents.slice(-6),
+        visibility: document.visibilityState, changes: window.chapterChanges,
         chapter: [...media.textTracks].find(t => t.kind === "chapters")?.activeCues?.[0]?.startTime
       })`);
       throw new Error(error.message + " " + JSON.stringify(state), {cause: error});
