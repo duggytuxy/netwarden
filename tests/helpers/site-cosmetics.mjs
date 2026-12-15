@@ -275,7 +275,145 @@ async function testProviderSlots(page, set) {
   }
 }
 
-async function testEnhancedSlots(page) {
+function visibleIds(page, ids) {
+  return page.evaluate(JSON.stringify(ids) +
+    ".filter(id => document.getElementById(id).getBoundingClientRect().height > 0)");
+}
+
+export async function testIPLookup(open) {
+  const page = await open("https://whatsmyip.com/");
+  try {
+    await until("local IP lookup", () => page.evaluate("document.title === 'Local inbox fixture'"));
+    const apply = await cosmeticFilter(page);
+    const railAd = '<div class="ad-label">Advertisement</div>' +
+      '<div class="holidAds wmi-ad-slot" data-ad-unit="rail" data-ad-format="banner"></div>';
+    const markup = `
+      <style>.home-top-ad,.ad-region,.wmi-ad-slot {min-height:120px}
+        .page-layout {display:grid;grid-template-columns:360px 120px;width:480px}
+        main.container {max-width:360px}</style>
+      <div class="home-top-ad" id="top"><aside class="ad-region" id="region">
+        <div class="ad-label" id="label">Advertisement</div>
+        <div class="holidAds wmi-ad-slot" id="slot" data-ad-unit="top" data-ad-format="auto"></div>
+      </aside></div>
+      <div class="ad-label" id="plain">Label</div>
+      <div class="page-layout with-ads">
+        <main class="container"><output id="result">192.0.2.1</output><button id="refresh">Refresh</button></main>
+        <div class="ad-rail" id="rail"><aside class="ad-region" id="first">${railAd}</aside>
+          <aside class="ad-region" id="second">${railAd}</aside></div>
+      </div>`;
+    const offset = () => page.evaluate("document.querySelector('main').offsetLeft - document.querySelector('.page-layout').offsetLeft");
+    const slots = ["top", "region", "label", "slot", "rail", "first", "second"];
+    const content = ["plain", "result", "refresh"];
+    for (const level of ["balanced", "enhanced"]) {
+      await apply(level);
+      await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
+      assert.deepEqual(await visibleIds(page, [...slots, ...content]), content, level);
+      await page.evaluate("document.querySelectorAll('.holidAds').forEach(node => node.classList.remove('holidAds'))");
+      assert.deepEqual(await visibleIds(page, [...slots, ...content]), content, level);
+      assert.equal(await offset(), 60, level);
+      await page.evaluate(`document.getElementById('rail').insertAdjacentHTML('beforeend',
+        '<aside class="ad-region" id="extra"><div class="ad-label" id="standalone">Result</div></aside>')`);
+      assert.deepEqual(await visibleIds(page, ["standalone", "first", "second"]), ["standalone"], level);
+      assert.equal(await offset(), 0, level);
+      await page.evaluate("document.getElementById('extra').remove()");
+      assert.equal(await offset(), 60, level);
+      await page.evaluate(`document.getElementById('second').innerHTML = '<output id="reused">192.0.2.2</output>'`);
+      assert.deepEqual(await visibleIds(page, ["reused", "first"]), ["reused"], level);
+      assert.equal(await offset(), 0, level);
+      await page.evaluate(`document.getElementById('region').insertAdjacentHTML('beforeend', '<button id="choice">Decline</button>')`);
+      assert.deepEqual(await visibleIds(page, ["choice", "slot"]), ["choice"], level);
+      await apply(level, {cosmeticFiltering: false});
+      assert.deepEqual(await visibleIds(page, slots), slots, level);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
+const guide = "https://www.programme-tv.net";
+// Whether the script should execute when the guide requests it.
+export const tvGuideScripts = new Map([
+  [guide + "/scds/advertising-core/5.240.0/core-ads.js", false],
+  ["https://html-load.com/_runtime~app/fixture.js", true],
+  ["https://www.wysistat.com/ws.jsa", false],
+  ["https://www.googletagmanager.com/gtm.js?id=GTM-GUIDE", false],
+  ["https://www.datadoghq-browser-agent.com/eu1/v5/datadog-rum.js", false],
+  [guide + "/scds/sourcepoint/6.44.0/sourcepoint.esm.min.js", true],
+  [guide + "/scds/gql-factory/1.0.0/gql-factory.esm.min.js", true]
+]);
+
+export async function testTVGuide(open, set, site) {
+  async function scripts(page, filtered) {
+    for (const [url, allowed] of tvGuideScripts) {
+      const start = site.hits.length;
+      const ran = await page.evaluate(`new Promise(resolve => {
+        const script = document.createElement('script');
+        script.onload = script.onerror = () => {
+          script.remove();
+          resolve(script.dataset.executed === 'yes');
+        };
+        script.src = ${JSON.stringify(url)};
+        document.head.append(script);
+      })`);
+      const hits = site.hits.slice(start).filter(hit => "https://" + hit.host + hit.path === url);
+      assert.deepEqual(hits.map(hit => hit.method), !filtered || allowed ? ["GET"] : [], url);
+      assert.equal(ran, !filtered || allowed, url);
+    }
+  }
+  const markup = `
+    <style>.grid {display:grid;grid-template-columns:1fr 240px}
+      .gridRow-ad,.epgSidebar,.ads-content,.containerAds {min-height:180px}</style>
+    <div id="skin" class="ads-content coreads-skin-wrapper"><div class="ads-tabletDesktop">
+      <div class="containerAds"><div class="innerAds">
+        <div class="ads-placeholder"><span class="ads-text">Advertisement</span></div>
+      </div></div></div></div>
+    <div class="grid"><div class="grid-rows">
+      <a id="show" href="/show">Film</a>
+      <div id="row" class="gridRow-ad"><div class="gridRow-ads ads-mobile">
+        <div id="lazy" class="containerAds"><div class="ads-lazyload" data-ads-core></div></div></div></div>
+    </div><div id="rail" class="epgSidebar"><div class="ads-tabletDesktop">
+      <div class="containerAds"><div class="ads-core-placer" data-ads-core></div></div></div></div></div>
+    <div id="native" class="containerAds"><div class="OUTBRAIN" data-widget-id="SF_1"></div></div>
+    <div class="prisma-player" data-ads-core><video id="player" controls></video></div>
+    <div class="containerAds"><div class="ads-core-placer" data-ads-core></div><button id="choice">Decline</button></div>
+    <div id="plain" class="containerAds">Guide</div>
+    <header><a id="search" class="headerTopbar-searchButton" data-lemrock-search href="/search">Search</a></header>
+    <div id="lemrock-edito-launcher-bubble" data-lemrock-component="edito-launcher-bubble" style="height:100px"></div>
+    <div id="lemrock-chat" data-lemrock-component="chat"><button>Close</button></div>`;
+  const slots = ["skin", "row", "rail", "native"];
+  const content = ["show", "player", "choice", "plain", "search", "lemrock-chat"];
+  const bubble = ["lemrock-edito-launcher-bubble"];
+  await set({enabled: true, mode: "listed", blockResources: true, cosmeticFiltering: true,
+    allowlist: [], pausedSites: [], blocklist: []});
+  const page = await open(guide + "/guide");
+  try {
+    await until("local TV guide", () => page.evaluate("document.title === 'Local inbox fixture'"));
+    await scripts(page, true);
+    const apply = await cosmeticFilter(page);
+    const gap = () => page.evaluate("document.querySelector('.grid').clientWidth - document.querySelector('.grid-rows').offsetWidth");
+    for (const level of ["balanced", "enhanced"]) {
+      await apply(level);
+      await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
+      assert.deepEqual(await visibleIds(page, [...slots, ...content]), content, level);
+      assert.deepEqual(await visibleIds(page, bubble), level === "enhanced" ? [] : bubble);
+      await page.evaluate("document.getElementById('search').hidden = true");
+      assert.deepEqual(await visibleIds(page, bubble), bubble);
+      assert.equal(await gap(), 0, level);
+      await page.evaluate(`document.getElementById('lazy').insertAdjacentHTML('beforeend', '<a id="story" href="/news">News</a>');
+        document.getElementById('rail').insertAdjacentHTML('beforeend', '<button id="next">Next</button>')`);
+      assert.deepEqual(await visibleIds(page, ["story", "next"]), ["story", "next"], level);
+      assert.equal(await gap(), 240, level);
+    }
+    await set({cosmeticFiltering: false, blockResources: false});
+    await until("original TV guide reservations", async () => (await visibleIds(page, slots)).length === slots.length);
+    await scripts(page, false);
+  } finally {
+    await page.close();
+    await set({cosmeticFiltering: true, blockResources: true});
+  }
+}
+
+async function cosmeticFilter(page) {
   // Exercise the real isolated document directly. Only the toolbar can save
   // a per-site preference; this fixture never writes a preference.
   const {frameTree} = await page.call("Page.getFrameTree");
@@ -297,6 +435,11 @@ async function testEnhancedSlots(page) {
     assert.equal(exceptionDetails, undefined, result.description);
     return result.value;
   }
+  return apply;
+}
+
+async function testEnhancedSlots(page) {
+  const apply = await cosmeticFilter(page);
   const before = await apply("balanced");
   const markup = '<section id="adaptive-fixture">' +
     '<div id="adaptive" data-ad-unit-id="rail" data-ad-size="300x250" style="min-height:250px"></div>' +

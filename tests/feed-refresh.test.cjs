@@ -8,6 +8,16 @@ const test = require("node:test");
 const vm = require("node:vm");
 const hour = 3600000;
 
+test("the refresh catalog retains only bounded per-file validators for the packaged group", () => {
+  const {feeds, sources} = fixture();
+  sources.ublockParts = Array(5).fill("https://lists.example.test/file.txt");
+  const parts = [{etag: '"a"', other: "discard"}, {etag: "\n"}, null, {etag: "x".repeat(1025)},
+    {lastModified: "Mon, 14 Dec 2026 10:00:00 GMT", parts: []}];
+  assert.deepEqual(structuredClone(feeds.validators({parts, etag: '"shared"'})),
+    {parts: [{etag: '"a"'}, {}, {}, {}, {lastModified: "Mon, 14 Dec 2026 10:00:00 GMT"}]});
+  assert.deepEqual(structuredClone(feeds.validators({parts: parts.slice(1)})), {});
+});
+
 function fixture() {
   let now = 3 * hour;
   const entries = [], alarms = new Map(), writes = [], results = [], calls = [];

@@ -43,6 +43,37 @@ function setup(preferences = {}, firefox = false, mapType) {
     first: a, second: b, third: c};
 }
 
+test("TV guide script evidence is tied to the publisher, exact endpoints and active settings", async () => {
+  const initiator = "https://www.programme-tv.net";
+  const loader = initiator + ":8443/scds/advertising-core/5.240.0/core-ads.js";
+  const script = {type: "script", initiator};
+  for (const firefox of [false, true]) {
+    const {match, state, matcher} = setup({}, firefox);
+    for (const [url, id] of [
+      [loader, 64], [loader + "?v=1", 64],
+      ["https://www.wysistat.com/ws.jsa", 65],
+      ["https://www.googletagmanager.com/gtm.js?id=GTM-TEST", 65],
+      ["https://www.googletagmanager.com/gtag/js?id=TEST", 65],
+      ["https://www.datadoghq-browser-agent.com/eu1/v6/datadog-rum.js", 66]
+    ]) {
+      assert.equal(await match(url, script), id, url);
+      assert.equal(await match(url, {...script, initiator: initiator + ".example"}), null);
+      assert.equal(await match(url, {...script, type: "xmlhttprequest"}), null);
+      assert.equal(await match(url, {type: "main_frame", initiator}), null);
+      assert.equal(await match(url.split("?")[0] + "/extra", script), null);
+      assert.deepEqual(Array.from(matcher.directNavigation(new URL(url), state.rules)), []);
+    }
+    for (const url of [initiator + "/scds/sourcepoint/6.44.0/sourcepoint.esm.min.js",
+      initiator + "/telfront/site/scripts/home.js", "https://consent.programme-tv.net/notice.js",
+      "https://geo.dailymotion.com/libs/player/xt5e2.js", "https://cdn.cloudfront.net/cdn.js",
+      "https://www.googletagmanager.com/ws.jsa", "https://html-load.com/widget.js",
+      loader.replace("core-ads", "Core-Ads"), loader + ".map"]) assert.equal(await match(url, script), null, url);
+    for (const prefs of [{blockResources: false}, {enabled: false}, {pausedSites: ["www.programme-tv.net"]}]) {
+      assert.equal(await setup(prefs, firefox).match(loader, script), null);
+    }
+  }
+});
+
 test("Firefox shares short bursts of previews and releases only the idle index", async () => {
   for (const firefox of [true, false]) {
     const {matcher, timers, read, reads, state} = setup({}, firefox);

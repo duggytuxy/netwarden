@@ -27,6 +27,9 @@ MISLEADING = "github.com.fixture.test"
 CHILD = "cdn." + BLOCKED
 READER = "fr.scribd.com"
 READER_EVENTS = "wa.scribd.com"
+TV_GUIDE = "www.programme-tv.net"
+TV_AD_SCRIPT = "/scds/advertising-core/5.240.0/core-ads.js"
+IP_CHECK = "whatsmyip.com"
 EXCEPTION = "safe." + BLOCKED
 HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS, BLOCKED + ".", CONTROL + ".",
          EXCEPTION, EXCEPTION + ".", CHILD + ".")
@@ -40,6 +43,7 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_CONNECT(self):
         # The profile sends external HTTPS traffic to this closed proxy.
+        self.server.receipts[(self.path.partition(":")[0], "CONNECT")] += 1
         self.send_error(403)
 
     def do_GET(self):
@@ -103,7 +107,7 @@ class Fixture(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path.startswith("/source-check.js"):
+        if self.path.startswith("/source-check.js") or (host == TV_GUIDE and self.path == TV_AD_SCRIPT):
             body = b"window.executed.push(new URL(document.currentScript.src).hostname)"
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript")
@@ -225,6 +229,86 @@ class Marionette:
         path.write_bytes(base64.b64decode(self.call("WebDriver:TakeScreenshot", params), validate=True))
 
 
+def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_action):
+    # Keep the action popup on the selected fixture tab. The actual scripts
+    # are served by the loopback TLS fixture, including the blocked path.
+    tab = new_tab(address, True)
+    try:
+        document = loaded_document(tab, address)
+        for control, level in [(None, "balanced"), ("#essential", "essential"), ("#enhanced", "enhanced"),
+                               ("#enable", "balanced"), ("#disable", "pause"), ("#enable", "resume")]:
+            if control:
+                saved = {"essential": TV_GUIDE + " essential", "enhanced": TV_GUIDE + " enhanced",
+                         "balanced": "balanced"}.get(level)
+                toggle_action(control, True, [TV_GUIDE] if level == "pause" else [], saved)
+                document = loaded_document(tab, address, document)
+
+            visible = level in ("essential", "pause")
+            before_ad, before_script = seen[TV_GUIDE, TV_AD_SCRIPT], seen[TV_GUIDE, "/source-check.js"]
+            result = browser.promise("""browser.scripting.executeScript({
+              target:{tabId:arguments[0]}, world:'MAIN', args:[arguments[1],arguments[2]],
+              func:async (adScript, visible) => {
+                const shown = id => document.getElementById(id).getBoundingClientRect().height > 0;
+                const label = '<div class="ads-placeholder"><span class="ads-text">Ad</span></div>';
+                const placer = '<div class="ads-core-placer" data-ads-core></div>';
+                const box = '<div class="containerAds ads-paveHaut" id="ads-3">' + placer + '</div>';
+                document.body.insertAdjacentHTML('beforeend', `
+                  <style>.reservation {min-height:180px} .grid {display:grid;grid-template-columns:1fr 120px}</style>
+                  <div class="ads-content coreads-skin-wrapper reservation" id="masthead">
+                    <div class="ads-tabletDesktop"><div id="ads-1" class="containerAds ads-banniereHaute">
+                      <div class="innerAds">${label}</div>
+                    </div></div>
+                  </div>
+                  <div class="gridRow"><div class="gridRow-cards"><a id="show" href="/show">Film</a></div>
+                    <div class="gridRow-ad reservation" id="row"><div class="gridRow-ads ads-tabletDesktop">
+                      <div id="ads-2" class="containerAds ads-native"><div class="ads-lazyload" data-ads-core></div></div>
+                    </div></div>
+                  </div>
+                  <div class="grid"><div class="grid-rows" id="listings">Film</div>
+                    <div class="epgSidebar reservation" id="rail"><div class="ads-tabletDesktop">
+                      <div class="ads-introText"></div>${box}</div></div>
+                  </div>
+                  <div id="ads-4" class="containerAds ads-outbrain reservation">
+                    <div class="OUTBRAIN" data-widget-id="SF_1"></div>
+                  </div>
+                  <div class="prisma-player" data-ads-core><video id="player" controls></video></div>
+                  <header><a id="search" class="headerTopbar-searchButton" data-lemrock-search href="/search">Search</a></header>
+                  <div class="reservation" id="lemrock-edito-launcher-bubble" data-lemrock-component="edito-launcher-bubble"></div>
+                  <div id="lemrock-chat" data-lemrock-component="chat"><button>Close</button></div>
+                  <div class="containerAds" id="ads-5">${label}${placer}<button id="choice">Decline</button></div>`);
+                window.executed = [];
+                const load = src => new Promise(resolve => {
+                  const script = document.createElement('script');
+                  script.onload = () => resolve(true);
+                  script.onerror = () => resolve(false);
+                  script.src = src;
+                  document.body.append(script);
+                });
+                const scripts = await Promise.all([load(adScript), load('/source-check.js')]);
+                const slots = ['masthead','row','rail','ads-4'];
+                for (let i=0; i<80 && !slots.every(id => shown(id) === visible); ++i) {
+                  await new Promise(resolve => setTimeout(resolve, 25));
+                }
+                const layout = slots.map(shown);
+                const listings = document.getElementById('listings');
+                const gap = listings.parentElement.offsetWidth - listings.offsetWidth;
+                document.getElementById('ads-2').insertAdjacentHTML('beforeend','<a id="story" href="/story">News</a>');
+                return {scripts, ran:window.executed, layout, gap, bubble:shown('lemrock-edito-launcher-bubble'),
+                  controls:['player','choice','show','story','search','lemrock-chat'].map(shown)};
+              }
+            }).then(([frame]) => frame.result)""", tab, TV_AD_SCRIPT, visible)
+            assert result["layout"] == [visible] * 4 and all(result["controls"]), (level, result)
+            assert result["bubble"] == (level != "enhanced"), (level, result)
+            assert result["gap"] == (120 if visible else 0), (level, result)
+            assert result["scripts"] == [level == "pause", True], (level, result)
+            assert result["ran"] == [TV_GUIDE] * (1 + int(level == "pause")), (level, result)
+            assert seen[TV_GUIDE, TV_AD_SCRIPT] == before_ad + int(level == "pause"), level
+            assert seen[TV_GUIDE, "/source-check.js"] == before_script + 1, level
+    finally:
+        browser.promise("browser.tabs.remove(arguments[0])", tab)
+    print("Verified TV guide scripts, late ad reservations, editorial content and site levels on Firefox", flush=True)
+
+
 def exercise(browser, server, reader, origin, screenshots, downloads, static_rules):
     def url(host, path):
         if host in reader.fixture_hosts:
@@ -261,12 +345,29 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         result = browser.promise("browser.declarativeNetRequest.isRegexSupported(arguments[0])", query)
         assert result["isSupported"], ("Rejected static rule", rule["id"], result)
     print("Verified packaged Firefox expressions with their declared case flags", flush=True)
-    fresh = browser.message({"type": "getSettings"})["settings"]
-    assert fresh["mode"] == "listed" and fresh["enabled"] is False, fresh
+    fresh = browser.message({"type": "getSettings"})
+    assert fresh["settings"]["mode"] == "listed" and fresh["settings"]["enabled"] is False, fresh
+    assert fresh.get("offerDefaultLists") is True
     assert browser.message({"type": "getLists"}) == {"ok": False, "error": "notAllowed"}
+    browser.wait("document.querySelector('#default-lists-offer:not([hidden]) #use-default-lists:checked:enabled')",
+                 "default lists offered before the first activation")
+    browser.click("#use-default-lists")
+    assert not browser.script("return document.getElementById('use-default-lists').checked")
+    assert not browser.message({"type": "getSettings"})["settings"]["enabled"]
     browser.click("#enable")
     browser.wait("document.querySelector('#status-card').dataset.enabled === 'true'", "popup enable")
     options()
+    browser.wait("document.querySelector('#add-default-lists:enabled')", "optional starter lists in a regular window")
+    assert browser.script("return document.getElementById('default-lists-offer').hidden")
+    assert browser.script("return document.getElementById('domain-count').hidden")
+    assert "offerDefaultLists" not in browser.message({"type": "getSettings"})
+    assert browser.message({"type": "getLists"})["lists"] == []
+    providers = browser.script("return Object.values(NetwardenListSources.defaults).map(url => new URL(url).hostname)")
+    assert len(providers) == 7 and all(not seen[host, "CONNECT"] for host in providers)
+    assert browser.script("""return Object.entries(NetwardenListSources.defaults).every(([id, url]) =>
+        !NetwardenListSources.needsDataConsent(url, undefined, id))""")
+    assert "authenticationInfo" not in browser.promise("browser.permissions.getAll()").get("data_collection", [])
+    print("Verified offline Firefox activation without subscriptions or optional data permissions", flush=True)
     assert browser.message({"type": "setPopupProtection", "enabled": False}) == {"ok": False, "error": "notAllowed"}
     assert browser.message({"type": "getDashboard"})["error"] == "notAllowed"
     browser.navigate(origin + "/dashboard.html")
@@ -434,6 +535,21 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     original_tab = browser.call("WebDriver:GetWindowHandle")
     check_tab = browser.call("WebDriver:NewWindow", {"type": "tab"})["handle"]
     browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
+    browser.navigate(url(IP_CHECK, "/"))
+    browser.script("""
+      const placement = '<div class="ad-label">Advertisement</div>' +
+        '<div class="holidAds wmi-ad-slot" data-ad-unit="fixture" data-ad-format="banner"></div>';
+      document.body.insertAdjacentHTML('beforeend', `
+        <div class="home-top-ad" id="banner" style="min-height:180px">
+          <aside class="ad-region">${placement}</aside>
+        </div>
+        <main><div class="ad-label" id="label">Result</div><output id="result">192.0.2.1</output></main>
+        <aside class="ad-region">${placement}<button id="copy">Copy</button></aside>`);""")
+    browser.wait("document.getElementById('banner').getBoundingClientRect().height === 0", "removed IP lookup banner")
+    assert browser.script("""return ['label','result','copy'].every(id =>
+        document.getElementById(id).getBoundingClientRect().height > 0)""")
+    print("Verified IP lookup ad removal and preserved results and controls on Firefox", flush=True)
+
     # Keep the reader open while the settings tab changes one protection at a time.
     browser.navigate(url(READER, "/document/fixture"))
     reader_visible = """['page','next','decline','accept','play'].every(id =>
@@ -842,6 +958,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         }).then(([frame]) => frame.result)""", tab_id, url(CONTROL, "/imported"))
         assert result is expected, (tab_id, result)
 
+    check_tv_guide(browser, url(TV_GUIDE, "/guide"), seen, new_tab, loaded_document, toggle_action)
     active_url, inactive_url = url(SOURCE, "/toolbar"), url(SECOND, "/inactive")
     inactive = new_tab(inactive_url, False)
     tab = new_tab(active_url, True)
@@ -922,6 +1039,12 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     private_report = browser.message({"type": "getAutoBlocks"})
     assert private_report["ok"] and not private_report["entries"]
     assert browser.message({"type": "getLists"})["subscriptionsAllowed"] is False
+    browser.wait("document.querySelector('#import-editor:enabled') && !document.getElementById('private-lists-help').hidden",
+                 "private list controls")
+    assert browser.script("return document.getElementById('add-default-lists').disabled")
+    assert browser.message({"type": "addDefaultLists"})["error"] == "notAllowed"
+    assert browser.script("return document.getElementById('domain-count').hidden")
+    assert browser.message({"type": "countListDomains"})["error"] == "notAllowed"
     browser.navigate(origin + "/dashboard.html")
     browser.wait("document.querySelector('#feedback')?.textContent && !document.querySelector('#refresh').disabled", "private dashboard refusal")
     assert browser.script("return document.querySelector('#report').hidden && document.querySelector('#download').disabled")
@@ -959,7 +1082,7 @@ def main():
         # Keep HSTS sites on a loopback TLS server without installing a CA.
         video_rule = next(rule for rule in static_rules if rule["id"] == 58)
         reader.video_host = "fr." + video_rule["condition"]["requestDomains"][0]
-        reader.fixture_hosts = (READER, READER_EVENTS, reader.video_host, "www.googletagmanager.com")
+        reader.fixture_hosts = (READER, READER_EVENTS, TV_GUIDE, IP_CHECK, reader.video_host, "www.googletagmanager.com")
         server.fixture_hosts = tuple(host for host in HOSTS if host not in reader.fixture_hosts)
         local_domains = ",".join(server.fixture_hosts + reader.fixture_hosts)
         names = ",".join("DNS:" + host for host in reader.fixture_hosts)

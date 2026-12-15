@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-NETwarden [0.2.4](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.4) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.2.5](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.5) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The [0.2.4 threat model](docs/threat-model.md) describes the extension's trust boundaries, defensive controls, residual risks and validation steps. This release limits the settings exposed to page guards and expires temporary backup transfers after one hour. Exported files remain under your control and can contain private subscription addresses.
+The [0.2.5 threat model](docs/threat-model.md) describes the extension's trust boundaries, defensive controls, residual risks and validation steps. Only the packaged filters can change page layout. Temporary backup transfers expire after one hour. Exported files remain under your control and can contain private subscription addresses.
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -26,9 +26,15 @@ With network protection enabled, the worker also registers a packaged script in 
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
 
-## Request and layout filtering in 0.2.4
+## List subscriptions and filtering in 0.2.5
 
-The built-in video filters match specific hosts and paths. Failure reporting is restricted to POST requests from the supported sites to their reporting endpoint. A match on a shared host does not add that site to the automatic blocklist. The number of built-in rules and the permissions are unchanged.
+On a fresh installation, the first activation offers [seven HTTPS subscriptions](README.md#default-lists) with the checkbox selected. Clear it to start offline. Upgrading does not add subscriptions. The providers see the downloading IP address. Checks continue approximately hourly even with protection off. Remove a subscription to stop future checks. [Privacy policy](PRIVACY.md)
+
+Only compatible data rules are imported. Publisher-provided scripts and visual selectors do not run. A grouped update of uBlock filters keeps the previous rules if a component fails. Format 8 backups distinguish a named default subscription from an address entered manually. A change of source requires review on restore. Counting distinct domains is local and on demand in regular settings. It does not merge exceptions or change enforcement.
+
+The new script rules are restricted to the TV guide and specific request paths. The packaged visual rules address unused placements on that guide and orphaned advertising labels on an IP lookup site. They do not operate consent controls.
+
+The built-in video filters match specific hosts and paths. Failure reporting is restricted to POST requests from the supported sites to their reporting endpoint. A match on a shared host does not add that site to the automatic blocklist. These changes require no additional permissions.
 
 Layout filtering recognizes paired notice and dismissal markers. It does not activate the dismissal control or change consent. The inline placement detector observes known slots and their creative hosts. Cosmetic cleanup alone provides no evidence that a network request was blocked.
 
@@ -66,7 +72,7 @@ All three controls start off. They require no additional permissions. The [user 
 - The password destination guard records origins at first password focus without reading values. It checks ordinary form submissions and can remove a named password field during a late change. It cannot stop arbitrary page scripts from sending data.
 - Script profiles restrict HTTP(S) script requests by initiating document hostname. Approved domains include subdomains. A generic allow cannot expand a profile, and adding a source does not cancel other blocks. This cannot verify code from an approved origin. The optional inspector samples untrusted script tags in one matching regular tab. It never saves an observed domain automatically.
 
-Backups that include these options or profiles use format 6. Review domain and script rules before trusting a backup. Restoring an older format leaves these protections off.
+Backups that include these options or profiles use format 6 or later. Review domain and script rules before trusting a backup. Restoring an older format leaves these protections off.
 
 ## Site pauses in 0.1.20
 
@@ -106,7 +112,7 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.2.4 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.2.5 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 Firefox reduces repeated domain entries only inside a single imported rule. It handles blocked names and exclusions separately. This preserves manual priorities, source-specific exceptions and the exact entries used for backups and diagnostics. When migrating an existing catalog marker, the add-on replaces its reserved list rules and the marker together. If Firefox rejects this dynamic update, the previous list rules stay in place. The ten-second idle timer affects only the in-memory lookup index used by previews and warnings. The index stores list entries. The extension discards each preview's temporary matches after use and never adds submitted addresses to that index. [Large-list checks](docs/development.md#large-lists-in-firefox)
 

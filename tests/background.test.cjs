@@ -48,7 +48,13 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
       return { version: data.version || 0, entries: [...data.feeds.values()].map(feed => ({...feed.entry})), rollback: data.rollback };
     },
     async updateEntry(entry) { data.feeds.get(entry.summary.name).entry = entry; },
-    async updateEntries(entries) { for (const entry of entries) await this.updateEntry(entry); },
+    async updateEntries(entries) {
+      if (failures.store) { failures.store = false; throw new Error("Write failed"); }
+      for (const entry of entries) {
+        const name = entry.summary.name;
+        data.feeds.set(name, {entry, rules: data.feeds.get(name)?.rules || []});
+      }
+    },
     async read(name) {
       counts.payloadReads++;
       return name === undefined ? [...data.feeds.values()].flatMap(feed => feed.rules) : data.feeds.get(name)?.rules || [];
@@ -131,6 +137,7 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
     action: { setBadgeBackgroundColor: async () => {}, setBadgeTextColor: async () => {} },
     storage: { local: area("local"), session: area("session"), onChanged },
     declarativeNetRequest: {
+      MAX_NUMBER_OF_DYNAMIC_RULES: 30000,
       async setExtensionActionOptions() {},
       async getEnabledRulesets() { return data.staticAds ? ["legacy_ad_routes"] : []; },
       async updateEnabledRulesets(change) { data.staticAds = !!change.enableRulesetIds?.includes("legacy_ad_routes"); },
@@ -800,6 +807,124 @@ test("installation and extension updates attach the packaged guard to existing w
 const importList = (name, text) => ({ type: "importList", name, text });
 const removeList = name => ({ type: "removeList", name });
 const catalog = { type: "getLists" };
+
+test("Firefox offers the initial choice even if the first message precedes installation", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const first = worker(undefined, true, origin);
+  const sender = {...options, id: first.chrome.runtime.id, url: origin + "/options.html", origin};
+  assert.equal((await first.send(sender, get)).offerDefaultLists, true);
+  assert.equal(first.data.feeds.size, 0);
+  first.chrome.runtime.onInstalled.emit({reason: "install"});
+  assert.equal((await first.send(sender, get)).offerDefaultLists, true);
+  const existing = worker({local: {settings: first.data.local.settings}, session: {}, rules: []}, true, origin);
+  existing.chrome.runtime.onInstalled.emit({reason: "update"});
+  assert.equal((await existing.send(sender, get)).offerDefaultLists, undefined);
+  assert.equal(existing.data.feeds.size, 0);
+});
+
+test("the seven subscriptions require first activation on a new regular profile or explicit options action", async () => {
+  const select = {type: "addDefaultLists"};
+  const enableDefaults = {...patch({enabled: true}), useDefaultLists: true};
+  const privateOptions = {...options, tab: {id: 6, incognito: true}};
+  const readCount = {type: "countListDomains"};
+  const w = worker(undefined, true);
+  w.chrome.runtime.onInstalled.emit({reason: "install"});
+  assert.equal((await w.send(options, get)).offerDefaultLists, true);
+  assert.equal((await w.send(popup, get)).offerDefaultLists, undefined);
+  for (const source of [privateOptions, website, popup]) {
+    assert.equal((await w.send(source, select)).error, "notAllowed");
+    assert.equal((await w.send(source, readCount)).error, "notAllowed");
+  }
+  assert.equal((await w.send(options, {...select, urls: ["https://example.test/"]})).error, "notAllowed");
+  assert.equal(w.data.feeds.size, 0);
+  w.failures.store = true;
+  assert.equal((await w.send(options, enableDefaults)).error, "storageError");
+  assert.equal(w.data.local.settings.enabled, false);
+  assert.equal(w.data.feeds.size, 0);
+  const next = worker(w.data, true);
+  next.chrome.tabs.query = async query => query.active ? [{id: 8, incognito: false}] : [];
+  assert.equal((await next.send(popup, get)).offerDefaultLists, true);
+  assert.ok((await next.send(popup, {type: "setPopupProtection", enabled: true, useDefaultLists: true})).ok);
+  const first = await next.send(options, catalog);
+  assert.equal(first.lists.length, 7);
+  assert.ok(Object.values(first.refresh).every(entry => entry.status === "pending"));
+  assert.equal((await next.send(options, get)).offerDefaultLists, undefined);
+  assert.deepEqual((await next.send(options, select)).refresh, first.refresh);
+  const name = first.lists[0].name;
+  assert.ok((await next.send(options, removeList(name))).ok);
+  await next.send(options, patch({enabled: false}));
+  await next.send(options, enableDefaults);
+  assert.equal(next.data.feeds.size, 6);
+  const again = await next.send(options, select);
+  assert.equal(again.lists.length, 7);
+  assert.notEqual(again.refresh[name].id, first.refresh[name].id);
+  for (const action of ["upgrade", "decline", "private"]) {
+    const profile = worker();
+    profile.chrome.runtime.onInstalled.emit({reason: action === "upgrade" ? "update" : "install"});
+    await profile.send(action === "private" ? privateOptions : options,
+      action === "decline" ? patch({enabled: true}) : enableDefaults);
+    await profile.send(options, patch({enabled: false}));
+    await profile.send(options, enableDefaults);
+    assert.equal(profile.data.feeds.size, 0, action);
+  }
+});
+
+test("starter subscriptions refresh independently, survive errors and never reinsert removed downloads", async () => {
+  const w = worker(undefined, true);
+  const selected = await w.send(options, {type: "addDefaultLists"});
+  const row = id => Object.keys(selected.refresh).find(name => selected.refresh[name].preset === id);
+  const pending = Promise.withResolvers(), began = Promise.withResolvers();
+  const calls = new Map();
+  w.useTransport(async (url, validators, category, preset) => {
+    assert.equal(category, undefined);
+    calls.set(url, 1 + (calls.get(url) || 0));
+    if (preset === "easylist") { began.resolve(); return pending.promise; }
+    return {text: ["urlhaus", "peterlowe"].includes(preset) ? "0.0.0.0 shared.test" :
+      "||shared.test^\n||" + preset + ".test^\n" + (preset === "ublockbadware" ? "||bad.test^$all" : "ignore.test")};
+  });
+  const running = w.refresh();
+  await began.promise;
+  await w.send(options, removeList(row("easylist")));
+  pending.resolve({text: "||late.test^"});
+  await running;
+  assert.equal(w.data.feeds.size, 6);
+  assert.equal(calls.size, 7);
+  assert.equal(w.data.feeds.has(row("easylist")), false);
+  const original = w.data.feeds.get(row("ublockbadware"));
+  assert.equal(original.entry.summary.blocked, 3);
+  assert.equal(w.data.feeds.get(row("easyprivacy")).entry.summary.blocked, 2);
+  const count = {type: "countListDomains"};
+  assert.deepEqual(await w.send(options, count), {ok: true, unique: 6, duplicates: 5});
+  await w.refresh();
+  assert.ok([...calls.values()].every(value => value === 1));
+  original.entry.source.lastChecked = 0;
+  w.useTransport(async () => ({text: "invalid.test\n! unexpected format"}));
+  const rules = structuredClone(original.rules);
+  await w.refresh();
+  assert.equal(original.entry.source.status, "error");
+  assert.deepEqual(structuredClone(original.rules), rules);
+  await w.send(options, removeList(row("urlhaus")));
+  assert.deepEqual(await w.send(options, count), {ok: true, unique: 6, duplicates: 4});
+});
+
+test("unique counts preserve each list's exceptions, exact paths, existing URLs and source identity", async () => {
+  const w = worker(undefined, true);
+  const count = {type: "countListDomains"};
+  const url = "https://ublockorigin.github.io/uAssets/filters/filters.min.txt";
+  const manual = {...importList("manual", "shared.test\n@@||safe.shared.test^\nhttps://site.test/path"), source: {type:"https", url}};
+  const result = await w.send(options, manual);
+  assert.equal(result.refresh.manual.preset, undefined);
+  const before = structuredClone(w.data.feeds.get("manual"));
+  await w.send(options, importList("second", "shared.test\nSHARED.test\nsafe.shared.test"));
+  assert.deepEqual(await w.send(options, count), {ok: true, unique: 2, duplicates: 1});
+  const added = await w.send(options, {type:"addDefaultLists"});
+  assert.equal(added.lists.length, 8);
+  assert.deepEqual(structuredClone(w.data.feeds.get("manual")), before);
+  assert.equal(added.refresh.manual.preset, undefined);
+  await w.send(options, removeList("second"));
+  assert.deepEqual(await w.send(options, count), {ok: true, unique: 1, duplicates: 0});
+  assert.deepEqual(structuredClone(w.data.feeds.get("manual")), before);
+});
 const fixture = ["||deny.test^", "@@||except.deny.test^", "||also.except.deny.test^",
   "https://url.test/Path?query=1", "https://except.deny.test/excluded", "||unsupported.test^$script"].join("\n");
 
@@ -1132,6 +1257,7 @@ test("a failed durable update rolls back a simultaneous session policy change", 
 test("the largest newly admitted shared catalog leaves the base guard, download slots and 16 permits available", async () => {
   const {chrome, send, data} = worker(undefined, true);
   const dnr = chrome.declarativeNetRequest;
+  delete dnr.MAX_NUMBER_OF_DYNAMIC_RULES;
   dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 31;
   const regular = {id: 2, incognito: false}, privateTab = {id: 3, incognito: true};
   chrome.tabs.query = async () => [regular, privateTab];
@@ -1165,6 +1291,7 @@ test("Chrome 119 migrates existing ad rules to identical static rules to leave r
   assert.deepEqual(original, staticRules);
   // Fill the last legacy slot before simulating a browser with a shared pool.
   assert.equal((await send(options, importList("Last slot", "feed.test"))).ok, true);
+  delete dnr.MAX_NUMBER_OF_DYNAMIC_RULES;
   dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = data.rules.length + 2;
   assert.equal((await send({...website, origin: "http://intranet", url: "http://intranet/", tab}, get)).ok, true);
   assert.equal(data.staticAds, true);
@@ -1178,6 +1305,65 @@ test("Chrome 119 migrates existing ad rules to identical static rules to leave r
   assert.equal(data.staticAds, false);
   assert.ok(data.rules.some(rule => rule.id >= 100));
 
+});
+
+test("Firefox keeps a full 0.2.4 catalog through migration, restart, toggling and backup restore", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const prior = worker(undefined, true, origin);
+  const sender = {...options, id: prior.chrome.runtime.id, url: origin + "/options.html", origin};
+  const {data} = prior;
+  const urls = Array.from({length: 4980}, (_, i) => "https://feed.test/path/" + i);
+  const text = ["||deny.test^", "@@||except.deny.test^", ...urls].join("\n");
+  assert.ok((await prior.send(sender, patch({enabled: true, mode: "listed", restrictBaseUri: true,
+    allowlist: ["trusted.test"], blocklist: ["child.trusted.test"]}))).ok);
+  assert.ok((await prior.send(sender, importList("Full", text))).ok);
+  // Recreate the previous generation with 19 durable core rules and no TV guide rules.
+  data.rules = data.rules.filter(rule => rule.id < 64 || rule.id > 66);
+  assert.equal(data.rules.length, 5000);
+  const imported = () => data.rules.filter(rule => rule.id >= 100);
+  const expected = imported();
+  assert.equal(expected.length, 4981);
+  assert.deepEqual(expected[0].condition.excludedRequestDomains, ["except.deny.test", "except.deny.test."]);
+
+  function restart() {
+    const w = worker(data, true, origin);
+    w.chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES = 5000;
+    return w;
+  }
+  function verifyCatalog() {
+    assert.equal(data.staticAds, true);
+    assert.deepEqual(data.rules.filter(rule => rule.id < 100).map(rule => rule.id).sort((a, b) => a - b),
+      [2, 3, 4, 6, 8, 52, 56, 57]);
+    assert.deepEqual(imported(), expected);
+  }
+  const migrated = restart();
+  assert.ok((await migrated.send(sender, get)).ok);
+  verifyCatalog();
+  const resumed = restart();
+  const send = message => resumed.send(sender, message);
+  assert.ok((await send(get)).ok);
+  assert.equal(resumed.counts.payloadReads, 0);
+  verifyCatalog();
+  assert.equal((await send(importList("Overflow", "extra.test"))).error, "ruleLimit");
+  assert.ok((await send(patch({enabled: false}))).ok);
+  assert.equal(data.staticAds, false);
+  assert.equal(data.rules.length, 0);
+  assert.ok((await send(patch({enabled: true}))).ok);
+  verifyCatalog();
+  const token = webcrypto.randomUUID();
+  assert.ok((await send({type: "exportBackup", token})).ok);
+  assert.ok((await send(removeList("Full"))).ok);
+  assert.equal(imported().length, 0);
+  assert.ok((await send({type: "restoreBackup", token})).ok);
+  verifyCatalog();
+});
+
+test("a browser without quota constants uses the packaged ad rules", async () => {
+  const {chrome, send, data} = worker(undefined, true);
+  delete chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES;
+  assert.ok((await send(options, patch({enabled: true}))).ok);
+  assert.equal(data.staticAds, true);
+  assert.ok(!data.rules.some(rule => rule.id === 50 || rule.id === 64));
 });
 
 test("only the real toolbar can query and review a native refusal without supplying a destination", async () => {
@@ -2440,6 +2626,7 @@ test("a refused static migration leaves the dynamic generation in place and can 
   const saved = structuredClone(first.data);
   const w = worker(first.data, true);
   const dnr = w.chrome.declarativeNetRequest;
+  delete dnr.MAX_NUMBER_OF_DYNAMIC_RULES;
   dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
   let transitions = 0;
   const enable = dnr.updateEnabledRulesets;
@@ -2727,6 +2914,7 @@ test("cold preflight refuses a previous generation that differs from the request
   const saved = structuredClone(first.data);
   const w = worker(first.data, true);
   const dnr = w.chrome.declarativeNetRequest;
+  delete dnr.MAX_NUMBER_OF_DYNAMIC_RULES;
   dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
   dnr.isRegexSupported = async () => ({isSupported: false});
   assert.equal((await w.send(popup, get)).error, "unsupportedRule");
@@ -2740,6 +2928,7 @@ test("cold recovery restores the old dynamic rules before retrying a failed pref
   const journal = {...saved, dynamicAds: true};
   const w = worker({local: {settings: {...saved, enabled: false}}, rules: [], session: {}, rollback: journal}, true);
   const dnr = w.chrome.declarativeNetRequest;
+  delete dnr.MAX_NUMBER_OF_DYNAMIC_RULES;
   dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
   dnr.updateEnabledRulesets = async () => { throw new Error("Static rules unavailable"); };
   w.failures.local = true;

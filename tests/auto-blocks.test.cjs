@@ -89,6 +89,15 @@ test("YouTube ad metadata and CDN initialization store the hostname without bloc
   assert.doesNotMatch(JSON.stringify(data), /private|adunit|initplayback/);
 });
 
+test("scoped TV guide script diagnostics never turn into stored site blocks", async () => {
+  const {record, api, calls} = start();
+  for (const [id, kind] of [[64, "ad"], [65, "tracker"], [66, "tracker"]]) {
+    assert.equal(api.kindFor(id, "www.programme-tv.net"), kind);
+    assert.equal(await record(id, "https://www.programme-tv.net/fixture.js", "script"), false);
+  }
+  assert.deepEqual(calls, {reads: 0, writes: 0, rules: 0});
+});
+
 test("the compact legacy ad rule only records the LinkedIn tracking route", async () => {
   const {record, api} = start();
   assert.equal(await record(53, "https://video.test/_xa/ads_batch", "image"), false);

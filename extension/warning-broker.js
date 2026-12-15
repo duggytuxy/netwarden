@@ -14,7 +14,10 @@ globalThis.NetwardenWarnings = (() => {
   // Only delay optional UI work, never the network decision or the controls queue.
   const settleMs = 150;
   const candidateLifetime = 2500;
-  const presetNames = {hagezi: "HaGeZi Multi PRO", adguard: "AdGuard DNS filter",
+  const presetNames = {easylist: "EasyList", easyprivacy: "EasyPrivacy", peterlowe: "Peter Lowe",
+    ublockads: "uBlock filters", ublockbadware: "uBlock filters - Badware risks",
+    urlhaus: "Malicious URL Blocklist (URLhaus)", adguardfr: "AdGuard French (FR, BE, CA)",
+    hagezi: "HaGeZi Multi PRO", adguard: "AdGuard DNS filter",
     threats: "HaGeZi Threat Intelligence mini", oisd: "oisd big", stevenblack: "StevenBlack Unified Hosts"};
   let records;
 
@@ -27,7 +30,8 @@ globalThis.NetwardenWarnings = (() => {
     if (source?.restored) return undefined;
     if (source?.type === "https") {
       for (const [id, address] of Object.entries(NetwardenListSources.presets)) {
-        if (address === source.url) return presetNames[id];
+        if (address === source.url &&
+            (!Object.hasOwn(NetwardenListSources.defaults || {}, id) || source.preset === id)) return presetNames[id];
       }
       const category = NetwardenListSources.categoryFor(source.url);
       if (category) return NetwardenListSources.catalog[category].name;

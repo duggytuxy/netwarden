@@ -2,13 +2,31 @@
 
 globalThis.NetwardenListSources = (() => {
   const maxBytes = 32 * 1024 * 1024;
+  const uassets = "https://ublockorigin.github.io/uAssets/filters/";
+  // The five public files form one subscription. Never follow remote includes.
+  const ublockParts = Object.freeze(["quick-fixes.min.txt", "unbreak.min.txt", "filters.min.txt",
+    "privacy.min.txt", "ubol-filters.txt"].map(file => uassets + file));
+  const defaults = Object.freeze({
+    easylist: "https://easylist.to/easylist/easylist.txt",
+    easyprivacy: "https://easylist.to/easylist/easyprivacy.txt",
+    peterlowe: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+    ublockads: ublockParts[2],
+    ublockbadware: uassets + "badware.min.txt",
+    urlhaus: "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt",
+    adguardfr: "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_16_French/filter.txt"
+  });
   const presets = Object.freeze({
+    ...defaults,
     hagezi: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt",
     adguard: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
     threats: "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt",
     oisd: "https://big.oisd.nl/",
     stevenblack: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
   });
+
+  function isDefault(address, id) {
+    return typeof id === "string" && Object.hasOwn(defaults, id) && defaults[id] === address;
+  }
 
   // Only packaged, exact HTTPS endpoints can be used by a category switch.
   const steven = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/";
@@ -49,8 +67,8 @@ globalThis.NetwardenListSources = (() => {
     return categoryIds.get(url);
   }
 
-  async function readText(stream, length, signal) {
-    if (Number(length) > maxBytes) {
+  async function readText(stream, length, signal, limit = maxBytes) {
+    if (Number(length) > limit) {
       await stream?.cancel();
       throw new Error("tooLarge");
     }
@@ -68,7 +86,7 @@ globalThis.NetwardenListSources = (() => {
         if (signal?.aborted) throw new Error("downloadFailed");
         if (done) break;
         size += value.byteLength;
-        if (size > maxBytes) throw new Error("tooLarge");
+        if (size > limit) throw new Error("tooLarge");
         const part = decoder.decode(value, { stream: true });
         if (part.includes("\0")) throw new Error("downloadFailed");
         parts.push(part);
@@ -125,8 +143,9 @@ globalThis.NetwardenListSources = (() => {
     return result;
   }
 
-  function needsDataConsent(address, categoryId) {
-    if (globalThis.NetwardenFirefox !== true || Object.values(presets).includes(address)) return false;
+  function needsDataConsent(address, categoryId, preset) {
+    if (globalThis.NetwardenFirefox !== true || isDefault(address, preset)) return false;
+    if (Object.values(presets).includes(address) && !Object.values(defaults).includes(address)) return false;
     const id = categoryFor(address);
     // Preserve the three original public endpoints. A newly listed URL that
     // was subscribed to manually must still honor withdrawn Firefox consent.
@@ -138,22 +157,52 @@ globalThis.NetwardenListSources = (() => {
     return browser.permissions.request({data_collection: ["authenticationInfo"]});
   }
 
-  async function fetchUpdate(input, validators = {}, categoryId) {
+  async function fetchUpdate(input, validators = {}, categoryId, preset) {
     const address = normalizeUrl(input);
+    if (preset !== undefined && (!isDefault(address, preset) || categoryId !== undefined)) throw new Error("invalidList");
+    if (needsDataConsent(address, categoryId, preset)) {
+      // Check every download, including restored and scheduled subscriptions.
+      const permissions = await browser.permissions.getAll();
+      if (!permissions.data_collection?.includes("authenticationInfo")) throw new Error("customSubscriptionConsent");
+    }
+    const signal = AbortSignal.timeout(25000);
+    if (preset !== "ublockads") return fetchFile(address, validators, signal, maxBytes);
+    // A validator on the main file cannot vouch for the other four. Bound
+    // the whole group to one timeout and one byte budget, then commit once.
+    const previous = Array.isArray(validators?.parts) && validators.parts.length === ublockParts.length ?
+      validators.parts : [];
+    const parts = [], checks = [], unchanged = [];
+    let remaining = maxBytes - (ublockParts.length - 1);
+    async function readPart(index, prior) {
+      const result = await fetchFile(ublockParts[index], prior, signal, remaining);
+      checks[index] = result.validators;
+      if (result.notModified) {
+        unchanged.push(index);
+        return;
+      }
+      if (!result.text.trim()) throw new Error("downloadFailed");
+      remaining -= new TextEncoder().encode(result.text).length;
+      parts[index] = result.text;
+    }
+    for (let i = 0; i < ublockParts.length; i++) await readPart(i, previous[i]);
+    if (unchanged.length === ublockParts.length) return {notModified: true, validators: {parts: checks}};
+    // We store compiled rules only. If any file changed, retrieve the bodies
+    // of unchanged siblings too so that cross-file exceptions still apply.
+    for (const i of unchanged) await readPart(i);
+    const updated = checks.some(part => part.etag || part.lastModified) ? {parts: checks} : {};
+    return {notModified: false, text: parts.join("\n"), validators: updated};
+  }
+
+  async function fetchFile(address, validators, signal, limit) {
     const previous = safeValidators(validators?.etag, validators?.lastModified);
     const headers = {};
     if (previous.etag) headers["If-None-Match"] = previous.etag;
     if (previous.lastModified) headers["If-Modified-Since"] = previous.lastModified;
     let response;
-    if (needsDataConsent(address, categoryId)) {
-      // Check every download, including restored and scheduled subscriptions.
-      const permissions = await browser.permissions.getAll();
-      if (!permissions.data_collection?.includes("authenticationInfo")) throw new Error("customSubscriptionConsent");
-    }
     try {
       response = await fetch(address, {
         credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", mode: "cors",
-        cache: "no-store", headers, signal: AbortSignal.timeout(25000)
+        cache: "no-store", headers, signal
       });
     } catch {
       throw new Error("downloadFailed");
@@ -167,7 +216,7 @@ globalThis.NetwardenListSources = (() => {
       await response.body?.cancel();
       throw new Error("downloadFailed");
     }
-    const text = await readText(response.body, response.headers.get("content-length"));
+    const text = await readText(response.body, response.headers.get("content-length"), signal, limit);
     return { notModified: false, text, validators: updated };
   }
 
@@ -179,5 +228,6 @@ globalThis.NetwardenListSources = (() => {
     return readText(file.stream(), file.size, signal);
   }
 
-  return Object.freeze({ presets, categories, catalog, categoryFor, previewAddress, normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
+  return Object.freeze({ defaults, isDefault, ublockParts, presets, categories, catalog, categoryFor, previewAddress,
+    normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
 })();

@@ -11,6 +11,8 @@ import { nativeReceipt } from "./warning-navigation.mjs";
 
 const neutral = "preset-control.test";
 const manual = "manual-diagnostic.test";
+const starterIds = ["easylist", "easyprivacy", "peterlowe", "ublockads", "ublockbadware", "urlhaus", "adguardfr"];
+export const presetIds = ["hagezi", "adguard", "threats", "oisd", "stevenblack", ...starterIds];
 
 export const categoryFixtures = Object.entries(NetwardenListSources.categories).map(([id, address]) => {
   const blocked = id + ".category.test";
@@ -22,8 +24,11 @@ function suffixes(host) {
   return labels.map((_, i) => labels.slice(i).join("."));
 }
 
-function probes(text, dnsEndAnchors) {
-  const parsed = NetwardenListParser.parse(text, {dnsEndAnchors});
+function probes(text, id) {
+  const dnsEndAnchors = id === "adguard";
+  const adblockOnly = starterIds.includes(id) && id !== "peterlowe" && id !== "urlhaus";
+  const ublockAll = id === "ublockads" || id === "ublockbadware";
+  const parsed = NetwardenListParser.parse(text, {dnsEndAnchors, adblockOnly, ublockAll});
   const listed = new Set(parsed.domains);
   const exceptions = new Set(parsed.exceptions);
   const domainCount = exceptions.size ? parsed.domains.reduce((count, item) =>
@@ -79,6 +84,11 @@ async function readSnapshot(directory, id) {
 
 export async function presetFixtures(directory) {
   const fixtures = [];
+  assert.deepEqual(Object.keys(NetwardenListSources.presets).sort(), presetIds.toSorted());
+  assert.deepEqual(Object.keys(NetwardenListSources.defaults).sort(), starterIds.toSorted());
+  assert.equal(new Set(NetwardenListSources.ublockParts).size, 5);
+  assert.equal(NetwardenListSources.ublockParts[2], NetwardenListSources.presets.ublockads);
+  assert.ok(new URL(NetwardenListSources.presets.peterlowe).search);
   const root = directory && await realpath(directory);
   if (root) {
     const metadata = await lstat(root);
@@ -86,18 +96,111 @@ export async function presetFixtures(directory) {
   }
   for (const [id, address] of Object.entries(NetwardenListSources.presets)) {
     let text;
-    if (root) text = await readSnapshot(root, id);
-    else if (id === "adguard") text = "||ads.adguard.example^\n@@||safe.ads.adguard.example^|\n";
-    else if (id === "oisd") text = "[Adblock Plus]\n! Title: oisd big\n||ads.oisd.example^\n";
-    else if (id === "stevenblack") text = "# StevenBlack hosts\n127.0.0.1 localhost\n0.0.0.0 ads.stevenblack.example\n";
-    else text = Array.from({length: 300}, (_, i) => "entry" + i + "." + id + ".example").join("\n");
-    fixtures.push({id, address, text, ...probes(text, id === "adguard")});
+    const starter = starterIds.includes(id);
+    if (root) {
+      try { text = await readSnapshot(root, id); }
+      catch (error) {
+        // Existing five-file snapshot directories remain usable.
+        if (!starter || error.code !== "ENOENT") throw error;
+      }
+    }
+    if (text === undefined) {
+      if (id === "adguard") text = "||ads.adguard.example^\n@@||safe.ads.adguard.example^|\n";
+      else if (id === "oisd") text = "[Adblock Plus]\n! Title: oisd big\n||ads.oisd.example^\n";
+      else if (id === "stevenblack") text = "# StevenBlack hosts\n127.0.0.1 localhost\n0.0.0.0 ads.stevenblack.example\n";
+      else if (id === "peterlowe" || id === "urlhaus") text = "# Hosts\n127.0.0.1 ads." + id + ".example\n";
+      else if (starter) text = "! Fixture\n||ads." + id + ".example^\n@@||safe.ads." + id + ".example^\n";
+      else text = Array.from({length: 300}, (_, i) => "entry" + i + "." + id + ".example").join("\n");
+      if (id === "easylist" || id === "easyprivacy") text += "||shared.tracker.example^\n";
+    }
+    fixtures.push({id, address, starter, text, ...probes(text, id)});
   }
   return fixtures;
 }
 
 export function presetHosts(presets) {
-  return [neutral, manual, ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.child, p.excepted].filter(Boolean))];
+  return [neutral, manual, ...NetwardenListSources.ublockParts.map(url => new URL(url).hostname),
+    ...presets.flatMap(p => [new URL(p.address).hostname, p.blocked, p.child, p.excepted].filter(Boolean))];
+}
+
+function downloads(site, address) {
+  return site.hits.filter(hit => "https://" + hit.host + hit.path === address && hit.method === "GET").length;
+}
+
+export function checkPresetDownloads(site, rounds, extra) {
+  for (const preset of [...site.presets, ...categoryFixtures]) {
+    const expected = (preset.starter ? rounds : 0) + Number(preset.id === extra);
+    const urls = preset.id === "ublockads" ? NetwardenListSources.ublockParts : [preset.address];
+    for (const url of urls) assert.equal(downloads(site, url), expected, "HTTPS downloads for " + url);
+  }
+}
+
+export async function testDefaultLists(site, open, extensionUrl, set) {
+  const options = await open(extensionUrl + "/options.html");
+  const send = message => options.evaluate("chrome.runtime.sendMessage(" + JSON.stringify(message) + ")");
+  const lists = () => send({type: "getLists"});
+  const defaults = site.presets.filter(preset => preset.starter);
+  const remove = (name, info) => send({type: "removeList", name, sourceId: info.id});
+  async function installed() {
+    await until("seven starter subscriptions registered", async () => (await lists()).lists.length === starterIds.length);
+    const catalog = await until("first check for the seven starter lists", async () => {
+      const state = await lists();
+      return state.lists.length === starterIds.length &&
+        state.lists.every(row => state.refresh[row.name]?.status !== "pending") && state;
+    }, 60000);
+    const result = new Map();
+    for (const row of catalog.lists) {
+      const info = catalog.refresh[row.name];
+      assert.equal(info.status, "current", row.name);
+      assert.equal(info.type, "https");
+      result.set(info.preset, {name: row.name, id: info.id, blocked: row.blocked});
+    }
+    assert.deepEqual([...result.keys()].sort(), starterIds.toSorted());
+    for (const preset of defaults) {
+      const {host, pathname} = new URL(preset.address);
+      const row = result.get(preset.id);
+      assert.equal(row.name, host + pathname, preset.id);
+      assert.equal(row.blocked, preset.domainCount, preset.id);
+    }
+    return result;
+  }
+  try {
+    const first = await installed();
+    checkPresetDownloads(site, 1);
+    assert.equal((await send({type: "getSettings"})).offerDefaultLists, undefined);
+    await until("first activation offer retired", () => options.evaluate(
+      "document.getElementById('default-lists-offer')?.hidden && document.querySelectorAll('#imported-lists li').length === 7"));
+    if (!process.env.NETWARDEN_PRESET_FIXTURES) {
+      await until("domain counts available for completed lists", () => options.evaluate(
+        "document.querySelector('#count-list-domains:enabled')?.checkVisibility() && " +
+        "!document.getElementById('imported-lists').innerText.includes(NetwardenI18n.t('en', 'firstDownload'))"));
+      assert.equal(await options.evaluate("document.getElementById('domain-count-result').textContent"), "");
+      await options.click("#count-list-domains");
+      await until("shared domain counted only once", () => options.evaluate(
+        "document.getElementById('domain-count-result').textContent === NetwardenI18n.t('en', 'domainTotals', {unique:8, duplicates:1})"));
+    }
+    const chosen = first.get("peterlowe");
+    assert.equal((await remove(chosen.name, chosen)).ok, true);
+    await until("removal clears the previous count", () => options.evaluate(
+      "document.querySelectorAll('#imported-lists li').length === 6 && !document.getElementById('domain-count-result').textContent"));
+    await set({enabled: false});
+    await set({enabled: true});
+    assert.equal((await lists()).lists.length, 6);
+    checkPresetDownloads(site, 1);
+    await until("missing sources can be added explicitly", () => options.evaluate(
+      "document.querySelectorAll('#imported-lists li').length === 6 && !!document.querySelector('#add-default-lists:enabled')"));
+    await options.click("#add-default-lists");
+    const second = await installed();
+    checkPresetDownloads(site, 1, "peterlowe");
+    assert.notEqual(second.get("peterlowe").id, chosen.id);
+    for (const id of starterIds) if (id !== "peterlowe") assert.deepEqual(second.get(id), first.get(id), id);
+  } finally {
+    try {
+      const {lists: rows, refresh} = await lists();
+      for (const row of rows) assert.equal((await remove(row.name, refresh[row.name])).ok, true);
+      assert.deepEqual((await lists()).lists, []);
+    } finally { await options.close(); }
+  }
 }
 
 export async function testCategoryDiagnostics(browser, options, open, targets, extensionUrl, set, site, listRecords) {
@@ -191,6 +294,7 @@ export async function testCategoryDiagnostics(browser, options, open, targets, e
 
 export async function testPresetFiltering(preset, site, open, options, selectValue, listRecords) {
   const source = new URL(preset.address);
+  const before = downloads(site, source.href);
   const probe = await open("https://destination.test/preset-origin");
   const navigation = await open("about:blank");
   async function check(host, stage, allow) {
@@ -220,8 +324,8 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     await check(preset.blocked, "before", true);
     if (preset.child) await check(preset.child, "before", true);
     await check(neutral, "before", true);
-    const downloads = () => site.hits.filter(hit => hit.host === source.host && hit.path === source.pathname).length;
-    assert.equal(downloads(), 0, "Opening settings must not fetch an optional preset");
+    assert.equal(downloads(site, source.href), before, "Opening settings must not fetch a preset");
+    if (!preset.starter) assert.equal(before, 0, "Optional sources must wait until selected");
     if (preset.category) {
       await options.click("#category-" + preset.id);
     } else {
@@ -233,7 +337,7 @@ export async function testPresetFiltering(preset, site, open, options, selectVal
     try {
       const [record] = await listRecords();
       assert.equal(record.name, source.host + source.pathname);
-      assert.equal(downloads(), 1, "The selected source must be fetched once on import");
+      assert.equal(downloads(site, source.href), before + 1, "The selected source must be fetched once on import");
       assert.equal(record.blocked, preset.domainCount);
       await check(preset.blocked, "installed", false);
       if (preset.child) await check(preset.child, "installed", false);

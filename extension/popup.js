@@ -9,6 +9,8 @@
   const enable = document.getElementById("enable");
   const disable = document.getElementById("disable");
   const globalToggle = document.getElementById("global-toggle");
+  const offer = document.getElementById("default-lists-offer");
+  const useDefaults = document.getElementById("use-default-lists");
   const actions = document.getElementById("primary-actions");
   const scope = document.getElementById("scope");
   const policy = NetwardenPolicy;
@@ -26,12 +28,14 @@
   let language = "auto";
   let busy = false;
 
-  function display(settings) {
+  function display({settings, offerDefaultLists}, regular = false) {
     language = settings.language;
     ui.setTheme(settings.theme);
     ui.localize(language);
     const translate = (key) => NetwardenI18n.t(language, key);
     current = settings;
+    offer.hidden = offerDefaultLists !== true || !regular || settings.enabled || !!chrome.extension?.inIncognitoContext;
+    useDefaults.disabled = offer.hidden;
     const site = settings.enabled && target;
     pause = site && policy.pausedSite(settings, site.host);
     const active = settings.enabled && !pause;
@@ -97,12 +101,14 @@
 
   async function selectedTab() {
     // When the controls open as a page, they never manage a different tab.
-    if (await chrome.tabs.getCurrent()) return null;
+    const ownTab = await chrome.tabs.getCurrent();
+    if (ownTab) return {target: null, regular: ownTab.incognito === false};
     const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-    if (!Number.isInteger(tab?.id) || tab.id < 0 || !/^https?:\/\//.test(tab.url)) return;
+    const regular = tab?.incognito === false;
+    if (!Number.isInteger(tab?.id) || tab.id < 0 || !/^https?:\/\//.test(tab.url)) return {regular};
     const host = policy.normalizeHost(new URL(tab.url).hostname);
     if (!host || tab.pendingUrl) throw new Error("siteChanged");
-    return {tabId: tab.id, windowId: tab.windowId, url: tab.url, host, incognito: tab.incognito !== false};
+    return {regular, target: {tabId: tab.id, windowId: tab.windowId, url: tab.url, host, incognito: !regular}};
   }
 
   async function setEnabled(enabled, choice) {
@@ -113,11 +119,14 @@
     version++;
     for (const button of Object.values(levels)) button.disabled = true;
     globalToggle.disabled = diagnose.disabled = review.disabled = true;
+    useDefaults.disabled = true;
     feedback.textContent = "";
     try {
-      const next = await ui.send(site ?
+      const request = site ?
         {type: "setSiteLevel", level: choice, target, expectedLevel: level, expectedPause: pause || null} :
-        {type: "setPopupProtection", enabled, target});
+        {type: "setPopupProtection", enabled, target};
+      if (!site && enabled && !current.enabled && !offer.hidden && useDefaults.checked) request.useDefaultLists = true;
+      const next = await ui.send(request);
       busy = false;
       reviewToken = undefined;
       display(next);
@@ -182,16 +191,17 @@
   async function refresh() {
     const stamp = ++version;
     try {
-      const [settings, tab] = await Promise.all([ui.send({type: "getSettings"}), selectedTab()]);
-      const pending = !globalThis.NetwardenFirefox && tab && !tab.incognito && settings.enabled ?
+      const [response, {target: tab, regular}] = await Promise.all([ui.send({type: "getSettings"}), selectedTab()]);
+      const pending = !globalThis.NetwardenFirefox && tab && regular && response.settings.enabled ?
         await chrome.runtime.sendMessage({type: "getPendingWarning", tabId: tab.tabId, windowId: tab.windowId}) : null;
       if (stamp !== version) return;
       target = tab;
       reviewToken = pending?.ok ? pending.token : undefined;
-      display(settings);
+      display(response, regular);
     } catch (error) {
       if (stamp !== version) return;
       current = undefined;
+      offer.hidden = true;
       reviewToken = undefined;
       review.hidden = true;
       globalToggle.disabled = true;
@@ -255,7 +265,7 @@
     }
   });
   (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
-    if (area === "local" && changes.settings && !busy) void refresh();
+    if (area === "local" && (changes.settings || (!offer.hidden && changes.listRefreshRevision)) && !busy) void refresh();
     // The popup can be open before the browser finishes committing its error page.
     const change = area === "session" && changes.navigationWarnings;
     if (change && !busy && (change.newValue?.[target?.tabId]?.token !== change.oldValue?.[target?.tabId]?.token || !current)) {
