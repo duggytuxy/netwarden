@@ -23,6 +23,6 @@
     "test": "node --test --test-isolation=none \"tests/*.test.cjs\""
   },
   "devDependencies": {
-    "eslint": "10.16.0"
+    "eslint": "10.17.0"
   }
 }
