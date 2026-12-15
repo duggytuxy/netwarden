@@ -7,6 +7,9 @@
   const status = document.getElementById("save-status");
   const loadStatus = document.getElementById("load-status");
   const chip = document.getElementById("state-chip");
+  const offer = document.getElementById("default-lists-offer");
+  const activate = document.getElementById("activate-protection");
+  const useDefaults = document.getElementById("use-default-lists");
   const inspector = document.getElementById("script-inspector");
   const inspectSite = document.getElementById("inspect-site");
   const inspectButton = document.getElementById("inspect-button");
@@ -80,6 +83,7 @@
   function display(settings) {
     const previous = stored;
     stored = settings;
+    if (settings.enabled) offer.hidden = true;
     for (const key of fields) {
       if (!drafts.has(key) && valueOf(key) !== asInput(key, settings)) writeField(key, settings);
     }
@@ -168,13 +172,14 @@
     }
   }
 
-  async function startInspector() {
+  async function startRegularTools(offerDefaultLists) {
     try {
       const tab = await chrome.tabs.getCurrent();
       if (tab?.incognito !== false || chrome.extension.inIncognitoContext) return;
     } catch {
       return;
     }
+    offer.hidden = offerDefaultLists !== true || stored.enabled;
     document.getElementById("inspect-form").addEventListener("submit", inspect);
     inspector.hidden = false;
     NetwardenOptionsPreview.start(waitForWrites);
@@ -188,16 +193,17 @@
       pending.delete(key);
       activeField = key;
       const request = {type: "updateSettings", patch: {[key]: edit.value}};
+      if (key === "enabled" && edit.useDefaultLists && !offer.hidden) request.useDefaultLists = true;
       if (key === "pausedSites") request.previousSites = edit.base;
       else if (lists.includes(key)) request.previousList = edit.base;
       try {
-        const settings = await ui.send(request);
+        const {settings} = await ui.send(request);
         if (drafts.get(key) === edit) drafts.delete(key);
         else drafts.get(key).base = settings[key];
         display(settings);
       } catch (error) {
         const conflict = error.message === "siteChanged" || error.message === "listChanged";
-        const latest = await ui.send({type: "getSettings"}).catch(() => stored);
+        const latest = await ui.send({type: "getSettings"}).catch(() => ({settings: stored}));
         // Never replay an edit based on a superseded list over another tab's changes.
         if (conflict || drafts.get(key) === edit) {
           drafts.delete(key);
@@ -207,7 +213,8 @@
         feedback = error.message === "siteChanged" ? "pausedListChanged" :
           known.includes(error.message) ? error.message : "updateError";
         if (lists.includes(key)) document.getElementById(key + "-error").textContent = translate(feedback);
-        display(latest);
+        if (latest.offerDefaultLists !== true) offer.hidden = true;
+        display(latest.settings);
       }
     }
   }
@@ -229,7 +236,10 @@
       showStatus();
       return;
     }
-    const edit = {value, base: drafts.get(key)?.base ?? stored[key]};
+    return enqueue(key, {value, base: drafts.get(key)?.base ?? stored[key]});
+  }
+
+  function enqueue(key, edit) {
     drafts.set(key, edit);
     pending.set(key, edit);
     feedback = "saved";
@@ -242,6 +252,16 @@
     showStatus();
     return writing;
   }
+
+  activate.addEventListener("click", async () => {
+    if (offer.hidden || activate.disabled || editor.disabled || stored?.enabled !== false) return;
+    activate.disabled = useDefaults.disabled = true;
+    try {
+      await enqueue("enabled", {value: true, useDefaultLists: useDefaults.checked});
+    } finally {
+      activate.disabled = useDefaults.disabled = false;
+    }
+  });
 
   form.addEventListener("input", event => {
     if (event.target === inspectSite) {
@@ -274,12 +294,14 @@
   form.addEventListener("submit", event => event.preventDefault());
   (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.listRefreshRevision) offer.hidden = true;
     if (changes.settings || changes.listRefreshRevision) NetwardenOptionsPreview.invalidate();
     if (changes.settings?.newValue && stored) display(changes.settings.newValue);
   });
 
   NetwardenBackupPanel.start(result => {
     drafts.clear();
+    offer.hidden = true;
     for (const key of lists) clearError(key);
     feedback = "autosave";
     NetwardenOptionsPreview.clear();
@@ -291,9 +313,9 @@
     return () => { editor.disabled = false; };
   });
   localize();
-  ui.send({type: "getSettings"}).then(settings => {
+  ui.send({type: "getSettings"}).then(({settings, offerDefaultLists}) => {
     display(settings);
-    startInspector();
+    startRegularTools(offerDefaultLists);
   }).catch(error => {
     loadStatus.textContent = translate(error.message === "unsupportedRule" ? "unsupportedRule" : "loadError");
   });

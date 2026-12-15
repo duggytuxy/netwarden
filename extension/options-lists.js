@@ -7,6 +7,11 @@ globalThis.NetwardenListsPanel = (() => {
   const file = document.getElementById("list-file");
   const url = document.getElementById("list-url");
   const list = document.getElementById("imported-lists");
+  const addDefaults = document.getElementById("add-default-lists");
+  const defaults = Object.keys(NetwardenListSources.defaults || {});
+  const countRow = document.getElementById("domain-count");
+  const countButton = document.getElementById("count-list-domains");
+  const countResult = document.getElementById("domain-count-result");
   const choose = document.getElementById("choose-file");
   const copy = document.getElementById("choose-copy");
   const status = document.getElementById("import-status");
@@ -45,6 +50,9 @@ globalThis.NetwardenListsPanel = (() => {
   let message = "";
   let categoryMessage = false;
   let busy = false;
+  let reloadNeeded = false;
+  let countRevision = 0;
+  let domainCount;
 
   function translate(key, substitutions) {
     return NetwardenI18n.t(language, key, substitutions);
@@ -116,14 +124,57 @@ globalThis.NetwardenListsPanel = (() => {
     document.getElementById("custom-consent-help").hidden = globalThis.NetwardenFirefox !== true;
     document.getElementById("preset-field").hidden = !preset;
     document.getElementById("threats-help").hidden = source.value !== "threats";
+    document.getElementById("ublock-help").hidden = source.value !== "ublockads";
     document.getElementById("preset-url").textContent = preset || "";
     choose.textContent = translate(canLink() ? "linkFile" : "chooseFile");
     copy.hidden = !canLink();
     document.getElementById("file-name").textContent = cleanLabel(selectedHandle?.name || file.files[0]?.name || "") || translate("noFile");
   }
 
+  function invalidateCount() {
+    countRevision++;
+    domainCount = undefined;
+    countResult.textContent = "";
+  }
+
+  function showCount() {
+    let withDomains = 0;
+    countRow.hidden = !subscriptionsAllowed || !summaries.some(item => item.blocked > 0 && ++withDomains === 2);
+    countButton.disabled = countRow.hidden || busy || domainCount === "loading";
+    if (!domainCount || countRow.hidden) countResult.textContent = "";
+    else if (typeof domainCount === "string") countResult.textContent = translate(domainCount);
+    else {
+      const numbers = new Intl.NumberFormat(NetwardenI18n.resolveLanguage(language));
+      countResult.textContent = translate("domainTotals", {
+        unique: numbers.format(domainCount.unique), duplicates: numbers.format(domainCount.duplicates)
+      });
+    }
+  }
+
+  countButton.addEventListener("click", async () => {
+    if (busy || !subscriptionsAllowed || countRow.hidden || countButton.disabled) return;
+    const revision = ++countRevision;
+    domainCount = "loading";
+    showCount();
+    try {
+      const reply = await chrome.runtime.sendMessage({type: "countListDomains"});
+      if (revision !== countRevision) return;
+      domainCount = reply?.ok && [reply.unique, reply.duplicates].every(n => Number.isSafeInteger(n) && n >= 0) ?
+        {unique: reply.unique, duplicates: reply.duplicates} : "domainCountUnavailable";
+    } catch {
+      if (revision !== countRevision) return;
+      domainCount = "domainCountUnavailable";
+    }
+    showCount();
+  });
+
   function showLists() {
     showCategories();
+    showCount();
+    const installed = new Set(Object.values(refresh).filter(info => info.type === "https").map(info => info.matchingPreset || info.preset));
+    addDefaults.disabled = busy || !subscriptionsAllowed || defaults.every(id => installed.has(id));
+    const names = Array.from(source.options).filter(option => defaults.includes(option.value)).map(option => option.textContent);
+    document.getElementById("default-list-names").textContent = translate("defaultListNames", {names: names.join(" · ")});
     const numbers = new Intl.NumberFormat(NetwardenI18n.resolveLanguage(language));
     const dates = new Intl.DateTimeFormat(NetwardenI18n.resolveLanguage(language), {dateStyle: "short", timeStyle: "short"});
     const entries = summaries.map((item, index) => {
@@ -135,7 +186,7 @@ globalThis.NetwardenListsPanel = (() => {
       name.dir = "auto";
       name.textContent = label;
       const counts = document.createElement("small");
-      counts.textContent = translate("ruleCounts", {
+      counts.textContent = info.status === "pending" ? translate("firstDownload") : translate("ruleCounts", {
         domains: numbers.format(item.blocked),
         exceptions: numbers.format(item.exceptions),
         urls: numbers.format(item.urls),
@@ -147,7 +198,7 @@ globalThis.NetwardenListsPanel = (() => {
       if (info.type === "file") sourceKey = info.status === "needsReconnect" ? "reconnectNeeded" : "linkedFile";
       const notes = [translate(sourceKey)];
       if (info.origin && (info.category || info.preset)) notes.push(info.origin);
-      if (info.status === "error") notes.push(translate("refreshFailed"));
+      if (info.status === "error") notes.push(translate(item.blocked || item.urls ? "refreshFailed" : "downloadFailed"));
       for (const key of ["lastChecked", "lastUpdated"]) {
         if (Number.isSafeInteger(info[key]) && info[key] > 0) notes.push(translate(key, {time: dates.format(info[key])}));
       }
@@ -198,6 +249,8 @@ globalThis.NetwardenListsPanel = (() => {
   async function run(action, success = "", category = false) {
     if (busy) return;
     busy = true;
+    invalidateCount();
+    countButton.disabled = true;
     editor.disabled = true;
     showCategories();
     for (const button of list.querySelectorAll("button")) button.disabled = true;
@@ -221,6 +274,7 @@ globalThis.NetwardenListsPanel = (() => {
       busy = false;
       editor.disabled = false;
       showLists();
+      if (reloadNeeded && !document.hidden) reloadLists();
     }
   }
 
@@ -289,23 +343,27 @@ globalThis.NetwardenListsPanel = (() => {
     }
   }
 
-  async function importSubscription(address, category) {
+  async function importSubscription(address, category, preset) {
     if (!subscriptionsAllowed) throw new Error("regularWindowRequired");
     const location = new URL(NetwardenListSources.normalizeUrl(address));
-    if (NetwardenListSources.needsDataConsent(location.href, category) && !await NetwardenListSources.requestDataConsent()) {
+    if (NetwardenListSources.needsDataConsent(location.href, category, preset) && !await NetwardenListSources.requestDataConsent()) {
       throw new Error("customSubscriptionConsent");
     }
     const name = await sourceName(location.host + location.pathname);
     const importToken = await beginImport(name, location.href);
-    const download = await chrome.runtime.sendMessage({type: "downloadSubscription", url: location.href, category});
+    const selected = preset ? {preset} : {};
+    const download = await chrome.runtime.sendMessage({type: "downloadSubscription", url: location.href, category, ...selected});
     if (!download?.ok) throw new Error(download?.error || "downloadFailed");
     return request({type: "importList", name, importToken, text: download.text,
-      source: {type: "https", url: location.href, validators: download.validators, category}});
+      source: {type: "https", url: location.href, validators: download.validators, category, ...selected}});
   }
 
   async function importSource() {
     if (source.value === "file") return importFile(selectedHandle);
-    if (source.value !== "url") return importSubscription(NetwardenListSources.presets[source.value]);
+    if (source.value !== "url") {
+      const preset = defaults.includes(source.value) ? source.value : undefined;
+      return importSubscription(NetwardenListSources.presets[source.value], undefined, preset);
+    }
     const entered = url.value;
     const result = await importSubscription(entered.trim());
     if (url.value === entered) url.value = "";
@@ -334,6 +392,11 @@ globalThis.NetwardenListsPanel = (() => {
   }
 
   source.addEventListener("change", () => { showMessage(); showSource(); });
+  addDefaults.addEventListener("click", async () => {
+    if (busy || !subscriptionsAllowed || addDefaults.disabled) return;
+    showMessage("importing");
+    await run(() => request({type: "addDefaultLists"}), "defaultListsAdded");
+  });
   choose.addEventListener("click", async () => {
     if (!canLink()) return file.click();
     try {
@@ -354,12 +417,17 @@ globalThis.NetwardenListsPanel = (() => {
     showMessage("importing");
     void run(importSource, "listImported");
   });
+  function reloadLists() {
+    reloadNeeded = busy;
+    if (!busy) void run(() => request({type: "getLists"}));
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void run(() => request({ type: "getLists" }));
+    if (document.visibilityState === "visible") reloadLists();
   });
   (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
-    if (area === "local" && Object.hasOwn(changes, "listRefreshRevision") && !document.hidden) {
-      void run(() => request({type: "getLists"}));
+    if (area === "local" && Object.hasOwn(changes, "listRefreshRevision")) {
+      invalidateCount();
+      if (!document.hidden) reloadLists();
     }
   });
 
@@ -372,6 +440,7 @@ globalThis.NetwardenListsPanel = (() => {
 
   void run(() => request({ type: "getLists" }));
   function restored(result) {
+    invalidateCount();
     summaries = result.lists;
     refresh = result.refresh || {};
     showMessage();

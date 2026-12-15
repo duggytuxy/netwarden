@@ -12,6 +12,7 @@
   ]);
   const domainRule = /^(@@)?\|\|([^\s|^$]+)\^$/;
   const dnsDomainRule = /^(@@)?\|\|([^\s|^$]+)\^\|?$/;
+  const allCancellation = /^((?:@@)?\|\|[^\s|^$]+\^)\$(?:all,badfilter|badfilter,all)$/;
 
   function exceedsSizeLimit(text) {
     if (text.length > maxBytes) return true;
@@ -77,12 +78,12 @@
     }
   }
 
-  function* parseSteps(text, {dnsEndAnchors = false} = {}) {
+  function* parseSteps(text, {dnsEndAnchors = false, adblockOnly = false, ublockAll = false} = {}) {
     if (typeof text !== "string") throw new TypeError("Expected filter list text");
     if (exceedsSizeLimit(text)) throw new RangeError("Filter list exceeds 32 MiB");
     // Both ^ and a trailing | mark the end of an AdGuard DNS hostname mask.
     // A leading single | is exact-host syntax and stays distinct.
-    const wholeHost = dnsEndAnchors ? dnsDomainRule : domainRule;
+    const wholeHost = dnsEndAnchors && !adblockOnly ? dnsDomainRule : domainRule;
     const domains = new Set();
     const exceptions = new Set();
     const urls = new Set();
@@ -98,29 +99,45 @@
 
     // badfilter cancels the matching rule text, regardless of its position. A hosts-file
     // mapping for the same name is a separate rule and stays effective.
-    if (/\$badfilter/i.test(text)) {
+    function disabledTarget(line) {
+      if (ublockAll === true) {
+        const cancel = allCancellation.exec(line);
+        if (cancel) return cancel[1] + "$all";
+      }
+      if (/\$badfilter$/i.test(line) && !/\s/.test(line)) {
+        const target = line.slice(0, -"$badfilter".length);
+        if (ublockAll !== true || !target.includes("$")) return target;
+      }
+    }
+    if (/\$badfilter/i.test(text) || (ublockAll === true && text.includes("$all,badfilter"))) {
       for (const line of rules(text, { skipped: 0 })) {
         if (line === null) { yield; continue; }
-        if (/\$badfilter$/i.test(line) && !/\s/.test(line)) {
-          add(disabled, line.slice(0, -"$badfilter".length));
-        }
+        const target = disabledTarget(line);
+        if (target !== undefined) add(disabled, target);
       }
     }
 
     for (const line of rules(text, tally)) {
       if (line === null) { yield; continue; }
-      if (disabled.size && (disabled.has(line) ||
-          (/\$badfilter$/i.test(line) && disabled.has(line.slice(0, -"$badfilter".length))))) continue;
-      if (/^https?:\/\//i.test(line)) {
-        const url = exactURL(line);
-        if (url) add(urls, url);
-        else tally.skipped++;
-        continue;
-      }
-      const adblock = (line[0] === "|" || line[0] === "@") && wholeHost.exec(line);
+      if (disabled.size && (disabled.has(line) || disabledTarget(line) !== undefined)) continue;
+      // Only a complete host with this one modifier can use the normal network scope.
+      // Never promote a path, a document-only filter or a contextual rule to a host.
+      const adblock = (line[0] === "|" || line[0] === "@") && (ublockAll === true && line.endsWith("^$all") ?
+        domainRule.exec(line.slice(0, -"$all".length)) : wholeHost.exec(line));
       if (adblock) {
         const host = importableHost(adblock[2]);
         if (host) add(adblock[1] ? exceptions : domains, host);
+        else tally.skipped++;
+        continue;
+      }
+      // Bare patterns in browser filter lists can be filenames or partial selectors.
+      if (adblockOnly === true) {
+        tally.skipped++;
+        continue;
+      }
+      if (/^https?:\/\//i.test(line)) {
+        const url = exactURL(line);
+        if (url) add(urls, url);
         else tally.skipped++;
         continue;
       }

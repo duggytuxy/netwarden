@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
 import { adPrivacyHosts, respondAdPrivacy, testAdPrivacy, testPlayerReports } from "./helpers/ad-privacy.mjs";
-import { foreignProfileAds, testReservedSpaces, testSiteCosmetics } from "./helpers/site-cosmetics.mjs";
+import { foreignProfileAds, testIPLookup, testReservedSpaces, testSiteCosmetics,
+  testTVGuide, tvGuideScripts } from "./helpers/site-cosmetics.mjs";
 import { testDailymotionSkip } from "./helpers/dailymotion-player.mjs";
 import { testYouTubePlayer } from "./helpers/youtube-player.mjs";
 import { respondYouTubePlayerData, testYouTubePlayerData } from "./helpers/youtube-player-data.mjs";
@@ -27,7 +28,8 @@ import { startWebSocketFixture, testWebSocketFiltering, webSocketMaps } from "./
 import { httpsSubscriptions, testHttpsRefresh } from "./helpers/https-refresh.mjs";
 import { testCatalogTransfer, testSettingsTransfer } from "./helpers/settings-transfer.mjs";
 import { registerPackage } from "./helpers/packed-profile.mjs";
-import { categoryFixtures, presetFixtures, presetHosts, testPresetFiltering, testCategoryDiagnostics } from "./helpers/preset-filtering.mjs";
+import { categoryFixtures, checkPresetDownloads, presetFixtures, presetHosts, presetIds,
+  testDefaultLists, testPresetFiltering, testCategoryDiagnostics } from "./helpers/preset-filtering.mjs";
 
 const extension = fileURLToPath(new URL("../extension", import.meta.url));
 const packed = process.env.NETWARDEN_CRX;
@@ -72,6 +74,8 @@ async function localServer(temp) {
   const chapters = await readFile(new URL("./fixtures/chapters.webm", import.meta.url));
   const presets = await presetFixtures(process.env.NETWARDEN_PRESET_FIXTURES);
   const feeds = new Map([...presets, ...categoryFixtures].map(preset => [new URL(preset.address).href, preset.text]));
+  // The main uBlock file contains the probe. Serve its four companions locally too.
+  for (const url of NetwardenListSources.ublockParts) if (!feeds.has(url)) feeds.set(url, "! Fixture\n");
   feeds.set("https://destination.test/custom.txt", "https://destination.test/nested?custom=1\n");
   const hits = [];
   const subscription = httpsSubscriptions();
@@ -127,6 +131,11 @@ async function localServer(temp) {
     if (feed !== undefined) {
       res.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": "*" });
       res.end(feed);
+      return;
+    }
+    if (tvGuideScripts.has("https://" + req.headers.host + req.url)) {
+      res.writeHead(200, {"content-type": "text/javascript", "cache-control": "no-store"});
+      res.end("document.currentScript.dataset.executed = 'yes'");
       return;
     }
     if (req.url.startsWith("/source-check.js")) {
@@ -194,7 +203,7 @@ async function localServer(temp) {
 }
 
 // The seven chapter fixtures play the full opening, adding about 26 seconds to the suite.
-test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 150000 }, async t => {
+test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium profile", { timeout: 180000 }, async t => {
   const temp = await mkdtemp(join(tmpdir(), "netwarden-chromium-"));
   let browser;
   let server;
@@ -209,7 +218,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       new URL(adRelay).hostname, "flffetre.net", embeddedFixture, idnFixture,
       "youtube.com", "m.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "media.googlevideo.com",
       "securepubads.g.doubleclick.net", "googleads.g.doubleclick.net",
-      "www.lemonde.fr", "www.lefigaro.fr", "www.theverge.com", "www.theguardian.com",
+      "www.lemonde.fr", "www.lefigaro.fr", "www.theverge.com", "www.theguardian.com", "whatsmyip.com",
+      ...new Set(Array.from(tvGuideScripts.keys(), url => new URL(url).hostname)),
       "www.marmiton.org", "www.clubic.com", "www.allocine.fr", "www.7sur7.be", "www.techradar.com", ...adPrivacyHosts,
       doubleIdnFixture, ...streamingHosts, ...conversionPixels.map(([host]) => host), ...presetHosts([...site.presets, ...categoryFixtures])]
       .map(host => "MAP " + host + " 127.0.0.1:" + site.port);
@@ -323,6 +333,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await enabled(false);
       assert.equal((await settings()).settings.language, "auto");
       assert.equal((await settings()).settings.mode, "listed");
+      assert.equal((await settings()).offerDefaultLists, true);
       assert.equal(await popup.evaluate("document.querySelector('#active-mode').innerText"),
         await popup.evaluate("NetwardenInterfaceMessages.fr.modeListed"));
       assert.match(await popup.evaluate("chrome.i18n.getUILanguage()"), /^fr(?:[-_]|$)/i);
@@ -334,6 +345,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           "document.getElementById('settings-form')?.hidden === false && document.documentElement.lang === 'fr'"));
         for (const panel of [popup, localizedOptions]) {
           assert.equal(await panel.evaluate("document.querySelector('[data-i18n=installedVersion]').innerText"), "Version " + version);
+          await until("first activation offers the default lists", () => panel.evaluate(
+            "document.querySelector('#default-lists-offer:not([hidden]) #use-default-lists:checked:enabled')?.checkVisibility()"));
         }
         assert.deepEqual(await localizedOptions.evaluate(
           "Array.from(document.querySelectorAll('a[data-i18n=githubRepository]'), link => [link.innerText, link.href])"),
@@ -391,6 +404,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       try {
         assert.equal((await settings()).settings.enabled, false);
         await until("confirmation controls ready", () => panel.evaluate("!!document.querySelector('#enable:enabled')"));
+        assert.equal(await panel.evaluate("document.getElementById('use-default-lists').checked"), true);
+        checkPresetDownloads(site, 0);
         await panel.click("#enable");
         await enabled(true);
       } finally {
@@ -399,6 +414,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       assert.equal((await settings()).settings.enabled, true);
       assert.equal(await page.evaluate("performance.timeOrigin"), inboxDocument);
     });
+
+    await t.test("first activation fetches seven lists and only an explicit request restores a removed source",
+      () => testDefaultLists(site, open, extensionUrl, set));
 
     await t.test("the initial mode allows an external link until its destination is listed", async () => {
       await page.click("#source");
@@ -1433,6 +1451,9 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     });
 
     await t.test("site-specific ad slots collapse while adjacent content and players stay visible", () => testSiteCosmetics(open, set));
+    await t.test("TV guide ad scripts and reservations stop while schedules and controls remain usable",
+      () => testTVGuide(open, set, site));
+    await t.test("the IP lookup page releases the ad space and keeps its results and controls", () => testIPLookup(open));
     await t.test("YouTube activates available ad skip controls and preserves ordinary playback", () => testYouTubePlayer(open, set));
     await t.test("YouTube player metadata suppresses the initial ad request and respects live exceptions",
       () => testYouTubePlayerData(open, set, site));
@@ -1488,8 +1509,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     await t.test("the real toolbar attributes one blocked request to each of the 18 category sources", () =>
       testCategoryDiagnostics(browser, options, open, targets, extensionUrl, set, site, listRecords));
 
-    const presetIds = ["hagezi", "adguard", "threats", "oisd", "stevenblack"];
-    await t.test("all five HTTPS presets import through the options page and survive reopening", async () => {
+    await t.test("all twelve HTTPS presets import through the options page and survive reopening", async () => {
       // Returning from the probe tabs refreshes the list panel and temporarily disables its controls.
       await options.call("Page.bringToFront");
       await until("visible list controls ready for import", () => options.evaluate(
@@ -1510,7 +1530,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         const record = records.find(item => item.name === url.host + url.pathname);
         assert.equal(record.blocked, preset.domainCount);
         if (process.env.NETWARDEN_PRESET_FIXTURES) {
-          assert.ok(record.blocked > (preset.id === "stevenblack" ? 10000 : 100000));
+          if (!preset.starter) assert.ok(record.blocked > (preset.id === "stevenblack" ? 10000 : 100000));
           t.diagnostic(JSON.stringify(record));
         }
       }
@@ -1521,7 +1541,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       } finally { await reopened.close(); }
     });
 
-    await t.test("all five installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options, presetIds.length));
+    await t.test("all twelve installed filter lists round-trip with their original summaries", () => testCatalogTransfer(options, presetIds.length));
 
     await t.test("saving each interface language localizes settings and fits the toolbar panel", async () => {
       await popup.call("Emulation.setDeviceMetricsOverride", {

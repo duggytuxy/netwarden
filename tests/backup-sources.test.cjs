@@ -6,8 +6,9 @@ const {readFileSync} = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const context = vm.createContext({crypto: webcrypto, URL, Blob, TextDecoder});
-for (const name of ["policy", "list-sources", "list-parser", "import-rules", "settings-backup"]) {
+const context = vm.createContext({crypto: webcrypto, URL, Blob, TextDecoder,
+  chrome: {runtime: {getURL: path => "chrome-extension://fixture/" + path}}});
+for (const name of ["policy", "list-sources", "list-parser", "import-rules", "settings-backup", "feed-refresh", "warning-broker"]) {
   vm.runInContext(readFileSync(path.join(__dirname, "../extension", name + ".js"), "utf8"), context);
 }
 const backup = context.NetwardenSettingsBackup;
@@ -92,6 +93,94 @@ test("HTTPS subscriptions preserve their exact address and local file links requ
   assert.equal(plain.source.type, "snapshot");
   assert.equal(plain.source.status, "needsReconnect");
   assert.ok(plain.source.id);
+});
+
+test("version eight preserves the seven preset identities and site levels without serializing validator state", async () => {
+  const entries = Object.entries(context.NetwardenListSources.defaults).map(([preset, url]) => ({
+    summary: {...summary, name: preset},
+    source: {type: "https", preset, url, id: "original-id", validators: {etag: '"private-validator"'}}
+  }));
+  assert.equal(entries.length, 7);
+  for (const extra of [{}, {enabled: true, siteLevels: ["news.test enhanced"], pausedSites: ["pause.test"]}]) {
+    const expected = {...settings, ...extra};
+    const file = await backup.create(expected, entries, async () => rules);
+    const text = await file.text();
+    assert.doesNotMatch(text, /private-validator|original-id/);
+    const [header, ...rows] = text.trim().split("\n").map(JSON.parse);
+    assert.equal(header.version, 8);
+    assert.deepEqual(header.settings.siteLevels, expected.siteLevels || []);
+    assert.deepEqual(rows.map(row => row.subscription), entries.map(({source}) =>
+      ({type: "preset", id: source.preset, url: source.url})));
+    const result = await backup.decode(file, capacity);
+    assert.deepEqual(structuredClone(result.settings), expected);
+    assert.equal(backup.newSubscriptions(result.sources, entries).size, 0);
+    for (const [i, {entry}] of result.sources.entries()) {
+      assert.equal(entry.source.preset, entries[i].source.preset);
+      assert.equal(entry.source.url, entries[i].source.url);
+      assert.equal(entry.source.lastChecked, null);
+      assert.equal(context.NetwardenWarnings.publicSource(entry), undefined);
+    }
+    const fresh = await backup.decode(file, capacity);
+    assert.equal(backup.newSubscriptions(fresh.sources, []).size, 7);
+  }
+});
+
+test("a preset descriptor requires version eight, a matching URL and the exact fields", async () => {
+  const {ublockads, ublockbadware} = context.NetwardenListSources.defaults;
+  const entry = {summary, source: {type: "https", url: ublockads, preset: "ublockads"}};
+  const file = await backup.create({...settings, siteLevels: ["site.test essential"]}, [entry], async () => rules);
+  const [header, row] = (await file.text()).trim().split("\n").map(JSON.parse);
+  const decode = (head, record) => backup.decode(new Blob([JSON.stringify(head), "\n", JSON.stringify(record)]), capacity);
+  await assert.rejects(decode({...header, version: 7}, row), /invalidBackup/);
+  await assert.rejects(decode(header, {...row, name: "list?private=value"}), /invalidBackup/);
+  for (const change of [{id: undefined}, {id: "ublockbadware"}, {id: "unknown"}, {url: ublockbadware},
+    {url: ublockads + "?key=private"}, {url: "https://lists.example/custom"}, {type: "https"},
+    {parts: [ublockads]}, {category: "malware"}]) {
+    await assert.rejects(decode(header, {...row, subscription: {...row.subscription, ...change}}), /invalidBackup/);
+  }
+});
+
+test("manual uAssets backups stay single-file and a change of subscription kind requires review in both directions", async () => {
+  const url = context.NetwardenListSources.defaults.ublockads;
+  const manual = {summary, source: {type: "https", url}};
+  const group = {summary, source: {...manual.source, preset: "ublockads"}};
+  const groupFile = await backup.create(settings, [group], async () => rules);
+  for (const [version, extra] of [[2, {}], [7, {siteLevels: ["site.test enhanced"]}]]) {
+    const file = await backup.create({...settings, ...extra}, [manual], async () => rules);
+    assert.equal(JSON.parse((await file.text()).split("\n")[0]).version, version);
+    const {sources} = await backup.decode(file, capacity);
+    assert.equal(sources[0].entry.source.preset, undefined);
+    assert.equal(backup.newSubscriptions(sources, [manual]).size, 0);
+    assert.ok(backup.newSubscriptions(sources, [group]).has(url));
+  }
+  const {sources} = await backup.decode(groupFile, capacity);
+  assert.ok(backup.newSubscriptions(sources, [manual]).has(url));
+  backup.offline(sources[0].entry);
+  const saved = sources[0].entry.source;
+  assert.equal(saved.type, "snapshot");
+  assert.equal(saved.preset, undefined);
+  assert.equal(saved.url, undefined);
+});
+
+test("list summaries and warning labels never expose subscription paths or infer a new preset from a manual URL", async () => {
+  const {NetwardenListSources: lists, NetwardenFeedRefresh: feeds, NetwardenWarnings: warnings} = context;
+  for (const [preset, url] of Object.entries(lists.defaults)) {
+    const source = await feeds.forImport({type: "https", url, preset});
+    const item = {summary, source};
+    const manual = {summary, source: await feeds.forImport({type: "https", url})};
+    assert.ok(warnings.publicSource(item));
+    assert.equal(warnings.publicSource(manual), undefined);
+    assert.equal(feeds.info([item])[summary.name].preset, preset);
+    assert.equal(feeds.info([manual])[summary.name].preset, undefined);
+    assert.equal(feeds.info([manual])[summary.name].matchingPreset, preset);
+    await assert.rejects(feeds.forImport({...source, url: "https://other.example/list"}), /invalidList/);
+    await assert.rejects(feeds.forImport({...source, category: "malware"}), /invalidList/);
+  }
+  const privateEntry = {summary, source: {type: "https", url: "https://lists.example/private-path?key=private-value"}};
+  const info = feeds.info([privateEntry]);
+  assert.equal(info[summary.name].origin, "https://lists.example");
+  assert.doesNotMatch(JSON.stringify(info), /private-path|private-value/);
+  assert.equal(warnings.publicSource(privateEntry), undefined);
 });
 
 test("legacy backups restore snapshots and untrusted descriptors cannot specify handles, paths or non-HTTPS sources", async () => {

@@ -249,7 +249,8 @@ globalThis.NetwardenAutoBlocks = (() => {
     if (ruleId < 50) return "other";
     let kind = "ad";
     if (deceptiveRuleIds.has(ruleId)) kind = "deceptive";
-    else if (ruleId === 58 || (ruleId === 59 && domainMatches(host, "www.googletagmanager.com")) ||
+    else if (ruleId === 58 || ruleId === 65 || ruleId === 66 ||
+        (ruleId === 59 && domainMatches(host, "www.googletagmanager.com")) ||
         trackerRuleIds.has(ruleId) || (ruleId === 50 && trackerHosts.some(domain => domainMatches(host, domain))) ||
         (ruleId === 55 && (host === "arclight.vimeo.com" || host === "lensflare.vimeo.com"))) kind = "tracker";
     return kind;

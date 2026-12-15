@@ -13,7 +13,7 @@ globalThis.NetwardenSettingsBackup = (() => {
   const version6Keys = [...version5Keys, "protectDomains", "protectedDomains", "guardPasswordDestination",
     "restrictScriptSources", "scriptProfiles"];
   const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, version5Keys, version6Keys,
-    [...version6Keys, "siteLevels"]];
+    [...version6Keys, "siteLevels"], [...version6Keys, "siteLevels"]];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -48,7 +48,11 @@ globalThis.NetwardenSettingsBackup = (() => {
     if (settings.protectDomains || settings.guardPasswordDestination || settings.restrictScriptSources ||
         settings.protectedDomains?.length || settings.scriptProfiles?.length) version = 6;
     if (settings.siteLevels?.length) version = 7;
+    // Keep a manually entered address distinct from an explicitly selected
+    // preset, including the five-file uAssets subscription.
+    if (entries.some(({source}) => source?.type === "https" && source.preset)) version = 8;
     const saved = Object.fromEntries(settingsKeys[version].map(key => [key, settings[key]]));
+    if (version === 8) saved.siteLevels ??= [];
     add({format, version, settings: saved, sources: entries.length});
     for (const {summary, source} of entries) {
       const domains = [], exceptions = new Set(), urls = [];
@@ -61,7 +65,9 @@ globalThis.NetwardenSettingsBackup = (() => {
       }
 
       let subscription = null;
-      if (source?.type === "https") subscription = {type: "https", url: source.url};
+      if (source?.type === "https" && source.preset) {
+        subscription = {type: "preset", id: source.preset, url: source.url};
+      } else if (source?.type === "https") subscription = {type: "https", url: source.url};
       else if (source?.type === "file") subscription = {type: "file", filename: source.filename};
       add({name: summary.name, domains, exceptions: [...exceptions], urls, subscription,
         counts: {blocked: domains.length, exceptions: exceptions.size, urls: urls.length, skipped: summary.skipped}});
@@ -192,6 +198,9 @@ globalThis.NetwardenSettingsBackup = (() => {
         const sub = row.subscription;
         if (sub === null) {
           entry.source = {type: "snapshot", status: "needsReconnect"};
+        } else if (header.version === 8 && hasKeys(sub, ["type", "id", "url"]) && sub.type === "preset" &&
+            !/[?#]/.test(row.name) && NetwardenListSources.isDefault(sub.url, sub.id)) {
+          entry.source = {type: "https", url: sub.url, preset: sub.id, status: "current"};
         } else if (hasKeys(sub, ["type", "url"]) && sub.type === "https" && !/[?#]/.test(row.name)) {
           if (typeof sub.url === "string" && sub.url.length > 16384 && sub.url.length <= 16384 * 9) {
             // Recover only valid legacy addresses without scheduling an oversized subscription.
@@ -218,14 +227,14 @@ globalThis.NetwardenSettingsBackup = (() => {
   }
 
   function newSubscriptions(sources, installed) {
-    const known = new Set();
+    const known = new Map();
     for (const {source} of installed) {
       if (source?.type !== "https") continue;
       // Backups do not confer switch ownership. Review an existing URL again
       // if Firefox will treat the restored source as a custom subscription.
       if (source.category && !NetwardenListSources.needsDataConsent(source.url, source.category) &&
           NetwardenListSources.needsDataConsent(source.url)) continue;
-      known.add(source.url);
+      known.set(source.url, source.preset);
     }
     const pending = new Map(), seen = new Set();
     for (const {entry, rules} of sources) {
@@ -233,7 +242,7 @@ globalThis.NetwardenSettingsBackup = (() => {
       entry.source.restored = true;
       if (entry.source.type !== "https") continue;
       if (!rules.length || seen.has(entry.source.url)) offline(entry);
-      else if (!known.has(entry.source.url)) {
+      else if (!known.has(entry.source.url) || known.get(entry.source.url) !== entry.source.preset) {
         const address = entry.source.url;
         if (!pending.has(address)) pending.set(address, []);
         pending.get(address).push(entry);

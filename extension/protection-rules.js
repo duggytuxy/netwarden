@@ -141,6 +141,26 @@ globalThis.NetwardenProtectionRules = (() => {
           regexFilter: "^https?://[^/?#]+/initplayback[?]source=youtube&([^c&#][^&#]*&|c[^=&#][^&#]*&)*" +
             "c=(TVHTML5|tvhtml5)&([^#]*&)?oad=",
           isUrlFilterCaseSensitive: true }
+      }, {
+        // The TV guide serves its ad loader next to the consent and editorial bundles.
+        // Limit the partner scripts to requests initiated by this publisher.
+        id: 64, priority: 2, action: { type: "block" },
+        condition: { initiatorDomains: ["www.programme-tv.net"], resourceTypes: ["script"],
+          requestDomains: ["www.programme-tv.net"],
+          regexFilter: "^https?://www[.]programme-tv[.]net(:[0-9]+)?/scds/advertising-core/[0-9.]+/core-ads[.]js([?]|$)",
+          isUrlFilterCaseSensitive: true }
+      }, {
+        id: 65, priority: 2, action: { type: "block" },
+        condition: { initiatorDomains: ["www.programme-tv.net"], resourceTypes: ["script"],
+          requestDomains: ["www.wysistat.com", "www.googletagmanager.com"],
+          regexFilter: "^https?://www[.](wysistat[.]com/ws[.]jsa|googletagmanager[.]com/(gtm[.]js|gtag/js))([?]|$)",
+          isUrlFilterCaseSensitive: true }
+      }, {
+        id: 66, priority: 2, action: { type: "block" },
+        condition: { initiatorDomains: ["www.programme-tv.net"], resourceTypes: ["script"],
+          requestDomains: ["www.datadoghq-browser-agent.com"],
+          regexFilter: "^https?://www[.]datadoghq-browser-agent[.]com/eu1/v[0-9]+/datadog-rum[.]js([?]|$)",
+          isUrlFilterCaseSensitive: true }
       });
     }
     if (settings.blockDeceptive) {

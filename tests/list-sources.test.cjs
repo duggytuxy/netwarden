@@ -8,7 +8,7 @@ const path = require("node:path");
 
 function sources(fetch, platform = {}) {
   const script = readFileSync(path.join(__dirname, "../extension/list-sources.js"), "utf8");
-  const ctx = vm.createContext({ URL, fetch, TextDecoder, AbortSignal, ...platform });
+  const ctx = vm.createContext({ URL, fetch, TextDecoder, TextEncoder, AbortSignal, ...platform });
   vm.runInContext(script, ctx);
   return ctx.NetwardenListSources;
 }
@@ -39,6 +39,162 @@ test("Firefox checks current consent before every custom feed request", async ()
   await assert.rejects(lists.fetchUpdate(address, {etag: '"cached"'}), /customSubscriptionConsent/);
   await lists.fetchUpdate(lists.presets.hagezi);
   assert.deepEqual(calls, [address, lists.presets.hagezi]);
+});
+
+const assets = "https://ublockorigin.github.io/uAssets/filters/";
+const parts = ["quick-fixes.min.txt", "unbreak.min.txt", "filters.min.txt", "privacy.min.txt", "ubol-filters.txt"]
+  .map(name => assets + name);
+const defaults = {
+  easylist: "https://easylist.to/easylist/easylist.txt",
+  easyprivacy: "https://easylist.to/easylist/easyprivacy.txt",
+  peterlowe: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+  ublockads: assets + "filters.min.txt",
+  ublockbadware: assets + "badware.min.txt",
+  urlhaus: "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt",
+  adguardfr: "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_16_French/filter.txt"
+};
+
+test("the seven packaged subscriptions require their exact identity and preserve Firefox consent for manual URLs", async () => {
+  const calls = [];
+  let allowed = false;
+  const permissions = {async getAll() { return {data_collection: allowed ? ["authenticationInfo"] : []}; }};
+  const lists = sources(async address => {
+    calls.push(address);
+    return new Response("||blocked.test^\n");
+  }, {NetwardenFirefox: true, browser: {permissions}});
+  assert.deepEqual({...lists.defaults}, defaults);
+  assert.deepEqual([...lists.ublockParts], parts);
+  assert.ok(Object.isFrozen(lists.defaults) && Object.isFrozen(lists.ublockParts));
+  for (const [id, url] of Object.entries(defaults)) {
+    assert.equal(lists.presets[id], url);
+    assert.ok(lists.isDefault(url, id));
+    assert.equal(lists.needsDataConsent(url, undefined, id), false);
+    assert.equal(lists.needsDataConsent(url), true);
+    await assert.rejects(lists.fetchUpdate(url), /customSubscriptionConsent/);
+    const changed = url + (url.includes("?") ? "&" : "?") + "key=fixture";
+    for (const [address, preset] of [[changed, id], [url, "unknown"], [url, "toString"], [url, null]]) {
+      assert.equal(lists.isDefault(address, preset), false);
+      assert.equal(lists.needsDataConsent(address, undefined, preset), true);
+      await assert.rejects(lists.fetchUpdate(address, {}, undefined, preset), /invalidList/);
+    }
+    await assert.rejects(lists.fetchUpdate(url, {}, "malware", id), /invalidList/);
+    assert.deepEqual(calls, []);
+    await lists.fetchUpdate(url, {}, undefined, id);
+    assert.deepEqual(calls.splice(0), id === "ublockads" ? parts : [url]);
+  }
+  allowed = true;
+  await lists.fetchUpdate(defaults.ublockads);
+  allowed = false;
+  await assert.rejects(lists.fetchUpdate(defaults.ublockads), /customSubscriptionConsent/);
+  assert.deepEqual(calls, [defaults.ublockads]);
+});
+
+const modified = "Tue, 01 Dec 2026 10:00:00 GMT";
+const cached = parts.map((_, i) => ({etag: '"old-' + i + '"', lastModified: modified}));
+
+test("the uAssets group reads exactly five independent files with one deadline and no shared validators", async () => {
+  const calls = [];
+  const texts = parts.map((_, i) => "!#include https://ignored.test/extra\n||part" + i + ".test^");
+  const headers = [{etag: '"first"'}, {"last-modified": modified}, {}, {etag: 'W/"weak"'}, {etag: "invalid"}];
+  const lists = sources(async (url, options) => {
+    calls.push({url, options});
+    const index = parts.indexOf(url);
+    return new Response(texts[index], {headers: headers[index]});
+  });
+  const result = await lists.fetchUpdate(defaults.ublockads, {etag: '"old"'}, undefined, "ublockads");
+  assert.deepEqual(structuredClone(result), {notModified: false, text: texts.join("\n"),
+    validators: {parts: [{etag: '"first"'}, {lastModified: modified}, {}, {etag: 'W/"weak"'}, {}]}});
+  assert.deepEqual(calls.map(call => call.url), parts);
+  assert.ok(calls[0].options.signal instanceof AbortSignal);
+  for (const {options} of calls) {
+    assert.equal(options.signal, calls[0].options.signal);
+    assert.equal(options.redirect, "error");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.referrerPolicy, "no-referrer");
+    assert.deepEqual(Object.keys(options.headers), []);
+  }
+});
+
+test("five validated uAssets responses keep the existing snapshot and refresh only the matching metadata", async () => {
+  const calls = [];
+  const lists = sources(async (url, {headers}) => {
+    calls.push({url, headers: {...headers}});
+    return new Response(null, {status: 304, headers: url === parts[2] ? {etag: '"updated"'} : {}});
+  });
+  const result = await lists.fetchUpdate(defaults.ublockads, {parts: cached}, undefined, "ublockads");
+  assert.deepEqual(calls, parts.map((url, i) => ({url, headers: {
+    "If-None-Match": cached[i].etag, "If-Modified-Since": modified
+  }})));
+  assert.equal(result.notModified, true);
+  assert.equal(result.text, undefined);
+  assert.deepEqual(structuredClone(result.validators), {parts: cached.map((part, i) =>
+    i === 2 ? {...part, etag: '"updated"'} : part)});
+});
+
+test("mixed uAssets responses fetch only unchanged parts again and reconstruct the original order", async () => {
+  const calls = [];
+  const texts = parts.map((_, i) => "||part" + i + ".test^");
+  const validators = cached.map((part, i) => i === 1 ? {} : part);
+  const lists = sources(async (url, {headers, signal}) => {
+    const i = parts.indexOf(url);
+    calls.push({url, headers: {...headers}, signal});
+    if (i !== 3 && headers["If-None-Match"]) return new Response(null, {status: 304});
+    return new Response(texts[i], {headers: {etag: '"new-' + i + '"'}});
+  });
+  const result = await lists.fetchUpdate(defaults.ublockads, {parts: validators}, undefined, "ublockads");
+  assert.deepEqual(structuredClone(result), {notModified: false, text: texts.join("\n"),
+    validators: {parts: parts.map((_, i) => ({etag: '"new-' + i + '"'}))}});
+  assert.deepEqual(calls.slice(0, 5).map(call => call.url), parts);
+  assert.deepEqual(calls[1].headers, {});
+  assert.deepEqual(calls.slice(5).map(call => call.url).sort(), [parts[0], parts[2], parts[4]].sort());
+  for (const call of calls) assert.equal(call.signal, calls[0].signal);
+  for (const call of calls.slice(5)) assert.deepEqual(call.headers, {});
+});
+
+test("uAssets refuses a stray 304, a failed retry or a retry exceeding the remaining byte budget", async () => {
+  const empty = sources(async () => new Response("||valid.test^"));
+  const result = await empty.fetchUpdate(defaults.ublockads, {parts: cached}, undefined, "ublockads");
+  assert.deepEqual(structuredClone(result.validators), {});
+  const stray = sources(async () => new Response(null, {status: 304}));
+  const invalid = cached.map((part, i) => i === 2 ? {etag: "invalid"} : part);
+  await assert.rejects(stray.fetchUpdate(defaults.ublockads, {parts: invalid}, undefined, "ublockads"), /downloadFailed/);
+  for (const [retry, reason] of [
+    [() => new Response(null, {status: 304}), /downloadFailed/],
+    [() => new Response("offline", {status: 503}), /downloadFailed/],
+    [() => new Response(" \n"), /downloadFailed/],
+    [() => new Response("too long", {headers: {"content-length": String(32 * 1024 * 1024 - 7)}}), /tooLarge/]
+  ]) {
+    const lists = sources(async (url, {headers}) => {
+      if (url !== parts[0]) return new Response("a");
+      return headers["If-None-Match"] ? new Response(null, {status: 304}) : retry();
+    });
+    await assert.rejects(lists.fetchUpdate(defaults.ublockads, {parts: cached}, undefined, "ublockads"), reason);
+  }
+});
+
+test("a missing or invalid uAssets part aborts the whole group without falling back to a partial list", async () => {
+  for (const badPart of [
+    () => { throw new Error("offline"); }, () => new Response(null, {status: 304}),
+    () => new Response("partial", {status: 206}), () => new Response(" \n"),
+    () => new Response("<html>error</html>"), () => new Response(Uint8Array.of(0xff))
+  ]) {
+    const calls = [];
+    const lists = sources(async url => {
+      calls.push(url);
+      return calls.length === 3 ? badPart() : new Response("||valid.test^");
+    });
+    await assert.rejects(lists.fetchUpdate(defaults.ublockads, {etag: '"old"'}, undefined, "ublockads"), /downloadFailed/);
+    assert.deepEqual(calls, parts.slice(0, 3));
+  }
+  // Two UTF-8 bytes and four newlines have already consumed six bytes of the group budget.
+  const calls = [];
+  const lists = sources(async url => {
+    calls.push(url);
+    return url === parts[0] ? new Response("\u00e9") :
+      new Response("small", {headers: {"content-length": String(32 * 1024 * 1024 - 5)}});
+  });
+  await assert.rejects(lists.fetchUpdate(defaults.ublockads, {}, undefined, "ublockads"), /tooLarge/);
+  assert.deepEqual(calls, parts.slice(0, 2));
 });
 
 test("remote imports accept only explicit HTTPS sources and send no credentials", async () => {

@@ -20,7 +20,15 @@ When Google removed the original uBlock Origin from the Chrome Web Store as part
 
 [User guide](docs/user-guide.md) · [Privacy policy](PRIVACY.md) · [Verify releases](docs/verify-releases.md) · [Development](docs/development.md)
 
-## What's new in [NETwarden 0.2.4](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.4)
+## What's new in [NETwarden 0.2.5](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.5)
+
+Balanced and Enhanced reclaim unused banner and sidebar space on the TV guide at `www.programme-tv.net`. The network filter targets its advertising and measurement scripts. Enhanced also hides a floating search invitation while keeping the search button. On `whatsmyip.com`, the visual filter removes leftover advertisement labels and centers the result when the sidebars contain only ads. No new browser permissions are required.
+
+On a fresh installation, review [seven default subscriptions](#default-lists) before turning on protection. You can start offline by clearing one checkbox. Upgrades leave your subscriptions unchanged. In a regular window, **Count unique domains** shows how much your imported lists overlap without merging them. Shared domains retain their source and any list-specific exceptions. Refresh checks run about once an hour while the browser is running, even if protection is off. Remove a subscription to stop its future checks.
+
+[Download both editions](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.5) or use the store buttons above. Each store reviews updates separately. Check the installed version in the popup.
+
+### Previously in [NETwarden 0.2.4](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.4)
 
 - Open [Tab diagnostics](docs/user-guide.md#tab-diagnostics) to see which protections stopped an interaction. Chromium also shows recent matching rules and recognized public sources without counting the same request twice. Firefox omits network counts when it cannot distinguish a block from a cancellation.
 - On Firefox for desktop and Android, [large lists](docs/development.md#large-lists-in-firefox) can use less memory when a parent domain already covers its children in the same rule. Destination previews reuse the list data briefly. The browser continues to block requests when that index is released.
@@ -43,7 +51,7 @@ NETwarden lets you [choose a protection level for each site](docs/user-guide.md#
 
 **Version 0.1.21** added three optional protections. Check links for imitations of domains you trust, stop password forms that switch recipients after focus, and limit which sites can supply scripts. All three start off. Your settings, site pauses and lists stay in place. No new browser permissions are required.
 
-[Preview the 0.2.4 toolbar](branding/watchcat/interface-preview.png) · [Set up the optional protections](docs/user-guide.md#optional-domain-form-and-script-protections) · [Pause a site](docs/user-guide.md#pause-one-site) · [Chrome, Chromium and Firefox downloads for 0.2.4](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.4)
+[Preview the 0.2.5 toolbar](branding/watchcat/interface-preview.png) · [Set up the optional protections](docs/user-guide.md#optional-domain-form-and-script-protections) · [Pause a site](docs/user-guide.md#pause-one-site) · [Chrome, Chromium and Firefox downloads for 0.2.5](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.5)
 
 ## Features at a glance
 
@@ -76,9 +84,10 @@ NETwarden lets you [choose a protection level for each site](docs/user-guide.md#
 | **Vimeo** | Block known player analytics requests while keeping ordinary player configuration and media delivery accessible under the built-in rules. |
 | **Twitch** | Block known ad delivery and telemetry requests and collapse recognized display ads. The built-in rules keep the GraphQL player API and video playlists accessible. |
 | **Sponsor chapters on Dailymotion, Vimeo and Twitch** | Skip a labeled sponsor chapter once on supported recordings when the player supplies a seekable end confirmed by the following chapter. You can rewind to replay it. Unmarked sponsorships and ads stitched into live streams can still play. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch) |
-| **Filter sources and presets** | Choose from five optional presets and 18 [category subscriptions](docs/user-guide.md#block-by-category), import a text file or subscribe to your own HTTPS source. Chromium can also link a local file for automatic updates. Firefox asks for additional permission before downloading a custom HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
+| **Filter sources and presets** | Review the seven default lists on first activation. Choose any of the twelve presets individually, use one of the 18 [category subscriptions](docs/user-guide.md#block-by-category), import a text file or subscribe to your own HTTPS source. Chromium can also link a local file for automatic updates. Firefox asks for additional permission before downloading a custom HTTPS source. [Filter lists and sources](#filter-lists-and-sources) |
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within the browser's available rule budget. Unsupported rules are counted as skipped. |
 | **List updates and status** | NETwarden checks subscriptions about hourly, even with filtering off. Chromium also checks linked files. On Firefox, reselect a local file to refresh it. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and removal of ordinary lists. Manage category switches in a regular window. |
+| **Unique domains** | With at least two lists containing domains, select **Count unique domains** in a regular settings window. The count compares exact stored names locally and reports repeated entries separately. It stops above one million entries or 32 MiB of ASCII hostname data. [How to read the count](docs/user-guide.md#count-unique-domains) |
 | **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is turned off globally. |
 | **Automatic blocklist** | On Chromium, inspect up to 5,000 automatically blocked hostnames with the reason and expiry. Entries expire 24 hours after their first block. Browse or clear the cache in settings. Private browsing is excluded from this history. |
 | **Domain imitations** | Block selected visual imitations and embedded protected names on links and forms. A simple spelling similarity is advisory. Add up to 32 protected domains. |
@@ -86,7 +95,7 @@ NETwarden lets you [choose a protection level for each site](docs/user-guide.md#
 | **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
 | **Web filtering metrics** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
 | **Audit exports** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
-| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. Backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.5 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | On installation or update, NETwarden restores its link guard without reloading accessible pages, so an unsent draft and its selection stay in place. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
@@ -95,7 +104,27 @@ NETwarden lets you [choose a protection level for each site](docs/user-guide.md#
 
 ## Filter lists and sources
 
-Choose one of five general presets under **Settings → Imported filter lists** and select **Import list**. **Settings → Block by category** offers 18 independent switches. Enabling one starts a separate HTTPS subscription immediately. NETwarden checks subscribed lists about once an hour, even with filtering off. No list is required.
+### Default lists
+
+On a fresh 0.2.5 installation in a regular window, **7 HTTPS lists with automatic updates** is checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
+
+| List | What it covers | Publisher or maintainer | HTTPS source |
+| --- | --- | --- | --- |
+| EasyList | Advertising domains | [EasyList](https://easylist.to/) | [EasyList](https://easylist.to/easylist/easylist.txt) |
+| EasyPrivacy | Tracking domains | [EasyList](https://easylist.to/) | [EasyPrivacy](https://easylist.to/easylist/easyprivacy.txt) |
+| Peter Lowe | Advertising and tracking hosts | [Peter Lowe](https://pgl.yoyo.org/adservers/) | [Hosts file](https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext) |
+| uBlock filters | Advertising and tracking domains, with source-specific fixes | [uBlock Origin uAssets](https://github.com/uBlockOrigin/uAssets) | [Quick fixes](https://ublockorigin.github.io/uAssets/filters/quick-fixes.min.txt) · [Unbreak](https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt) · [Filters](https://ublockorigin.github.io/uAssets/filters/filters.min.txt) · [Privacy](https://ublockorigin.github.io/uAssets/filters/privacy.min.txt) · [uBOL filters](https://ublockorigin.github.io/uAssets/filters/ubol-filters.txt) |
+| uBlock filters - Badware risks | Domains flagged for harmful software | [uBlock Origin uAssets](https://github.com/uBlockOrigin/uAssets) | [Badware risks](https://ublockorigin.github.io/uAssets/filters/badware.min.txt) |
+| Malicious URL Blocklist (URLhaus) | Hosts associated with malware distribution | [URLhaus](https://urlhaus.abuse.ch/) via [Malware Filter](https://gitlab.com/malware-filter) | [Hosts file](https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt) |
+| AdGuard French (FR, BE, CA) | Advertising domains on French-language sites | [AdGuard FiltersRegistry](https://github.com/AdguardTeam/FiltersRegistry) | [French filter](https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_16_French/filter.txt) |
+
+**uBlock filters** combines five fixed files into one subscription. **Badware risks** stays separate. NETwarden imports supported domain rules and exceptions from these browser filters. It skips cosmetic rules, scriptlets and unsupported conditions. [Supported formats](docs/user-guide.md#import-a-text-list)
+
+Under **Settings → Imported filter lists**, choose **Add default lists** to add only missing subscriptions, or select a single preset and choose **Import list**. **Remove** stops that subscription's checks. It stays removed when you restart or turn protection back on. Each subscription keeps its own rules and exceptions.
+
+Your browser contacts the providers when you subscribe and about once an hour thereafter, even with filtering off. [What providers receive](PRIVACY.md#when-your-browser-contacts-another-service)
+
+The following five general presets and all 18 [category switches](#category-subscriptions) remain optional. Each category switch starts a separate HTTPS subscription when you turn it on.
 
 ### General presets
 
@@ -170,7 +199,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.4-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.5-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
@@ -182,7 +211,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.4.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.5.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -193,12 +222,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the official signed CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. For a disposable test key, use the ID printed by the signer. The example uses version 0.2.4.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the official signed CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. For a disposable test key, use the ID printed by the signer. The example uses the signed 0.2.5 release.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.4.crx",
-     "external_version": "0.2.4"
+     "external_crx": "/absolute/path/to/netwarden-0.2.5.crx",
+     "external_version": "0.2.5"
    }
    ```
 
@@ -206,7 +235,7 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 ## Usage
 
-On a fresh installation, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat on a web page and select **Turn on globally**. Ordinary links open while your blocklists and enabled protections apply. Updates retain your current mode and protection state, including **External links** if you kept the previous default.
+On a fresh installation, WatchCat starts with protection off and **Blocklist only** selected. Open WatchCat on a web page and review the [default list choice](#default-lists) before selecting **Turn on globally**. Ordinary links open while your blocklists and enabled protections apply. Updates retain your current mode and protection state, including **External links** if you kept the previous default.
 
 To block links from your inbox to other websites, open the gear and choose **External links**. To pause only the displayed site and its subdomains, select **Pause**. Select **Balanced** on that site to remove the pause. **Turn off everywhere** suspends protection across all sites. Your preferences and imported lists are kept. [Filter modes and examples](docs/user-guide.md#choose-what-to-block)
 

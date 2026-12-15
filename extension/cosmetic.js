@@ -901,6 +901,46 @@
     }
   }
 
+  function tvGuideAds() {
+    // The editorial video player also carries data-ads-core. Require a
+    // placement inside a dedicated box and keep recycled controls visible.
+    const marker = ":is(.ads-placeholder > .ads-text, .ads-core-placer[data-ads-core], " +
+      ".ads-lazyload[data-ads-core], .OUTBRAIN[data-widget-id])";
+    const box = "div.containerAds";
+    const keep = noControls + ":not(:has(.prisma-player))";
+    const wrapper = ":is(.ads-content.coreads-skin-wrapper, .gridRow-ad, .epgSidebar, .homeSidebar-ad, " +
+      ".newsSelection-itemList:is(.newsSelection-outbrain1, .newsSelection-outbrain2, .newsSelection-outbrain3), " +
+      ".newsSidebar-ad, .newsArticle-ads, .articleDefault-ads, .newsArticle-outbrain, .ads-expandHeight, " +
+      ".bouquet-outbrain, .bouquet-sidebarPaveBas2, .bouquet-paveBas2Mobile, .draftContent > :is(.ads-mobile, .ads-tabletDesktop))";
+    const overlay = 'body > div.ads-core-placer[data-ads-core]:is([id^="Out-Of-Banner_"], [id^="Postitiel_"], [id^="Footer-web_"])';
+    const rail = "+ .epgSidebar:not(" + interactive + ") ";
+    const rows = ".grid > .grid-rows:has(" + rail + box + " " + marker + "):not(:has(" +
+      rail + ":is(" + interactive + ", a[href], iframe:not(" + adFrame + "), .prisma-player)))";
+    return [box + ":has(" + marker + ")", wrapper + ":has(" + box + " " + marker + ")", overlay]
+      .map(selector => selector + keep).join(", ") + collapseSlot +
+      rows + " { grid-column: 1 / -1 !important; }";
+  }
+
+  function ipLookupAds() {
+    // The provider class can disappear after load. The slot and its label
+    // remain siblings. Leave a standalone label or a repurposed tool alone.
+    const label = "div.ad-label:first-child";
+    const slot = "div.wmi-ad-slot[data-ad-unit][data-ad-format]:last-child";
+    const pair = label + " + " + slot;
+    const region = "aside.ad-region";
+    const wrapper = ":is(.home-top-ad, .home-tools-ad, .hero-inline-ad)";
+    const ads = [region + ":has(> " + pair + ")", wrapper + ":has(> " + region + ":only-child > " + pair + ")"];
+    // Recenter only while every rail is ad-only. Flattening the shells
+    // leaves any direct text in flow and preserves the site's width limit.
+    const rail = "> .ad-rail";
+    const layout = ".page-layout.with-ads:has(" + rail + " > " + region + " > " + pair + "):not(:has(" +
+      rail + interactive + ", " + rail + " :is(" + interactive + ", a[href], iframe:not(" + adFrame + ")), " +
+      rail + " > :not(" + region + "), " + rail + " > " + region + " > :not(" + label + ":not(:only-child), " + pair + ")))";
+    return ads.map(selector => selector + noControls).join(", ") + collapseSlot +
+      layout + " > .ad-rail { display: contents !important; }" +
+      layout + " > main.container { grid-column: 1 / -1 !important; justify-self: center !important; width: 100% !important; }";
+  }
+
   function siteRules(host) {
     const placement = publisherSlots(host);
     if (placement) {
@@ -910,6 +950,11 @@
     }
     if (host === "scribd.com" || host.endsWith(".scribd.com")) return readerAds();
     switch (videoSite.test(host) ? "youporn.com" : host) {
+      case "www.programme-tv.net":
+        return tvGuideAds();
+      case "whatsmyip.com":
+      case "www.whatsmyip.com":
+        return ipLookupAds();
       case "dailymotion.com":
       case "www.dailymotion.com":
         return ':is(div[class^="AdBanner"], div[class^="DisplayAd"], div[class^="NewWatchingDiscovery__adSection"], ' +
@@ -996,7 +1041,14 @@
     const frame = ":is(" + [frames, frameEndpoint, adFrame].join(", ") + ")";
     const holder = "div" + neutral + ":is(" + [container, wrappers, reserved, identity].join(", ") + ")";
     const compact = holder + ":has(> " + frame + ":only-child)";
-    return compact + " { display: contents !important; }" + [blank, responsive, frames].join(", ") + collapseSlot;
+    const placements = [blank, responsive, frames];
+    if (location.hostname === "www.programme-tv.net") {
+      // The floating invitation covers listings. Keep the header link and
+      // the separate panel opened explicitly by the reader.
+      placements.push('body > header:has(a.headerTopbar-searchButton[data-lemrock-search][href]:not([hidden])) ~ ' +
+        'div#lemrock-edito-launcher-bubble[data-lemrock-component="edito-launcher-bubble"]:empty' + neutral);
+    }
+    return compact + " { display: contents !important; }" + placements.join(", ") + collapseSlot;
   }
 
   // Index only the hide rules in our own packaged CSS, including this site's

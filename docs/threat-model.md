@@ -1,6 +1,6 @@
 # NETwarden threat model
 
-This model covers [NETwarden 0.2.4](https://github.com/duggytuxy/netwarden/tree/v0.2.4). The review compared the release changes against base revision `2b5ecc46a49d5cc5c237bd7a22a5d029c9f66e00c85a6553a3f654d6a3e86235`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
+This model covers [NETwarden 0.2.5](https://github.com/duggytuxy/netwarden/tree/v0.2.5). The review compared the release changes against base revision `a9f20bd978e2bc1c427532d24d0a3f9ececeaf737a9fc17115e9e451e749fa44`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
 
 ## What must remain true
 
@@ -24,11 +24,19 @@ This model covers [NETwarden 0.2.4](https://github.com/duggytuxy/netwarden/tree/
 
 Assume a supported, uncompromised browser and operating system. A malicious page, a compromised list publisher, an untrusted file sender, an accidental operator change or a compromised build dependency can influence different inputs. An administrator, malware with profile access, a compromised signing key or another privileged extension can defeat these assumptions. NETwarden cannot enforce a gateway policy on other applications or prevent local removal.
 
+## Scope of the 0.2.5 update
+
+The seven initial subscriptions are optional. A fresh profile can activate offline. Existing profiles keep their current choices. Adding a group increases the number of providers contacted. Opening settings or checking a domain count does not start the group download. Only a predefined subscription identifier with its expected address can select the fixed component files. A backup can contain private subscription URLs.
+
+A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-025).
+
+The packaged site filters distinguish advertising slots from the surrounding schedule, search controls, editorial links and consent prompts. Browser tests use local fixtures with late placements and legitimate content. Remote layouts can change and unsupported conditional exceptions can cause false positives.
+
 ## Prioritized threats and verification
 
 The priority is the consequence to the user **before** the listed controls. High means a change to enforcement, sensitive data or distributed code. Medium means a scoped loss of privacy, availability or decision quality. Low means a temporary reporting inconsistency. Residual concerns describe the remaining exposure after controls. CWE links identify relevant weakness families, not assigned vulnerabilities.
 
-| Priority and threat | Controls and 0.2.4 changes | Verification and residual concern |
+| Priority and threat | Controls and release changes | Verification and residual concern |
 | --- | --- | --- |
 | High. A sender impersonates a privileged UI or carries a pause to a different document. [CWE-367](https://cwe.mitre.org/data/definitions/367.html) | `background.js` validates senders and requests a fresh settings read when site choices differ. `content.js` rejects stale replies. Only a confirmed regular options tab may transfer backups, start subscriptions, manage category switches or read the automatic blocklist. | Test wrong origins, private and opaque frames, changed tabs and delayed replies in `background.test.cjs` and `content.test.cjs`. Lost browser messages can delay an update until a reload. |
 | High. The same DNS destination gets different decisions in the UI and the native engine. | In Firefox, project manual and imported domain rules and their exceptions to both DNS spellings, including the terminal dot. Keep addresses, IP literals, backups and exact URL rules canonical. A changed native marker triggers one reconciliation. | `firefox.py` checks denied and allowed requests against server receipts. Test migration, native rejection and the next cold wake. Only compact entries within the same condition and exception scope. Exact URL and site-specific route matching remain literal. |

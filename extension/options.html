@@ -60,6 +60,16 @@
       <fieldset id="editor" class="editor">
         <legend class="sr-only" data-i18n="settingsTitle">Firewall settings</legend>
         <div class="settings-grid">
+          <div class="panel protection-panel auto-blocks-heading" id="default-lists-offer" hidden>
+            <label class="choice">
+              <input id="use-default-lists" type="checkbox" checked aria-labelledby="default-lists-title" aria-describedby="default-lists-help">
+              <span>
+                <strong id="default-lists-title" data-i18n="defaultLists">7 HTTPS lists with automatic updates</strong>
+                <small id="default-lists-help" data-i18n="defaultListsHelp">Your browser contacts the providers on activation and hourly, even with protection off.</small>
+              </span>
+            </label>
+            <button type="button" id="activate-protection" class="button" data-i18n="globalEnable">Turn on globally</button>
+          </div>
           <section class="panel mode-panel" aria-labelledby="mode-title">
             <h2 id="mode-title" data-i18n="modeTitle">Filter mode</h2>
             <fieldset class="choices" aria-labelledby="mode-title">
@@ -268,7 +278,7 @@
     </section>
     <section class="panel lists-panel" aria-labelledby="lists-title">
       <h2 id="lists-title" data-i18n="listsTitle">Imported filter lists</h2>
-      <p class="section-help" data-i18n="listsHelp">HTTPS subscriptions and linked files are checked hourly. NETwarden stores the full subscription address. You can also import a one-time file copy.</p>
+      <p class="section-help" id="lists-help" data-i18n="listsHelp">NETwarden saves the full HTTPS address and contacts the provider on import and hourly, even with protection off. Remove a list to stop checks. Linked files are checked hourly. You can also import a one-time copy.</p>
       <p class="section-help" id="private-lists-help" data-i18n="regularWindowRequired" hidden>Open NETwarden settings in a regular window to subscribe to an HTTPS address or link a file.</p>
       <form id="import-form" novalidate>
         <fieldset class="editor" id="import-editor">
@@ -279,6 +289,13 @@
               <select id="list-source">
                 <option value="file" data-i18n="sourceFile">Text file (.txt)</option>
                 <option value="url" data-i18n="sourceUrl">HTTPS address</option>
+                <option value="easylist">EasyList</option>
+                <option value="easyprivacy">EasyPrivacy</option>
+                <option value="peterlowe">Peter Lowe</option>
+                <option value="ublockads">uBlock filters</option>
+                <option value="ublockbadware">uBlock filters - Badware risks</option>
+                <option value="urlhaus">Malicious URL Blocklist (URLhaus)</option>
+                <option value="adguardfr">AdGuard French (FR, BE, CA)</option>
                 <option value="hagezi">HaGeZi Multi PRO</option>
                 <option value="threats">HaGeZi Threat Intelligence mini</option>
                 <option value="adguard">AdGuard DNS filter</option>
@@ -304,14 +321,23 @@
               <span class="field-label" data-i18n="sourceUrl">HTTPS address</span>
               <code id="preset-url" dir="ltr"></code>
               <p id="threats-help" class="section-help" hidden data-i18n="threatsHelp">Community list of domains reported for phishing, malware and other threats.</p>
+              <p id="ublock-help" class="section-help" hidden data-i18n="ublockHelp">The five files in uBlock filters update together.</p>
             </div>
           </div>
           <p class="section-help import-note" data-i18n="syntaxHelp">Lists filter navigation by domain or exact URL. Resource blocking also applies these rules to page requests. Unsupported rules are skipped. Import up to 32 MiB at a time.</p>
-          <button type="submit" id="import-list" class="button" data-i18n="importList">Import list</button>
+          <div class="backup-actions">
+            <button type="submit" id="import-list" class="button" data-i18n="importList">Import list</button>
+            <button type="button" id="add-default-lists" class="secondary-button" disabled aria-describedby="lists-help default-list-names" data-i18n="addDefaultLists">Add default lists</button>
+          </div>
+          <p class="section-help category-scope" id="default-list-names"></p>
         </fieldset>
       </form>
       <p id="import-status" class="save-status" role="status" aria-live="polite"></p>
       <ul id="imported-lists" class="imported-lists" aria-labelledby="lists-title"></ul>
+      <div id="domain-count" class="backup-actions" hidden>
+        <button type="button" class="secondary-button" id="count-list-domains" data-i18n="countListDomains">Count unique domains</button>
+        <span class="section-help" id="domain-count-result" role="status" aria-live="polite"></span>
+      </div>
       <dialog id="file-collision" class="panel source-review" aria-labelledby="collision-title" aria-describedby="collision-name">
         <h2 id="collision-title" data-i18n="fileCollisionTitle">A list already uses this name</h2>
         <p id="collision-name" dir="auto"></p>

@@ -28,6 +28,58 @@ test("accepts only whole-host adblock rules and preserves their exceptions", () 
   });
 });
 
+test("browser filter presets accept explicit hosts only and leave ordinary imports unchanged", async () => {
+  const text = ["||ads.test^", "@@||keep.ads.test^", "banner.js", "page.test.ad-row",
+    "0.0.0.0 hosts.test", "https://cdn.test/script", "||dns.test^|", "||more.test^$all"].join("\n");
+  const expected = {domains: ["ads.test"], exceptions: ["keep.ads.test"], urls: [], skipped: 6};
+  assert.deepEqual(parse(text, {adblockOnly: true}), expected);
+  assert.deepEqual(await NetwardenListParser.parseAsync(text, {adblockOnly: true, dnsEndAnchors: true}), expected);
+  assert.deepEqual(parse(text), {domains: ["ads.test", "banner.js", "page.test.ad-row", "hosts.test"],
+    exceptions: ["keep.ads.test"], urls: ["https://cdn.test/script"], skipped: 2});
+});
+
+test("only an explicit uAssets option imports whole-host all rules and exceptions", async () => {
+  const text = ["||ads.test^$all", "@@||keep.ads.test^$all", "||ordinary.test^",
+    "@@||also.ads.test^", "||ADS.test^$all", "||ads.test^$all"].join("\r\n");
+  const preset = {adblockOnly: true, ublockAll: true};
+  const expected = {domains: ["ads.test", "ordinary.test"], exceptions: ["keep.ads.test", "also.ads.test"],
+    urls: [], skipped: 0};
+  assert.deepEqual(parse(text, preset), expected);
+  assert.deepEqual(await NetwardenListParser.parseAsync(text, preset), expected);
+  for (const options of [undefined, {adblockOnly: true}, {dnsEndAnchors: true}, {ublockAll: "true"}]) {
+    assert.deepEqual(parse(text, options), {domains: ["ordinary.test"], exceptions: ["also.ads.test"],
+      urls: [], skipped: 4});
+  }
+});
+
+test("all never widens scoped rules, paths, wildcards or document-only filters", () => {
+  const unsupported = ["||docs.test^$doc", "||docs.test^$document", "||assets.test^$all,script",
+    "@@||assets.test^$all,domain=publisher.test", "||assets.test^$third-party,all", "||ads.test^$all,important",
+    "||path.test/path^$all", "||path.test/path$all", "|https://address.test/^$all", "https://url.test/path$all",
+    "@@||user@host.test^$all", "||host.test:8080^$all", "||*.test^$all", "||dns.test^|$all", "||test^$all",
+    "||localhost^$all", "||127.0.0.1^$all", "||open.test$all", "||multiple.test^$all$all",
+    "||case.test^$ALL", "@@||wrong.test^$all,domain=other.test", "||example.test^$all # note"];
+  const text = [...unsupported, "!#if env_chromium", "||conditional.test^$all", "!#endif",
+    "!+ PLATFORM(windows)", "@@||hint.test^$all"].join("\n");
+  assert.deepEqual(parse(text, {adblockOnly: true, ublockAll: true}), {
+    domains: [], exceptions: [], urls: [], skipped: unsupported.length + 2
+  });
+});
+
+test("all cancellations are exact, order independent and separate from bare host entries", () => {
+  const options = {ublockAll: true};
+  assert.deepEqual(parse("||cancel.test^$all\n||cancel.test^$all,badfilter", options),
+    {domains: [], exceptions: [], urls: [], skipped: 0});
+  const text = ["||before.test^$badfilter,all", "||before.test^$all", "@@||except.test^$all",
+    "@@||except.test^$all,badfilter", "||ordinary.test^", "||ordinary.test^$all,badfilter",
+    "||keep.test^$all", "||keep.test^$badfilter", "||keep.test^$all$badfilter",
+    "||keep.test^$all,script,badfilter", "||separate.test^$all", "||separate.test^$badfilter,all",
+    "0.0.0.0 separate.test", "||active.test^$all", "!#if false", "||active.test^$all,badfilter", "!#endif",
+    "@@||keep.test^$all"].join("\n");
+  assert.deepEqual(parse(text, options), {domains: ["ordinary.test", "keep.test", "separate.test", "active.test"],
+    exceptions: ["keep.test"], urls: [], skipped: 3});
+});
+
 test("URL entries retain their exact path, case and query and never become domains", () => {
   const result = parse([
     "HTTPS://BÜCHER.test:443/Case?q=7&b=9", "https://xn--bcher-kva.test/Case?q=7&b=9",

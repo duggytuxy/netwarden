@@ -4,13 +4,20 @@ globalThis.NetwardenFeedRefresh = (() => {
   const hour = 3600000;
   const alarmName = "refreshFilterLists";
 
-  function validators(input = {}) {
+  function fileValidators(input) {
     const result = {};
     for (const key of ["etag", "lastModified"]) {
       const value = input?.[key];
       if (typeof value === "string" && value.length <= 1024 && !/[\x00-\x1f\x7f]/.test(value)) result[key] = value;
     }
     return result;
+  }
+
+  function validators(input = {}) {
+    if (Array.isArray(input?.parts) && input.parts.length === NetwardenListSources.ublockParts?.length) {
+      return {parts: input.parts.map(fileValidators)};
+    }
+    return fileValidators(input);
   }
 
   async function forImport(input, takeHandle) {
@@ -20,6 +27,10 @@ globalThis.NetwardenFeedRefresh = (() => {
     if (input.type === "https") {
       const url = NetwardenListSources.normalizeUrl(input.url);
       const source = {...common, type: "https", url, validators: validators(input.validators)};
+      if (input.preset !== undefined) {
+        if (!NetwardenListSources.isDefault(url, input.preset) || input.category !== undefined) throw new Error("invalidList");
+        source.preset = input.preset;
+      }
       if (input.category !== undefined) {
         if (input.category !== NetwardenListSources.categoryFor(url)) throw new Error("invalidList");
         source.category = input.category;
@@ -95,7 +106,9 @@ globalThis.NetwardenFeedRefresh = (() => {
     return Object.fromEntries(entries.map(({summary, source}) => [summary.name, {
       type: source?.type || "snapshot", status: source?.status || "needsReconnect",
       id: source?.id, origin: source?.type === "https" ? new URL(source.url).origin : undefined,
-      preset: source?.type === "https" ? presets.get(source.url) : undefined,
+      preset: source?.type === "https" && !Object.hasOwn(NetwardenListSources.defaults || {}, presets.get(source.url)) ?
+        presets.get(source.url) : source?.preset,
+      matchingPreset: source?.type === "https" ? presets.get(source.url) : undefined,
       // A manually added or restored URL never grants the category switch removal rights.
       category: source?.type === "https" ? NetwardenListSources.categoryFor(source.url) : undefined,
       viaCategory: source?.type === "https" && !!source.category && source.category === NetwardenListSources.categoryFor(source.url),
@@ -182,7 +195,7 @@ globalThis.NetwardenFeedRefresh = (() => {
       let result;
       try {
         if (source.type === "https") {
-          result = await fetchUpdate(source.url, source.validators, source.category);
+          result = await fetchUpdate(source.url, source.validators, source.category, source.preset);
         } else {
           const controller = new AbortController();
           let timer;

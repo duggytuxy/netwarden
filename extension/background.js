@@ -216,16 +216,23 @@ function rulesFor(settings, initiators, catalog) {
 }
 
 const legacyAds = "legacy_ad_routes";
-const legacyAdIds = new Set([50, 51, 53, 54, 55, 58, 59, 60, 61, 62, 63]);
+const guideAdIds = new Set([64, 65, 66]);
+const legacyAdIds = new Set([50, 51, 53, 54, 55, 58, 59, 60, 61, 62, 63, ...guideAdIds]);
 let staticAdsEnabled;
 function sharedQuota() {
   return !dnr.MAX_NUMBER_OF_DYNAMIC_RULES && !!dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES;
 }
 
-// Shared-quota browsers may still have the validated dynamic generation
+// Keep the full pre-upgrade import budget even on a separate 5,000-rule
+// pool. Only use additional dynamic slots when the browser offers them.
+function preferPackagedAds() {
+  return (dnr.MAX_NUMBER_OF_DYNAMIC_RULES || 0) < NetwardenImportRules.maxRules + guideAdIds.size;
+}
+
+// Constrained browsers may still have the validated dynamic generation
 // after refusing the static copy. Roll back to that same native backend.
 function retainedDynamicAds(current) {
-  return sharedQuota() && !staticAdsEnabled && current?.rules.some(rule => rule.id === 50);
+  return preferPackagedAds() && !staticAdsEnabled && current?.rules.some(rule => rule.id === 50);
 }
 
 function profileSlots(settings) {
@@ -238,8 +245,9 @@ function feedCapacity(settings, legacyBackup = false) {
   const capacity = Math.min(dnr.MAX_NUMBER_OF_DYNAMIC_RULES || dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES || maxRules, maxRules);
   const reserved = 5 + profileSlots(settings);
   // Public 0.1.17 backups may contain every entry admitted with its original settings.
-  if (legacyBackup) return capacity - builtins.length - reserved;
-  if (!sharedQuota()) return capacity - builtins.length - reserved;
+  if (legacyBackup || !sharedQuota()) {
+    return capacity - builtins.filter(rule => !guideAdIds.has(rule.id)).length - reserved;
+  }
   const dynamicBuiltins = retainedDynamicAds(state) ? builtins : builtins.filter(rule => !legacyAdIds.has(rule.id));
   return capacity - dynamicBuiltins.length - reserved - sessionCoreIds.length - warnings.permitIds.length - downloadSlots.length;
 }
@@ -305,7 +313,7 @@ async function preflightRules(current, desired) {
     if (packaged && staticAdsEnabled) continue;
     // A cold migration to the packaged ruleset must validate its patterns
     // before enabling it, even when equivalent dynamic copies still exist.
-    if (!(packaged && sharedQuota()) && current.some(rule => rule.id === id &&
+    if (!(packaged && preferPackagedAds()) && current.some(rule => rule.id === id &&
         rule.condition.regexFilter === regex && (rule.condition.isUrlFilterCaseSensitive === true) === isCaseSensitive)) continue;
     pending.set(key, {regex, isCaseSensitive, requireCapturing: false});
   }
@@ -327,7 +335,7 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
   if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
   const cold = !state;
   const wasEnabled = staticAdsEnabled;
-  const useStatic = (sharedQuota() || wasEnabled) && desired.some(rule => rule.id === 50);
+  const useStatic = (preferPackagedAds() || wasEnabled) && desired.some(rule => rule.id === 50);
   if (!useStatic && !wasEnabled) return applyNativeRules(current, desired, removeFeedIds, addFeedRules);
   const withoutAds = rules => rules.filter(rule => !legacyAdIds.has(rule.id));
   let duplicates = [];
@@ -387,7 +395,7 @@ async function load() {
   await trustedStorage;
   if (state) return state;
   const [local, session, durable, transient, catalog, enabledRulesets] = await Promise.all([
-    localStore.get(["settings", "autoBlocks"]),
+    localStore.get(["settings", "autoBlocks", "defaultListsPending"]),
     chrome.storage.session.get(["navigationInitiators", "initiators"]),
     dnr.getDynamicRules({ruleIds: durableCoreIds}),
     dnr.getSessionRules({ruleIds: [...sessionCoreIds, ...durableCoreIds]}),
@@ -409,7 +417,7 @@ async function load() {
     } catch (error) {
       // A refused move to static rules must not lock users out of a valid
       // dynamic installation. Reuse it only if the entire policy is identical.
-      if (error.message !== "unsupportedRule" || !sharedQuota() || staticAdsEnabled) throw error;
+      if (error.message !== "unsupportedRule" || !preferPackagedAds() || staticAdsEnabled) throw error;
       const delta = ruleDelta(current, rules);
       if (delta.addRules.length || delta.removeRuleIds.length) throw error;
       rules = current;
@@ -417,7 +425,13 @@ async function load() {
   }
   const migrated = NetwardenFeedRefresh.migrateCatalog(catalog.entries);
   if (migrated.length) await store.updateEntries(migrated);
-  if (initializeSettings) await localStore.set({ settings });
+  // Tie the offer to initial preference creation. Firefox can load its
+  // first popup before onInstalled, including during the settings write.
+  const firstOffer = initializeSettings && local.defaultListsPending === undefined &&
+    !catalog.version && !catalog.entries.length;
+  if (initializeSettings) {
+    await localStore.set({settings, ...(firstOffer && {defaultListsPending: true})});
+  }
   freshInstallPending = false;
   automaticBlocks.resetRuleCache();
   // The marker changes atomically with the feed version and both resource scopes.
@@ -460,7 +474,7 @@ async function load() {
   // An interrupted catalog edit leaves the previous observations in their slots.
   // Reconcile the paused projection against the restored native rules and catalog.
   if (local.autoBlocks?.navigationPaused) await automaticBlocks.prune(catalog.version).catch(() => {});
-  state = { settings, initiators, rules, catalog };
+  state = { settings, initiators, rules, catalog, offerDefaults: firstOffer || local.defaultListsPending === true };
   await badges.configure(settings.enabled, settings.language).catch(() => {});
   return state;
 }
@@ -568,7 +582,7 @@ async function update(current, patch, source) {
     }
     if (settingsChanged) {
       await syncYouTubePlayer(settings);
-      await localStore.set({ settings });
+      await localStore.set({settings, ...(settings.enabled && current.offerDefaults && {defaultListsPending: false})});
     }
   } catch (error) {
     state = undefined;
@@ -586,6 +600,7 @@ async function update(current, patch, source) {
   current.settings = settings;
   current.rules = rules;
   current.initiators = initiators;
+  if (settings.enabled) current.offerDefaults = false;
   if (!settings.enabled) NetwardenRequestMatcher.clear();
   if (settingsChanged) reports.clear();
   if (settingsChanged) await badges.configure(settings.enabled, settings.language).catch(() => {});
@@ -597,6 +612,56 @@ function summaries(catalog) {
 
 function listResponse(catalog) {
   return {ok: true, lists: summaries(catalog), refresh: NetwardenFeedRefresh.info(catalog.entries)};
+}
+
+async function offerDefaults(current, source) {
+  if (!current.offerDefaults || current.settings.enabled || current.catalog.version ||
+      current.catalog.entries.length || source.incognito || (!source.options && !source.popup)) return false;
+  if (source.options || Number.isInteger(source.tabId)) return true;
+  // A toolbar popup normally has no sender tab. Never infer a regular
+  // window from an absent or ambiguous tab selection.
+  const tabs = await chrome.tabs.query({active: true, lastFocusedWindow: true}).catch(() => []);
+  return tabs.length === 1 && tabs[0].incognito === false;
+}
+
+async function addDefaultLists(current) {
+  const entries = current.catalog.entries;
+  const existing = new Set(entries.filter(entry => entry.source?.type === "https").map(entry => entry.source.url));
+  const additions = [];
+  for (const [preset, url] of Object.entries(NetwardenListSources.defaults)) {
+    if (existing.has(url)) continue;
+    const address = new URL(url);
+    const name = NetwardenFeedRefresh.subscriptionName([...entries, ...additions], address.host + address.pathname, url);
+    additions.push({summary: NetwardenImportRules.summary(name, [], 0), ids: [],
+      source: {id: crypto.randomUUID(), type: "https", preset, url, status: "pending",
+        lastChecked: null, lastUpdated: null, validators: {}}});
+  }
+  if (!additions.length) return;
+  if (entries.length + additions.length > NetwardenSettingsBackup.maxSources) throw new Error("ruleLimit");
+  // Persist the queue in one transaction. Each response must still match
+  // its source ID before it can replace the last committed native policy.
+  await store.updateEntries(additions);
+  current.catalog = {...current.catalog, entries: entries.concat(additions)};
+  for (const entry of additions) invalidateImports(entry.summary.name, entry.source);
+  void localStore.set({listRefreshRevision: crypto.randomUUID()}).catch(() => {});
+  void feedRefresh.schedule(current.catalog.entries).catch(() => {});
+}
+
+async function updateFromControls(current, patch, source, message) {
+  const subscribe = patch.enabled === true && message.useDefaultLists === true && await offerDefaults(current, source);
+  const previous = current.settings;
+  await update(current, patch);
+  if (!subscribe) return;
+  try {
+    await addDefaultLists(current);
+  } catch (error) {
+    // The catalog transaction failed before any transfers started. Restore
+    // the original choice so the controls can safely offer a retry.
+    await update(current, previous);
+    await localStore.set({defaultListsPending: true});
+    current.offerDefaults = true;
+    throw error;
+  }
 }
 
 async function setSource(entry, source) {
@@ -637,17 +702,20 @@ function invalidateImports(name, ...sources) {
   }
 }
 
-async function prepareFeed(text, url, old) {
+async function prepareFeed(text, url, old, preset) {
   if (typeof text !== "string") return {error: "invalidList"};
   if (NetwardenListParser.exceedsSizeLimit(text)) return {error: "ruleLimit"};
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
   const dnsEndAnchors = url === NetwardenListSources.presets.adguard;
-  if (old?.ids.length && old.fingerprint === fingerprint && (old.source?.dnsEndAnchors === true) === dnsEndAnchors) {
+  if (old?.ids.length && old.fingerprint === fingerprint && old.source?.preset === preset &&
+      (old.source?.dnsEndAnchors === true) === dnsEndAnchors) {
     return {fingerprint};
   }
   try {
-    const parsed = await NetwardenListParser.parseAsync(text, {dnsEndAnchors});
+    const adblockOnly = NetwardenListSources.isDefault(url, preset) && !["peterlowe", "urlhaus"].includes(preset);
+    const ublockAll = adblockOnly && (preset === "ublockads" || preset === "ublockbadware");
+    const parsed = await NetwardenListParser.parseAsync(text, {dnsEndAnchors, adblockOnly, ublockAll});
     return {fingerprint, parsed};
   } catch (error) {
     return {error: error.name === "RangeError" ? "ruleLimit" : "invalidList"};
@@ -695,7 +763,7 @@ async function changeList(current, message, refreshedSource, prepared) {
     if (!old && others.length >= NetwardenSettingsBackup.maxSources) return {ok: false, error: "ruleLimit"};
     if (prepared?.error) return {ok: false, error: prepared.error};
     const {fingerprint, parsed} = prepared;
-    if (old?.ids.length && old.fingerprint === fingerprint &&
+    if (old?.ids.length && old.fingerprint === fingerprint && old.source?.preset === source.preset &&
         (old.source?.dnsEndAnchors === true) === (source.dnsEndAnchors === true)) {
       if (refreshedSource) source.lastUpdated = old.source.lastUpdated;
       await setSource(old, source);
@@ -705,7 +773,8 @@ async function changeList(current, message, refreshedSource, prepared) {
     if (!parsed) return {ok: false, error: "invalidList"};
     // Category publishers supply domain blocklists. Never let a format change
     // silently replace the previous rules with exact URLs or exceptions.
-    if (source.category && (parsed.urls.length || parsed.exceptions.length)) return {ok: false, error: "invalidList"};
+    if ((source.category || source.preset === "peterlowe" || source.preset === "urlhaus") &&
+        (parsed.urls.length || parsed.exceptions.length)) return {ok: false, error: "invalidList"};
     if (!parsed.domains.length && !parsed.urls.length) return { ok: false, error: "emptyList" };
     const occupied = new Set(others.flatMap(entry => entry.ids));
     let capacity = Math.max(old?.ids.length || 0, feedCapacity(current.settings) - occupied.size);
@@ -766,7 +835,8 @@ async function changeList(current, message, refreshedSource, prepared) {
 const feedRefresh = NetwardenFeedRefresh.create(
   () => serialized(async () => { await load(); return (await store.snapshot()).entries; }),
   async (snapshot, result, lastChecked) => {
-    const prepared = typeof result.text === "string" ? await prepareFeed(result.text, snapshot.source.url, snapshot) : undefined;
+    const prepared = typeof result.text === "string" ?
+      await prepareFeed(result.text, snapshot.source.url, snapshot, snapshot.source.preset) : undefined;
     if (prepared) result.text = undefined;
     return serialized(() => finishRefresh(snapshot, result, lastChecked, prepared));
   },
@@ -835,7 +905,8 @@ async function restoreBackup(current, message, prepared) {
       await store.stageTransfer(token, {file, approval, addresses});
       const origins = [...new Set(addresses.map(url => new URL(url).origin))].sort();
       const review = {ok: false, error: "reviewSubscriptions", approval, origins};
-      if (globalThis.NetwardenFirefox) review.customSubscription = addresses.some(url => NetwardenListSources.needsDataConsent(url));
+      if (globalThis.NetwardenFirefox) review.customSubscription = addresses.some(url =>
+        pending.get(url).some(({source}) => NetwardenListSources.needsDataConsent(url, undefined, source.preset)));
       return review;
     }
     if (decision === "offline") {
@@ -977,6 +1048,10 @@ async function handle(message, source, prepared) {
       if (source.extensionPage || !current.settings.enabled) return { ok: false, error: "notAllowed" };
       await badges.increment(source.tabId, serialized);
       return { ok: true };
+    case "addDefaultLists":
+      if (!source.options || source.incognito || Object.keys(message).length !== 1) return {ok: false, error: "notAllowed"};
+      await addDefaultLists(current);
+      return listResponse(current.catalog);
     case "getLists":
       return source.options ? {...listResponse(current.catalog), subscriptionsAllowed: !source.incognito} :
         { ok: false, error: "notAllowed" };
@@ -1017,7 +1092,8 @@ async function handle(message, source, prepared) {
       const restore = source.topLevelWebDocument && current.settings.enabled ?
         badges.restore(source.tabId).catch(() => {}) : undefined;
       await Promise.all([update(current, null, source), restore]);
-      return message.includeSettings === false ? {ok: true} : {ok: true, settings: effective};
+      return message.includeSettings === false ? {ok: true} : {ok: true, settings: effective,
+        ...(source.extensionPage && await offerDefaults(current, source) && {offerDefaultLists: true})};
     }
     case "openProtectionControls":
       if (!source.mail || !current.settings.webmailPrompt || current.settings.enabled) return {ok: false, error: "notAllowed"};
@@ -1026,7 +1102,7 @@ async function handle(message, source, prepared) {
     case "setPopupProtection": {
       if (!source.popup || typeof message.enabled !== "boolean") return { ok: false, error: "notAllowed" };
       const enabledChanged = current.settings.enabled !== message.enabled;
-      await update(current, { enabled: message.enabled });
+      await updateFromControls(current, {enabled: message.enabled}, source, message);
       return { ok: true, settings: current.settings, enabledChanged };
     }
     case "updateSettings":
@@ -1050,7 +1126,7 @@ async function handle(message, source, prepared) {
       if (Object.keys(message.patch).every(key => key === "theme" || key === "language")) {
         await updateAppearance(current, message.patch);
       } else {
-        await update(current, message.patch);
+        await updateFromControls(current, message.patch, source, message);
       }
       break;
     default:
@@ -1063,8 +1139,11 @@ async function handle(message, source, prepared) {
 const downloadSlots = Array.from({length: 4}, (_, i) => 40 + i);
 const activeDownloads = new Set();
 
-async function downloadSubscription(address, validators, category) {
+async function downloadSubscription(address, validators, category, preset) {
   address = NetwardenListSources.normalizeUrl(address);
+  if (preset !== undefined && (!NetwardenListSources.isDefault(address, preset) || category !== undefined)) {
+    throw new Error("invalidList");
+  }
   if (category !== undefined && category !== NetwardenListSources.categoryFor(address)) {
     throw new Error("invalidList");
   }
@@ -1077,7 +1156,7 @@ async function downloadSubscription(address, validators, category) {
     await dnr.updateSessionRules({removeRuleIds: [id], addRules: [{id, priority: 10, action: {type: "allow"},
       condition: {tabIds: [-1], initiatorDomains: [extensionBase.hostname], requestDomains: [new URL(address).hostname],
         urlFilter: "|https://", resourceTypes: ["xmlhttprequest"], requestMethods: ["get"]}}]});
-    return await NetwardenListSources.fetchUpdate(address, validators, category);
+    return await NetwardenListSources.fetchUpdate(address, validators, category, preset);
   } finally {
     try { await dnr.updateSessionRules({removeRuleIds: [id]}); }
     finally { activeDownloads.delete(id); }
@@ -1460,7 +1539,38 @@ async function prepareAndRestore(message, source) {
   });
 }
 
+// An explicit options action counts exact domain keys, never page visits.
+// Stream one list at a time outside the policy queue. Bound the scratch set
+// and discard a stale result rather than reporting a partial total.
+let domainCount;
+async function countListDomains() {
+  const {catalog} = await serialized(load);
+  const hosts = new Set();
+  let total = 0, bytes = 0;
+  for (const {summary} of catalog.entries) {
+    if (!summary.blocked) continue;
+    if (summary.blocked + total > 1000000) return {ok: false, error: "ruleLimit"};
+    const start = total;
+    for (const {condition} of await store.read(summary.name)) {
+      for (const host of condition.requestDomains || []) {
+        bytes += host.length;
+        if (bytes > 32 * 1024 * 1024) return {ok: false, error: "ruleLimit"};
+        hosts.add(host);
+        if (++total % 8192 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (total - start !== summary.blocked || state?.catalog !== catalog) return {ok: false, error: "unavailable"};
+  }
+  if (!await serialized(() => state?.catalog === catalog)) return {ok: false, error: "unavailable"};
+  return {ok: true, unique: hosts.size, duplicates: total - hosts.size};
+}
+
 async function dispatchMessage(message, source) {
+  if (message.type === "countListDomains") {
+    if (!source.options || source.incognito || Object.keys(message).length !== 1) return {ok: false, error: "notAllowed"};
+    domainCount ??= countListDomains().finally(() => { domainCount = undefined; });
+    return domainCount;
+  }
   let prepared;
   if (source.options && message.type === "importList" && !(source.incognito && message.source)) {
     const old = await serialized(async () => {
@@ -1468,7 +1578,7 @@ async function dispatchMessage(message, source) {
       return entries.find(entry => message.source?.type === "https" ?
         entry.source?.url === message.source.url : entry.summary.name === message.name);
     });
-    prepared = await prepareFeed(message.text, message.source?.url, old);
+    prepared = await prepareFeed(message.text, message.source?.url, old, message.source?.preset);
   } else if (source.options && !source.incognito && message.type === "restoreBackup" &&
       typeof message.token === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(message.token)) {
     const restore = restoreReads.then(() => prepareAndRestore(message, source));
@@ -1692,7 +1802,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return false;
     }
     // Start the fetch after orphan cleanup, outside the settings transaction.
-    serialized(() => {}).then(() => downloadSubscription(message.url, undefined, message.category)).then(
+    serialized(() => {}).then(() => downloadSubscription(message.url, undefined, message.category, message.preset)).then(
       result => reply({ok: true, ...result}), error => reply({ok: false, error: error.message}));
     return true;
   }

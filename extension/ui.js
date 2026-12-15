@@ -33,7 +33,7 @@ globalThis.NetwardenUI = (() => {
     if (!result?.ok || !result.settings) {
       throw new Error(result?.error || "Settings unavailable");
     }
-    return result.settings;
+    return result;
   }
 
   function chooseInDialog(dialog) {

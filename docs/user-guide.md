@@ -2,9 +2,17 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.4 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.5 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
-On a fresh installation, protection starts **off** and **Blocklist only** is selected. Select **Turn on globally** in the extension popup on a web page to apply your blocklists and enabled protections. On a recognized webmail page, select the reminder to open the extension controls, then choose **Enable** in the new tab. To stop links from taking you to another origin, open the gear and select **External links**. The controls opened in a separate tab apply globally.
+On a fresh installation, protection starts **off** and **Blocklist only** is selected. Open the extension popup on a web page. On a recognized webmail page, the reminder opens the same controls in a separate tab. Controls opened in a separate tab apply globally.
+
+### First activation in 0.2.5
+
+1. In a regular window, review **7 HTTPS lists with automatic updates** in the popup or settings. The box starts checked on a new profile with no imported lists. [Review the seven sources and download addresses](../README.md#default-lists).
+2. Clear the box to start without subscriptions, or leave it checked to have your browser contact the providers. Select **Turn on globally** or **Enable** in the separate tab. Changing the checkbox alone starts no downloads.
+3. Under **Imported filter lists**, check the status of each download. A pending list contributes no rules until the import succeeds. Your browser checks subscriptions about once an hour, even with protection off. [What providers receive](../PRIVACY.md#when-your-browser-contacts-another-service)
+
+The first activation offer does not appear in private windows or on upgrades. To add the missing lists later, use **Add default lists** in regular settings. To subscribe to just one, select it under **List source** and choose **Import list**. Select **Remove** to stop its checks. Restarting or turning protection on again leaves it removed. Other subscriptions and their exceptions stay separate.
 
 ### Automatic saving
 
@@ -57,7 +65,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.4 toolbar popup with site protection controls](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.5 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -97,15 +105,15 @@ Firefox applies network rules directly. Intercepted same-tab links can show NETw
 
 In External links and All links modes, Firefox registers a numeric IP initiator after the page guard starts. An early script navigation on a newly opened IP address can precede this step.
 
-Import local text files as snapshots. To refresh one, select the updated file again. The five built-in presets and the category switches use fixed HTTPS addresses. Firefox requires the optional authentication information permission for custom URLs, which may contain access tokens. Manually adding or restoring an address from the 15 new categories counts as a custom subscription. The three original StevenBlack category addresses retain their existing permission behavior. Removing that permission in Firefox stops subsequent custom downloads. Existing imported rules continue to filter.
+Import local text files as snapshots. To refresh one, select the updated file again. The twelve named presets and the category switches use fixed HTTPS addresses. Firefox requires the optional authentication information permission for custom URLs, which may contain access tokens. Pasting a default list address into the custom URL field counts as a custom subscription, even if it matches the preset address. The same applies to the 15 categories added in 0.2.1 when entered manually or restored. The three original StevenBlack category addresses retain their existing permission behavior. Removing that permission in Firefox stops subsequent custom downloads. Existing imported rules continue to filter.
 
 ## Firefox for Android
 
-NETwarden 0.2.4 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.5 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
-3. On a fresh installation, tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
+3. On a fresh installation, review the [first activation choice](#first-activation-in-025) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
 
 Check the hostname in the popup before using the [site controls](#pause-one-site). Pause also affects subdomains. Essential and Enhanced apply to the exact hostname. **Turn off everywhere** affects all sites.
 
@@ -235,6 +243,12 @@ Addresses must use the standard HTTPS port and contain no embedded username or p
 
 ## Import a text list
 
+The seven [default subscriptions](../README.md#default-lists) are EasyList, EasyPrivacy, Peter Lowe, uBlock filters, uBlock filters - Badware risks, Malicious URL Blocklist (URLhaus) and AdGuard French (FR, BE, CA). The other five presets and all [18 category switches](#block-by-category) remain optional.
+
+For EasyList, EasyPrivacy, AdGuard French and both uBlock presets, NETwarden reads explicit whole-host rules such as `||ads.example.org^` and exceptions such as `@@||login.ads.example.org^`. It skips bare patterns, URLs, paths, cosmetic rules, scriptlets and unsupported modifiers. A skipped site-specific exception can leave a legitimate request blocked. If this happens, check the source in diagnostics and review the affected list. The two uBlock presets also accept whole-host rules and exceptions with the single `$all` modifier. Peter Lowe and URLhaus supply host lists. A replacement for either that includes URL rules or exceptions is rejected.
+
+**uBlock filters** downloads five fixed [uAssets files](../README.md#default-lists) as a group. You manage them as one list. If a file fails to download, the previous group stays active. **uBlock filters - Badware risks** updates separately and can be removed on its own. Choose the named preset to get this behavior. Pasting the main file's address imports only that file.
+
 Open the gear, find **Imported filter lists**, choose a UTF-8 `.txt` file or a direct HTTPS address, and select **Import list**. The **HaGeZi Multi PRO** preset imports the standard full PRO domain list. **AdGuard DNS filter** also extends ad and tracker coverage. **HaGeZi Threat Intelligence mini** is a separate, optional source for domains reported for phishing, malware and other threats. [HaGeZi Multi PRO download](https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt) · [HaGeZi list descriptions](https://github.com/hagezi/dns-blocklists) · [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter)
 
 **oisd big** offers broader ad, tracker and threat coverage. **StevenBlack Unified Hosts** uses the publisher's base adware and malware hosts file. NETwarden imports blockable domain entries and skips local system aliases. Installing either preset leaves existing subscriptions in place. [All lists, maintainers and downloads](../README.md#filter-lists-and-sources)
@@ -253,6 +267,12 @@ Choose **Link a file** to refresh a local file hourly while Chromium grants read
 Imported rules apply to eligible top-level HTTP and HTTPS navigations. With **Block ad and tracker requests** on, they also apply to supported page resources. Chromium can display its blocked-page message or reject a resource in the Network panel. If a list blocks a legitimate service, a narrow manual allow can restore it while the rest of the snapshot stays active.
 
 An import accepts up to 32 MiB and one million entries, subject to Chromium's rule budget. The parser also bounds processing to two million nonempty input lines and two million hostname tokens. The list counters show installed domains, exceptions and exact URLs. Automatic updates share the remaining rule slots with other subscriptions. Domain rules are grouped. Each distinct exact URL needs its own native rule. The parser skips unsupported syntax, including scoped modifiers, conditional blocks and imported cosmetic filters. The skipped count also includes exact-host DNS exceptions such as `@@|host.example^|`. A block for the parent domain can still apply to that host. It honors whole-rule `$badfilter` cancellation within the source. A failed replacement leaves the previous import in place. HTTPS downloads require a direct link, permission to access its host and a successful response. For a host that redirects or requires sign-in, download the file yourself and choose the local copy.
+
+### Count unique domains
+
+In a regular window with at least two imported lists containing blocked domains, select **Count unique domains** below the list rows. NETwarden counts each exact stored hostname once. Each additional occurrence adds one duplicate. For example, two lists containing the same three names yield three unique domains and three duplicates. A parent domain and a separately listed subdomain count as different names.
+
+The calculation runs locally on demand. It excludes exceptions, exact URL rules and manual domains. It leaves lists and their exceptions separate. It reads no browsing history and counts no visits. After a list changes, run the count again. If the combined input exceeds one million domain entries or 32 MiB of ASCII hostnames, the result is unavailable. The limit includes repeated names.
 
 ### Block by category
 
@@ -288,6 +308,8 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
+NETwarden 0.2.5 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
+
 Updating to NETwarden 0.2.4 preserves the existing backup format and your choices. Custom HTTPS labels show the server origin and current list position. The number can change when lists are added or removed. Keep exported files private because they contain full subscription addresses. If an unfinished transfer expires after an hour, start the transfer again.
 
 Upgrading from 0.2.2 to 0.2.3 keeps your site levels, link mode, protection state, lists and backup format. The update requires no additional browser permissions.
@@ -314,9 +336,13 @@ The Chrome Web Store installation, the GitHub release CRX and an unpacked copy n
 
 In 0.1.16, restoring a backup shows the servers for new or changed HTTPS subscriptions before any of those sources are contacted. Select **Restore with new sources offline** to keep their saved filters, **Restore and enable updates** to authorize the downloads, or **Cancel** to keep your current configuration. Previously subscribed addresses can resume their checks. Since 0.2.1, Firefox prompts again if the current profile manages the address through one of the 15 [category switches](#block-by-category) added in that release. An existing manual subscription to the same address keeps its permission requirements. From 0.1.18, each address schedules one update. Additional copies retain their offline rules. Warnings label restored rules as a restored filter snapshot until the source has been read again successfully. A manual import of an HTTPS address keeps an existing offline copy with the same display name. A change to the path or query of an address requires review even on the same host.
 
-A backup containing an Essential or Enhanced site choice uses format 7 and requires 0.2.2 or later. Restoring formats 1 through 6 clears these choices. Switching the last override to Balanced restores the earliest compatible export format.
+A backup uses format 8 only when it contains at least one of the seven new subscriptions added as a named preset. Format 8 preserves that choice, including the five-file update for **uBlock filters**, and requires NETwarden 0.2.5 or later. A manually entered URL remains a custom subscription. Removing the last default subscription lets NETwarden export the earliest format compatible with your remaining settings.
 
-A backup containing domain or script profiles without a site level override uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. Restoring a backup in formats 1 through 4 clears any saved pauses.
+Restoring a named preset over a manually entered address, or the reverse, requires review even when the URL is identical. This matters for **uBlock filters**, where changing the source type changes how many files are downloaded. Wait for initial downloads to finish before exporting. A subscription with no saved rules restores as an offline snapshot. To start its checks again, import the preset explicitly.
+
+Without a named default subscription, a backup containing an Essential or Enhanced site choice uses format 7 and requires 0.2.2 or later. Restoring formats 1 through 6 clears these choices. Switching the last override to Balanced restores the earliest compatible export format.
+
+A backup containing domain or script profiles without a named default subscription or a site level override uses format 6 and requires 0.1.21 or later, even if a saved profile is inactive. Restoring formats 1 to 5 clears these new settings and profiles. A backup with only the older options and paused sites uses format 5 and requires NETwarden 0.1.20 or later. Restoring a backup in formats 1 through 4 clears any saved pauses.
 
 Backups made with **Prevent relative link hijacking** enabled require version 0.1.13 or later. Restoring an older backup leaves this switch off.
 
