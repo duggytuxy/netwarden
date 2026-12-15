@@ -156,7 +156,7 @@ async function mountMedia(ad) {
   media.src = URL.createObjectURL(await (await fetch("/media/chapters.webm")).blob());
 }
 
-function mountTracks() {
+function mountTracks(captions) {
   const media = document.getElementById("media");
   function addTrack(kind, entries) {
     // Vimeo's player creates hidden chapter tracks and cues directly in JavaScript.
@@ -176,7 +176,7 @@ function mountTracks() {
     track.track.mode = "hidden";
   }
 
-  addTrack("subtitles", [[0, 12, "Sponsored by Example"]]);
+  addTrack("subtitles", captions);
   addTrack("chapters", [[0, 4, "How sponsorship works"], [4, 12, "Sponsored by Example"],
     [12, 16, "Interview"], [16, 20, "Sponsor"], [24, 40, "Closing credits"]]);
 }
@@ -188,7 +188,12 @@ async function playFixture(page, ad, skip) {
   // Finish selecting the media resource before attaching the two tracks.
   await until("visible player with metadata", () => page.evaluate(
     "document.visibilityState === 'visible' && media.readyState >= media.HAVE_METADATA && media.duration === 40"));
-  await page.evaluate("(" + mountTracks + ")()");
+  // Stagger caption boundaries across the 4 s chapter transition. Chromium can
+  // report the opening cue on the boundary until the next timed text update.
+  // Keep the continuous 12 s caption on the disabled and live controls.
+  const captions = skip ? [[0, 3, "Sponsored by Example"], [3, 5, "Sponsored by Example"],
+    [5, 7, "Sponsored by Example"], [7, 12, "Sponsored by Example"]] : [[0, 12, "Sponsored by Example"]];
+  await page.evaluate("(" + mountTracks + ")(" + JSON.stringify(captions) + ")");
   await until("seekable media and loaded WebVTT tracks", () => page.evaluate(
     "media.seekable.length > 0 && media.seekable.end(0) === 40 && media.textTracks.length === 2" +
     " && [...media.textTracks].every(t => t.cues?.length)"));
