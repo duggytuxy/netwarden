@@ -36,12 +36,19 @@
   let noticeTimer;
   let noticeSheet;
   let latestActivation;
+  let interactions;
+  let summaryRevision = -1;
+
+  // Overlap the first request with synchronous listener setup. The awaited
+  // response can only apply after this script has installed its guards.
+  globalThis[installed] = true;
+  void loadSettings();
+  if (lifetime.signal.aborted) return;
+
   // Keep the breakdown in this document's isolated world. The tab badge has a
   // separate lifetime and its message never carries a reason or a destination.
   const canSummarize = window === window.top && networkOrigin && globalThis.origin === networkOrigin &&
     chrome.extension?.inIncognitoContext === false;
-  let interactions;
-  let summaryRevision = -1;
 
   function emptySummary() {
     return {counts: {siteAd: 0, deceptive: 0, unsafePassword: 0, domainBlocked: 0,
@@ -655,16 +662,15 @@
       response = await chrome.runtime.sendMessage(settingsMessage({hadPasswordGuard: settings.enabled && settings.blockUnsafePasswords}));
       if (response?.ok && revision === before && hasLiveContext()) applySettings(response.settings);
     } catch { /* The document or the extension context may have gone away. */ }
-    // Retry a transient first read only. A refusal or a rendering error
-    // after receiving a valid response must never start a second request.
-    if (!ready && retry && revision === before && (!response || response.error === "storageError")) {
+    // A restored document can already be ready with an older policy. Retry
+    // once per revision, only for a lost reply or a transient storage error.
+    if (retry && revision === before && (!response || (!response.ok && response.error === "storageError"))) {
       setTimeout(() => {
-        if (!ready && revision === before) void loadSettings(false);
+        if (revision === before) void loadSettings(false);
       }, 150);
     }
   }
 
-  globalThis[installed] = true;
   function finishKey(event) {
     if (event.isTrusted && latestActivation?.key === event.key && latestActivation.targets.has(event.target)) {
       // Space activates buttons on release, including after a long key press.
@@ -737,5 +743,4 @@
         hadPasswordGuard: previous.enabled && previous.blockUnsafePasswords})).catch(() => {});
     }
   });
-  loadSettings();
 })();

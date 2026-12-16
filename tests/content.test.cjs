@@ -87,7 +87,8 @@ class HTMLInputElement extends Element {
 class ShadowRoot extends Element {}
 
 function page({ url = "https://inbox.example/mail", settings = { enabled: true },
-  iframe = false, incognito = false, origin = new URL(url).origin, initialReply, autoNavigation, watchRoots = false } = {}) {
+  iframe = false, incognito = false, origin = new URL(url).origin, initialReply, autoNavigation, watchRoots = false,
+  retired = false } = {}) {
   const document = new EventSource();
   document.adoptedStyleSheets = [];
   document.baseURI = url;
@@ -110,7 +111,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   const chrome = {
     dom: { openOrClosedShadowRoot: node => node.root || null },
     extension: { inIncognitoContext: incognito },
-    runtime: { id: "cabfdgebfbmllpfkbnjebfggmgidngkp",
+    runtime: { id: retired ? undefined : "cabfdgebfbmllpfkbnjebfggmgidngkp",
       onMessage: {addListener(handler) { receive = handler; }},
       async sendMessage(message) {
       messages.push(message.type);
@@ -741,6 +742,15 @@ test("a blocked link inside an open shadow root still registers its local form g
   assert.ok(root.emit("submit", { target: form, composedPath: () => [form, root] }).defaultPrevented);
 });
 
+test("an already retired context does not read settings or attach document guards", async () => {
+  const p = page({retired: true, watchRoots: true});
+  await settle();
+  assert.deepEqual(p.messages, []);
+  assert.equal(p.window.listeners.size, 0);
+  assert.equal(p.document.listeners.size, 0);
+  assert.equal(p.document.adoptedStyleSheets.length, 0);
+});
+
 test("an invalidated extension context retires its page and closed-root guards", async () => {
   for (const idCleared of [true, false]) {
     const p = page();
@@ -829,6 +839,40 @@ test("only a transient initial read failure retries once, without overriding new
   p.tick(150);
   await settle();
   assert.deepEqual(p.messages, ["getSettings"]);
+});
+
+test("restores and site invalidations retry a transient read once per current revision", async () => {
+  for (const restore of [true, false]) {
+    for (const failure of ["lost", "storageError", "notAllowed", "persistent", "superseded", "retired"]) {
+      const p = page({settings: {enabled: false}});
+      await settle();
+      let reads = 0;
+      p.chrome.runtime.sendMessage = async message => {
+        assert.equal(message.type, "getSettings");
+        reads++;
+        if (failure === "notAllowed") return {ok: false, error: "notAllowed"};
+        if (failure === "persistent" || reads === 1) {
+          if (failure === "lost") throw new Error("Worker suspended");
+          return {ok: false, error: "storageError"};
+        }
+        return {ok: true, settings: {enabled: true, mode: "listed"}};
+      };
+      if (restore) p.window.emit("pageshow", {persisted: true});
+      else p.receive({type: "refreshDocumentSettings"});
+      await settle();
+      assert.equal(reads, 1);
+      assert.equal(p.document.adoptedStyleSheets.length, 0);
+      if (failure === "superseded") p.change({enabled: false});
+      if (failure === "retired") p.chrome.runtime.id = undefined;
+      for (let i = 0; i < 3; i++) {
+        p.tick(150);
+        await settle();
+      }
+      const recovered = failure === "lost" || failure === "storageError";
+      assert.equal(reads, recovered || failure === "persistent" ? 2 : 1, failure);
+      assert.equal(p.document.adoptedStyleSheets.length, recovered ? 1 : 0, failure);
+    }
+  }
 });
 
 test("document registration reads settings once and rechecks restored active pages", async () => {

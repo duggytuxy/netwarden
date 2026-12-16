@@ -808,6 +808,64 @@ const importList = (name, text) => ({ type: "importList", name, text });
 const removeList = name => ({ type: "removeList", name });
 const catalog = { type: "getLists" };
 
+test("Firefox can apply the document policy while the toolbar is busy and closes in order", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const {chrome, send, data} = worker(undefined, true, origin);
+  const control = {...options, id: chrome.runtime.id, url: origin + "/options.html", origin};
+  const page = {...website, id: chrome.runtime.id};
+  const tabId = page.tab.id;
+  const key = "badge." + tabId;
+  assert.ok((await send(control, patch({enabled: true, mode: "listed", blocklist: ["manual.test"]}))).ok);
+  data.session[key] = 3;
+  const gate = Promise.withResolvers();
+  let reads = 0;
+  const writes = [];
+  chrome.action.getBadgeText = async () => { reads++; return gate.promise; };
+  chrome.action.getTitle = async () => "";
+  chrome.action.setBadgeText = async props => writes.push([props.tabId, props.text]);
+  chrome.action.setTitle = async () => {};
+
+  chrome.tabs.onUpdated.emit(tabId, {status: "loading"});
+  let received;
+  const registering = send(page, get).then(result => { received = result; });
+  chrome.tabs.onRemoved.emit(tabId);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(received?.ok, true);
+    assert.deepEqual(received.settings.blocklist, ["manual.test"]);
+    assert.equal(reads, 1);
+    assert.equal(data.session[key], 3);
+    assert.deepEqual(writes, []);
+  } finally {
+    gate.resolve("");
+  }
+  await registering;
+  await send(control, get);
+  assert.deepEqual(writes, [[tabId, "3"]]);
+  assert.equal(data.session[key], undefined);
+});
+
+test("Firefox restores a completed tab without a content script and ignores frame registrations", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const {chrome, send, data} = worker(undefined, true, origin);
+  const control = {...options, id: chrome.runtime.id, url: origin + "/options.html", origin};
+  const page = {...website, id: chrome.runtime.id};
+  await send(control, patch({enabled: true, mode: "listed"}));
+  data.session["badge." + page.tab.id] = 4;
+  const writes = [];
+  chrome.action.getBadgeText = async () => "";
+  chrome.action.getTitle = async () => "";
+  chrome.action.setBadgeText = async props => writes.push([props.tabId, props.text]);
+  chrome.action.setTitle = async () => {};
+  assert.equal((await send({...page, frameId: 2}, get)).ok, true);
+  assert.equal((await send({...page, origin: "null"}, get)).error, "notAllowed");
+  await send(control, get);
+  assert.deepEqual(writes, []);
+  chrome.tabs.onUpdated.emit(page.tab.id, {status: "complete"});
+  await send(control, get);
+  assert.deepEqual(writes, [[page.tab.id, "4"]]);
+});
+
 test("Firefox offers the initial choice even if the first message precedes installation", async () => {
   const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
   const first = worker(undefined, true, origin);

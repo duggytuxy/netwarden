@@ -1,6 +1,6 @@
 # NETwarden threat model
 
-This model covers [NETwarden 0.2.5](https://github.com/duggytuxy/netwarden/tree/v0.2.5). The review compared the release changes against base revision `a9f20bd978e2bc1c427532d24d0a3f9ececeaf737a9fc17115e9e451e749fa44`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
+This model covers [NETwarden 0.2.6](https://github.com/duggytuxy/netwarden/tree/v0.2.6). The review compared the release changes against base revision `a37f51f8d5bedc7fced985e635631e274127b4813a6c54313605b3f5196a87d8`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
 
 ## What must remain true
 
@@ -24,11 +24,15 @@ This model covers [NETwarden 0.2.5](https://github.com/duggytuxy/netwarden/tree/
 
 Assume a supported, uncompromised browser and operating system. A malicious page, a compromised list publisher, an untrusted file sender, an accidental operator change or a compromised build dependency can influence different inputs. An administrator, malware with profile access, a compromised signing key or another privileged extension can defeat these assumptions. NETwarden cannot enforce a gateway policy on other applications or prevent local removal.
 
+## Scope of the 0.2.6 update
+
+On Firefox, the page can receive its policy after registration while the toolbar update stays queued. Test that closing the tab or changing protection during that update leaves the correct final state. Check that a delayed settings response respects site pauses and the current protection state. Confirm that retrying stays local and stops if the page closes. Test the TV guide with an empty sidebar, a late ad and a legitimate link outside the ad slot. Keep controls, program links and consent prompts usable.
+
 ## Scope of the 0.2.5 update
 
 The seven initial subscriptions are optional. A fresh profile can activate offline. Existing profiles keep their current choices. Adding a group increases the number of providers contacted. Opening settings or checking a domain count does not start the group download. Only a predefined subscription identifier with its expected address can select the fixed component files. A backup can contain private subscription URLs.
 
-A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-025).
+A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-026).
 
 The packaged site filters distinguish advertising slots from the surrounding schedule, search controls, editorial links and consent prompts. Browser tests use local fixtures with late placements and legitimate content. Remote layouts can change and unsupported conditional exceptions can cause false positives.
 

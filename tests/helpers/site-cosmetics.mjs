@@ -395,17 +395,89 @@ export async function testTVGuide(open, set, site) {
       await apply(level);
       await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
       assert.deepEqual(await visibleIds(page, [...slots, ...content]), content, level);
-      assert.deepEqual(await visibleIds(page, bubble), level === "enhanced" ? [] : bubble);
+      assert.deepEqual(await visibleIds(page, bubble), [], level);
+      await page.evaluate("document.getElementById('search').parentElement.inert = true");
+      assert.deepEqual(await visibleIds(page, bubble), bubble, level);
+      await page.evaluate("document.getElementById('search').parentElement.inert = false");
+      await page.evaluate("document.getElementById('search').setAttribute('aria-disabled', 'true')");
+      assert.deepEqual(await visibleIds(page, bubble), bubble, level);
+      await page.evaluate("document.getElementById('search').removeAttribute('aria-disabled')");
+      await page.evaluate("document.getElementById('lemrock-edito-launcher-bubble').innerHTML = '<button>Open</button>'");
+      assert.deepEqual(await visibleIds(page, bubble), bubble, level);
+      await page.evaluate("document.getElementById('lemrock-edito-launcher-bubble').replaceChildren()");
+      assert.deepEqual(await visibleIds(page, bubble), [], level);
       await page.evaluate("document.getElementById('search').hidden = true");
       assert.deepEqual(await visibleIds(page, bubble), bubble);
       assert.equal(await gap(), 0, level);
+      await page.evaluate(`
+        document.querySelector('#rail .ads-core-placer').innerHTML = '<a id="paid" rel="nofollow Sponsored" href="/offer">Offer</a>';`);
+      assert.deepEqual(await visibleIds(page, ["paid", "rail", "show"]), ["show"], level);
+      assert.equal(await gap(), 0, level);
+      await page.evaluate("document.getElementById('paid').removeAttribute('rel')");
+      assert.deepEqual(await visibleIds(page, ["paid", "rail"]), ["paid", "rail"], level);
+      assert.equal(await gap(), 240, level);
+      await page.evaluate(`
+        document.getElementById('paid').remove();
+        document.body.insertAdjacentHTML('beforeend', '<div class="grid"><div id="last" class="grid-rows">Film</div>' +
+          '<div id="end" class="epgSidebar">   </div></div>');`);
+      const endGap = () => page.evaluate("document.getElementById('last').parentNode.clientWidth - document.getElementById('last').offsetWidth");
+      assert.equal(await endGap(), 0, level);
+      await page.evaluate("document.getElementById('end').innerHTML = '<p>More news</p>'");
+      assert.equal(await endGap(), 240, level);
+      await page.evaluate(`document.getElementById('end').innerHTML =
+        '<div id="ads-12" class="containerAds ads-paveBas"></div>'`);
+      assert.equal(await endGap(), 0, level);
+      await page.evaluate("document.getElementById('ads-12').innerHTML = '<iframe title=Guide></iframe>'");
+      assert.equal(await endGap(), 240, level);
+      await page.evaluate(`document.getElementById('last').parentNode.remove();
+        document.querySelector('#rail .ads-core-placer').innerHTML = '<p id="guide-note">Details</p>'`);
+      assert.deepEqual(await visibleIds(page, ["guide-note"]), ["guide-note"], level);
+      assert.equal(await gap(), 240, level);
+      await page.evaluate("document.getElementById('guide-note').remove()");
+      await page.evaluate("document.getElementById('rail').setAttribute('role', 'link')");
+      assert.deepEqual(await visibleIds(page, ["rail"]), ["rail"], level);
+      assert.equal(await gap(), 240, level);
+      await page.evaluate("document.getElementById('rail').removeAttribute('role')");
+      await page.evaluate("document.getElementById('lazy').classList.add('prisma-player')");
+      assert.deepEqual(await visibleIds(page, ["lazy", "row"]), ["lazy", "row"], level);
+      await page.evaluate("document.getElementById('lazy').classList.remove('prisma-player')");
+      for (const damage of ["disabled", "removed", "empty", "scroll"]) {
+        await page.evaluate(`(() => {
+          const owned = document.adoptedStyleSheets.find(s => Array.from(s.cssRules).some(r => r.cssText.includes(".epgSidebar")));
+          const other = new CSSStyleSheet();
+          other.replaceSync("#show { font-weight: 700 }");
+          document.adoptedStyleSheets = [owned, other];
+          if ("${damage}" === "disabled") owned.disabled = true;
+          if (["removed", "scroll"].includes("${damage}")) document.adoptedStyleSheets = [other];
+          if ("${damage}" === "empty") owned.replaceSync("");
+        })()`);
+        assert.equal(await gap(), 240, damage);
+        if (damage === "scroll") {
+          await page.evaluate("document.body.style.minHeight = '300vh'; window.scrollTo(0, window.scrollY ? 0 : 120)");
+        } else {
+          await page.evaluate("history.replaceState(null, '', '?guide=" + damage + "')");
+        }
+        await until("guide styling restored after " + damage, async () => await gap() === 0);
+        assert.equal(await page.evaluate("getComputedStyle(document.getElementById('show')).fontWeight"), "700");
+        assert.equal(await page.evaluate("document.adoptedStyleSheets.length"), 2);
+      }
       await page.evaluate(`document.getElementById('lazy').insertAdjacentHTML('beforeend', '<a id="story" href="/news">News</a>');
         document.getElementById('rail').insertAdjacentHTML('beforeend', '<button id="next">Next</button>')`);
       assert.deepEqual(await visibleIds(page, ["story", "next"]), ["story", "next"], level);
       assert.equal(await gap(), 240, level);
     }
+    await page.evaluate("document.getElementById('search').hidden = false");
+    await apply("essential");
+    assert.deepEqual(await visibleIds(page, [...slots, ...bubble]), [...slots, ...bubble]);
+    await apply("balanced");
+    assert.deepEqual(await visibleIds(page, bubble), []);
     await set({cosmeticFiltering: false, blockResources: false});
     await until("original TV guide reservations", async () => (await visibleIds(page, slots)).length === slots.length);
+    await page.evaluate("document.getElementById('next').remove(); document.getElementById('story').remove()");
+    await page.evaluate("history.replaceState(null, '', '?guide=off')");
+    assert.equal(await gap(), 240);
+    assert.deepEqual(await visibleIds(page, [...slots, ...bubble]), [...slots, ...bubble]);
+    assert.equal(await page.evaluate("document.adoptedStyleSheets.length"), 1);
     await scripts(page, false);
   } finally {
     await page.close();
