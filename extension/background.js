@@ -1087,9 +1087,9 @@ async function handle(message, source, prepared) {
           func: notifyFormRoots, args: [effective.enabled && effective.blockUnsafePasswords],
           injectImmediately: true}).catch(() => {});
       }
-      // Reconcile this tab as its new document starts, including pages that
-      // keep loading resources. Rule registration can proceed concurrently.
-      const restore = source.topLevelWebDocument && current.settings.enabled ?
+      // Chromium reconciles its badge alongside registration. On Firefox the
+      // toolbar has its own queue entry immediately after this settings read.
+      const restore = !globalThis.NetwardenFirefox && source.topLevelWebDocument && current.settings.enabled ?
         badges.restore(source.tabId).catch(() => {}) : undefined;
       await Promise.all([update(current, null, source), restore]);
       return message.includeSettings === false ? {ok: true} : {ok: true, settings: effective,
@@ -1352,8 +1352,9 @@ chrome.tabs.onUpdated.addListener((id, change) => {
     reports.delete(id);
   }
   warnings.changed(id, change, serialized);
-  // A new document resets Chromium's toolbar text independently of session storage.
-  if (change.status === "loading" || change.status === "complete") serialized(async () => {
+  // Firefox restores the badge after document registration. Keep completion
+  // as a fallback for tabs without a content script, including browser pages.
+  if (change.status === "complete" || (!globalThis.NetwardenFirefox && change.status === "loading")) serialized(async () => {
     if (!state) {
       if (!await badges.get(id)) return;
       await load();
@@ -1585,7 +1586,16 @@ async function dispatchMessage(message, source) {
     restoreReads = restore.catch(() => {});
     return restore;
   }
-  return serialized(() => handle(message, source, prepared));
+  const response = serialized(() => handle(message, source, prepared));
+  if (globalThis.NetwardenFirefox && message.type === "getSettings" && source.topLevelWebDocument) {
+    // Reserve both operations in the same turn. The document can apply its
+    // policy before slow toolbar calls finish, but a close or pause still
+    // runs after the badge update and cannot be undone by a late write.
+    serialized(async () => {
+      if ((await response).ok && state?.settings.enabled) await badges.restore(source.tabId);
+    }).catch(() => {});
+  }
+  return response;
 }
 
 // The dashboard reports saved configuration, never browser activity or site identities.

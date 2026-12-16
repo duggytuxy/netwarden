@@ -2,11 +2,11 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.5 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.6 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Open the extension popup on a web page. On a recognized webmail page, the reminder opens the same controls in a separate tab. Controls opened in a separate tab apply globally.
 
-### First activation in 0.2.5
+### First activation in 0.2.6
 
 1. In a regular window, review **7 HTTPS lists with automatic updates** in the popup or settings. The box starts checked on a new profile with no imported lists. [Review the seven sources and download addresses](../README.md#default-lists).
 2. Clear the box to start without subscriptions, or leave it checked to have your browser contact the providers. Select **Turn on globally** or **Enable** in the separate tab. Changing the checkbox alone starts no downloads.
@@ -65,7 +65,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.5 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.6 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -109,11 +109,11 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.2.5 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.6 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
-3. On a fresh installation, review the [first activation choice](#first-activation-in-025) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
+3. On a fresh installation, review the [first activation choice](#first-activation-in-026) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
 
 Check the hostname in the popup before using the [site controls](#pause-one-site). Pause also affects subdomains. Essential and Enhanced apply to the exact hostname. **Turn off everywhere** affects all sites.
 
@@ -308,7 +308,9 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
-NETwarden 0.2.5 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
+When you go back or forward to a cached page, NETwarden 0.2.6 retries the settings request once if it gets no reply. With visual filtering on, Balanced and Enhanced reclaim empty sidebar space in the last rows of the TV guide. The search invitation stays visible if the main search link is unavailable. On Firefox, the page can apply its settings before the toolbar counter finishes updating.
+
+NETwarden 0.2.6 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
 
 Updating to NETwarden 0.2.4 preserves the existing backup format and your choices. Custom HTTPS labels show the server origin and current list position. The number can change when lists are added or removed. Keep exported files private because they contain full subscription addresses. If an unfinished transfer expires after an hour, start the transfer again.
 

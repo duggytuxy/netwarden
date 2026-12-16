@@ -292,14 +292,38 @@ def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_acti
                 const layout = slots.map(shown);
                 const listings = document.getElementById('listings');
                 const gap = listings.parentElement.offsetWidth - listings.offsetWidth;
+                // Rebuild the rail between frames instead of giving each
+                // insertion an arbitrary timeout to settle.
+                const rail = document.getElementById('rail');
+                const cycles = [];
+                for (let i=0; i<4; i++) {
+                  await new Promise(resolve => requestAnimationFrame(resolve));
+                  rail.innerHTML = box;
+                  const placement = rail.querySelector('.ads-core-placer');
+                  placement.innerHTML = '<a href="/offer" rel="sponsored" id="reused">Offer</a>';
+                  const reserved = shown('rail');
+                  const width = listings.parentElement.offsetWidth - listings.offsetWidth;
+                  const link = document.getElementById('reused');
+                  link.removeAttribute('rel');
+                  link.setAttribute('href', '/story');
+                  const usable = shown('reused') && shown('rail');
+                  link.remove();
+                  cycles.push([reserved, width, usable, shown('rail')]);
+                }
                 document.getElementById('ads-2').insertAdjacentHTML('beforeend','<a id="story" href="/story">News</a>');
-                return {scripts, ran:window.executed, layout, gap, bubble:shown('lemrock-edito-launcher-bubble'),
+                const bubble = shown('lemrock-edito-launcher-bubble');
+                const search = document.getElementById('search');
+                search.setAttribute('aria-disabled', 'true');
+                const fallback = shown('lemrock-edito-launcher-bubble');
+                search.removeAttribute('aria-disabled');
+                return {scripts, ran:window.executed, layout, gap, cycles, bubble, fallback,
                   controls:['player','choice','show','story','search','lemrock-chat'].map(shown)};
               }
             }).then(([frame]) => frame.result)""", tab, TV_AD_SCRIPT, visible)
             assert result["layout"] == [visible] * 4 and all(result["controls"]), (level, result)
-            assert result["bubble"] == (level != "enhanced"), (level, result)
+            assert result["bubble"] == visible and result["fallback"], (level, result)
             assert result["gap"] == (120 if visible else 0), (level, result)
+            assert result["cycles"] == [[visible, result["gap"], True, visible]] * 4, (level, result)
             assert result["scripts"] == [level == "pause", True], (level, result)
             assert result["ran"] == [TV_GUIDE] * (1 + int(level == "pause")), (level, result)
             assert seen[TV_GUIDE, TV_AD_SCRIPT] == before_ad + int(level == "pause"), level

@@ -254,20 +254,21 @@
     return null;
   }
 
+  function restoreSheet(force = false) {
+    if (!sheet) return;
+    const installed = document.adoptedStyleSheets;
+    const missing = !installed.includes(sheet);
+    if (force || missing || sheet.disabled || sheet.cssRules?.length === 0) {
+      sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
+      sheet.disabled = false;
+      if (missing) document.adoptedStyleSheets = [...installed, sheet];
+    }
+  }
+
   function watchInlineCreatives() {
     const marked = "[" + inlineAd + "]";
     const slots = new WeakSet();
     let frame;
-    function restoreSheet() {
-      if (!sheet) return;
-      const installed = document.adoptedStyleSheets;
-      const missing = !installed.includes(sheet);
-      if (missing || sheet.disabled || !sheet.cssRules.length) {
-        sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
-        sheet.disabled = false;
-        if (missing) document.adoptedStyleSheets = [...installed, sheet];
-      }
-    }
     function transition(event) {
       if (!event.isTrusted || frame !== undefined || (event.type === "pageshow" && !event.persisted)) return;
       frame = requestAnimationFrame(() => {
@@ -901,24 +902,59 @@
     }
   }
 
+  // Check only our own sheet at document transitions. The guide can
+  // replace whole grids, so leave all placement matching to native CSS.
+  function watchGuideTransitions() {
+    const controller = new AbortController();
+    const options = {signal: controller.signal};
+    function check(event) {
+      if (event.isTrusted && !document.hidden) restoreSheet();
+    }
+    window.addEventListener("load", check, options);
+    document.addEventListener("visibilitychange", check, options);
+    // A delayed placement can arrive well after load. Avoid per-frame work.
+    document.addEventListener("scrollend", check, options);
+    if (window.navigation) window.navigation.addEventListener("navigatesuccess", check, options);
+    else window.addEventListener("popstate", check, options);
+    return () => controller.abort();
+  }
+
   function tvGuideAds() {
     // The editorial video player also carries data-ads-core. Require a
     // placement inside a dedicated box and keep recycled controls visible.
     const marker = ":is(.ads-placeholder > .ads-text, .ads-core-placer[data-ads-core], " +
       ".ads-lazyload[data-ads-core], .OUTBRAIN[data-widget-id])";
     const box = "div.containerAds";
-    const keep = noControls + ":not(:has(.prisma-player))";
+    // Only ignore sponsored links placed directly inside a known ad unit.
+    // Other links, editorial content, privacy controls and players win.
+    const link = 'a[href]:not(div.containerAds :is(.ads-core-placer, .ads-lazyload)[data-ads-core] > a[rel~="sponsored" i])';
+    const content = ":is(" + interactive + ", " + link + ", iframe:not(" + adFrame +
+      '), .prisma-player, p, h1, h2, h3, [role="link"])';
+    const keep = ":not(" + content + "):not(:has(" + content + "))";
+    const emptyBox = box + '[id^="ads-"]:is(.ads-banniereHaute, .ads-paveHaut, .ads-paveHaut2, ' +
+      ".ads-paveBas, .ads-paveBas2, .ads-native, .ads-outbrain)" + neutral + ":empty";
+    const placement = ":is(" + box + " " + marker + ", " + emptyBox + ")";
     const wrapper = ":is(.ads-content.coreads-skin-wrapper, .gridRow-ad, .epgSidebar, .homeSidebar-ad, " +
       ".newsSelection-itemList:is(.newsSelection-outbrain1, .newsSelection-outbrain2, .newsSelection-outbrain3), " +
       ".newsSidebar-ad, .newsArticle-ads, .articleDefault-ads, .newsArticle-outbrain, .ads-expandHeight, " +
       ".bouquet-outbrain, .bouquet-sidebarPaveBas2, .bouquet-paveBas2Mobile, .draftContent > :is(.ads-mobile, .ads-tabletDesktop))";
     const overlay = 'body > div.ads-core-placer[data-ads-core]:is([id^="Out-Of-Banner_"], [id^="Postitiel_"], [id^="Footer-web_"])';
-    const rail = "+ .epgSidebar:not(" + interactive + ") ";
-    const rows = ".grid > .grid-rows:has(" + rail + box + " " + marker + "):not(:has(" +
-      rail + ":is(" + interactive + ", a[href], iframe:not(" + adFrame + "), .prisma-player)))";
-    return [box + ":has(" + marker + ")", wrapper + ":has(" + box + " " + marker + ")", overlay]
-      .map(selector => selector + keep).join(", ") + collapseSlot +
-      rows + " { grid-column: 1 / -1 !important; }";
+    const rail = "+ .epgSidebar:not(" + content + ") ";
+    const rows = ".grid > .grid-rows:has(" + rail + placement + "):not(:has(+ .epgSidebar " + content + "))";
+    // The final TNT rail may contain only whitespace. Expand the listings
+    // without hiding the sibling or any text that might be added to it.
+    const end = ".grid > .grid-rows:has(+ div.epgSidebar:last-child" + neutral + "):not(:has(+ .epgSidebar > *))";
+    // Hide the delayed invitation only while a separate search entry is
+    // available. Keep the panel opened by the reader and any recycled host.
+    const unavailable = ':is([hidden], [inert], [aria-hidden="true" i], [aria-disabled="true" i])';
+    const search = 'a.headerTopbar-searchButton[data-lemrock-search][href]:not([href=""], ' +
+      unavailable + ", " + unavailable + " *)";
+    const invitation = "body > header:has(" + search + ") ~ " +
+      'div#lemrock-edito-launcher-bubble[data-lemrock-component="edito-launcher-bubble"]:empty' + neutral;
+    // Parse the shared content and control guards only once per document.
+    const targets = [box + ":has(" + marker + ")", emptyBox, wrapper + ":has(" + placement + ")", overlay];
+    return ":is(" + targets.join(", ") + ")" + keep + collapseSlot +
+      invitation + collapseSlot + rows + ", " + end + " { grid-column: 1 / -1 !important; }";
   }
 
   function ipLookupAds() {
@@ -1042,12 +1078,6 @@
     const holder = "div" + neutral + ":is(" + [container, wrappers, reserved, identity].join(", ") + ")";
     const compact = holder + ":has(> " + frame + ":only-child)";
     const placements = [blank, responsive, frames];
-    if (location.hostname === "www.programme-tv.net") {
-      // The floating invitation covers listings. Keep the header link and
-      // the separate panel opened explicitly by the reader.
-      placements.push('body > header:has(a.headerTopbar-searchButton[data-lemrock-search][href]:not([hidden])) ~ ' +
-        'div#lemrock-edito-launcher-bubble[data-lemrock-component="edito-launcher-bubble"]:empty' + neutral);
-    }
     return compact + " { display: contents !important; }" + placements.join(", ") + collapseSlot;
   }
 
@@ -1104,7 +1134,6 @@
     const active = settings.enabled && settings.cosmeticFiltering && settings.filterLevel !== "essential" &&
       policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
     if (!active && !sheet) return;
-    const installed = document.adoptedStyleSheets;
     if (active) {
       // Only browser-supplied origins can select LinkedIn's rules, including in srcdoc.
       const linkedIn = linkedInOrigin.test(globalThis.origin);
@@ -1138,25 +1167,27 @@
         activeCss = css + extra;
       }
       const next = settings.filterLevel === "enhanced";
-      const installedAlready = installed.includes(sheet);
-      if (enhanced !== next || !installedAlready) {
-        enhanced = next;
-        summaryIndex = undefined;
-        sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
-      }
-      if (!installedAlready) document.adoptedStyleSheets = [...installed, sheet];
+      const changed = enhanced !== next;
+      if (changed) summaryIndex = undefined;
+      enhanced = next;
+      restoreSheet(changed);
       // document.open() clears the event listeners even if this isolated
       // world survives. Rebuild only the site-specific observation scope.
-      if (videoSite.test(location.hostname) && (!stopWatchingCreatives || replaced)) {
-        stopWatchingCreatives?.();
-        stopWatchingCreatives = watchInlineCreatives();
+      if (!stopWatchingCreatives || replaced) {
+        if (videoSite.test(location.hostname)) {
+          stopWatchingCreatives?.();
+          stopWatchingCreatives = watchInlineCreatives();
+        } else if (location.hostname === "www.programme-tv.net" && window === window.top) {
+          stopWatchingCreatives?.();
+          stopWatchingCreatives = watchGuideTransitions();
+        }
       }
     } else {
       stopWatchingFrame?.();
       stopWatchingFrame = undefined;
       stopWatchingCreatives?.();
       stopWatchingCreatives = undefined;
-      document.adoptedStyleSheets = installed.filter(item => item !== sheet);
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       sheet = undefined;
       activeCss = undefined;
       summaryIndex = undefined;
