@@ -62,8 +62,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the Firefox package
-        run: python3 scripts/package.py --firefox
+      - name: Build and verify the Firefox package
+        run: |
+          python3 scripts/package.py --firefox
+          python3 .github/scripts/verify-package.py --firefox
       - name: Install Firefox ESR for testing
         working-directory: ${{ runner.temp }}
         env:

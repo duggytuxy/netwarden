@@ -1,6 +1,6 @@
 # NETwarden threat model
 
-This model covers [NETwarden 0.2.7](https://github.com/duggytuxy/netwarden/tree/v0.2.7). The review compared the release changes against base revision `c7258f18da2aa0e98e88f38e01c327c80a8a867e8aede86d49eb6ddcff5a00fa`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
+This model covers [NETwarden 0.2.8](https://github.com/duggytuxy/netwarden/tree/v0.2.8). The review compared the release changes against base revision `49e4566690ae93b94bdfe1613dab444caf37e481c721aba4cccab4f789a09087`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
 
 ## What must remain true
 
@@ -23,6 +23,12 @@ This model covers [NETwarden 0.2.7](https://github.com/duggytuxy/netwarden/tree/
 | Source, lockfile, CI, signing environment | ZIP, CRX, store distribution | Extension identity, package bytes and publisher privileges | Review pinned actions, build from known inputs, compare archive bytes, protect private keys and verify release signatures. Store accounts and the build host are separate trust roots. |
 
 Assume a supported, uncompromised browser and operating system. A malicious page, a compromised list publisher, an untrusted file sender, an accidental operator change or a compromised build dependency can influence different inputs. An administrator, malware with profile access, a compromised signing key or another privileged extension can defeat these assumptions. NETwarden cannot enforce a gateway policy on other applications or prevent local removal.
+
+## Scope of the 0.2.8 update
+
+The Chromium worker reads its load event synchronously through the packaged Chromium adapter. A content script loading the same adapter must never register that listener. Firefox uses the installation event on desktop and Android. Check every packaged Firefox script after adapter selection, including scripts outside the event page.
+
+Two notifications for one replacement must still trigger only one recovery. Test each event order, older Chromium activation and Firefox updates with a manual block, a paused site and an allowed request. Keep the interruption risk below in scope. Separating the adapters does not change browser scheduling, privileges, network rules, messages or storage formats. See [CWE-362](https://cwe.mitre.org/data/definitions/362.html) and [CWE-703](https://cwe.mitre.org/data/definitions/703.html).
 
 ## Scope of the 0.2.7 update
 
@@ -56,7 +62,7 @@ On Firefox, the page can receive its policy after registration while the toolbar
 
 The seven initial subscriptions are optional. A fresh profile can activate offline. Existing profiles keep their current choices. Adding a group increases the number of providers contacted. Opening settings or checking a domain count does not start the group download. Only a predefined subscription identifier with its expected address can select the fixed component files. A backup can contain private subscription URLs.
 
-A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-027).
+A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-028).
 
 The packaged site filters distinguish advertising slots from the surrounding schedule, search controls, editorial links and consent prompts. Browser tests use local fixtures with late placements and legitimate content. Remote layouts can change and unsupported conditional exceptions can cause false positives.
 

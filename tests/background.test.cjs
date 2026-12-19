@@ -175,6 +175,9 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
     } });
   if (firefoxOrigin) {
     context.NetwardenFirefox = true;
+    Object.defineProperty(chrome.runtime, "onExtensionLoaded", {
+      get() { throw new Error("Firefox must not read the Chromium load event"); }
+    });
     context.NetwardenPrivateStorage = area("local");
     delete chrome.storage.local.setAccessLevel;
     delete chrome.declarativeNetRequest.setExtensionActionOptions;
@@ -962,6 +965,18 @@ test("Firefox native null placeholders never reload a committed feed or conceal 
   const stale = restart();
   assert.ok((await stale.send(sender, get)).ok);
   assert.equal(stale.counts.payloadReads, 1);
+});
+
+test("the Chromium adapter only reads the load event when the worker requests it", () => {
+  const loaded = event();
+  let reads = 0;
+  const context = vm.createContext({chrome: {runtime: {
+    get onExtensionLoaded() { reads++; return loaded; }
+  }}});
+  vm.runInContext(files["browser-api.js"], context);
+  assert.equal(reads, 0);
+  assert.equal(context.NetwardenBrowser.extensionLoadedEvent(), loaded);
+  assert.equal(reads, 1);
 });
 
 test("a signed Chromium reload or enable restores open tabs once even if update also fires", async () => {

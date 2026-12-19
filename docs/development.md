@@ -32,7 +32,7 @@ Test the optional password guard separately. Insert a subtree containing nested 
 
 Replace the adopted sheets, navigate within the page, scroll and return to it. Verify the ad slot disappears, editorial links still work and switching to a lower level releases the previous styles. Keep the CPU load, profile, list snapshot and workload comparable for timing checks. Use benign fixtures for harmful URLs without contacting their hosts.
 
-For NETwarden 0.2.7, restore a page from the back/forward cache and simulate a missing settings response. Check that a single retry applies the next valid response without a manual reload. A newer settings change must take precedence over a delayed reply. Repeat with a paused site and with protection off. On the TV guide fixture, compare Balanced and Enhanced with Essential. Check the last rows with an empty sidebar, then add an editorial link to the sidebar and verify that it remains usable. Measure the schedule width separately from the visibility of the ad box. Verify that a sponsored link becomes visible when reused for editorial content. Remove, disable or empty the filter sheet and check recovery after navigation, returning to the tab and the end of a scroll. Keep the search panel accessible. The floating invitation must return if the main search link is hidden or disabled.
+For NETwarden 0.2.8, restore a page from the back/forward cache and simulate a missing settings response. Check that a single retry applies the next valid response without a manual reload. A newer settings change must take precedence over a delayed reply. Repeat with a paused site and with protection off. On the TV guide fixture, compare Balanced and Enhanced with Essential. Check the last rows with an empty sidebar, then add an editorial link to the sidebar and verify that it remains usable. Measure the schedule width separately from the visibility of the ad box. Verify that a sponsored link becomes visible when reused for editorial content. Remove, disable or empty the filter sheet and check recovery after navigation, returning to the tab and the end of a scroll. Keep the search panel accessible. The floating invitation must return if the main search link is hidden or disabled.
 
 For Firefox, use a temporary profile with no account and no subscriptions. Compare the previous package and the candidate in alternating order. Run one series with a blank badge and another after a blocked click. Record the first visit separately from subsequent loads and history restores. Measure from layout creation to the first animation callback with the correct width and no reserved ad box. A callback runs before presentation. Report the median and 95th percentile, frame intervals over 50 ms, missing controls and server receipts. Repeat with the Android emulator while the desktop tests are idle.
 
@@ -42,7 +42,7 @@ When changing built-in ad routes, keep `extension/legacy-ad-rules.json` in sync 
 
 ## Test and package
 
-Use the [0.2.7 release](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.7) for both browser packages and their signatures. Review the [threat model](threat-model.md) and its test matrix before changing trust boundaries. After building both packages, run `python3 .github/scripts/verify-package.py` and `python3 .github/scripts/verify-package.py --firefox`. Use a disposable key for local update tests.
+Use the [0.2.8 release](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.8) for both browser packages and their signatures. Review the [threat model](threat-model.md) and its test matrix before changing trust boundaries. After building both packages, run `python3 .github/scripts/verify-package.py` and `python3 .github/scripts/verify-package.py --firefox`. Use a disposable key for local update tests.
 
 Use the Node.js 24 release recorded in `.nvmrc` and run the following from the repository root. npm installs the development tools. The unpacked extension can be loaded directly from `extension/`.
 
@@ -62,38 +62,40 @@ node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs t
 
 To use another browser executable or local filter list fixtures, copy [the example environment file](../.env.example) to `.env`, edit the relevant paths and run `node --env-file=.env --test tests/chromium.mjs`. These settings are optional and used only by the development tools.
 
-Run `npm run build` with Python 3 on your path as `python3` to build the extension archive `dist/netwarden-0.2.7.zip` and the WatchCat artwork kit. You can also invoke `python3 scripts/package.py` directly. From the repository root, run `python3 .github/scripts/verify-package.py` to check the local ZIP's version, file list, file contents and manifest permissions.
+Run `npm run build` with Python 3 on your path as `python3` to build the extension archive `dist/netwarden-0.2.8.zip` and the WatchCat artwork kit. You can also invoke `python3 scripts/package.py` directly. From the repository root, run `python3 .github/scripts/verify-package.py` to check the local ZIP's version, file list, file contents and manifest permissions.
 
 Chromium uses a classic worker in both unpacked and packaged installations. The ZIP builder and CRX signer join the worker's marked local dependencies in source order. The signer does this in its private staging directory after checking each input. A line break and semicolon separate scripts. Keep the individual files available to other extension contexts. Check the actual packaged worker in a disposable profile as well as the unpacked source. Firefox still reads the original loader to build its ordered event page.
 
-Run `python3 scripts/package.py --firefox` to build a single Firefox Add-ons (AMO) package for desktop and Android. The command writes `dist/netwarden-0.2.7-firefox.zip` from tracked extension and Firefox sources. To reproduce a saved release revision, add `--revision <commit>`. The packager selects `firefox/browser-api.js` for Firefox and `extension/browser-api.js` for Chromium. Both load the adapter before the content guard and toolbar counter. The package uses an event page. The manifest sets `strict_min_version` to `153.0` under both `browser_specific_settings.gecko` and `browser_specific_settings.gecko_android`. Desktop and Android share the add-on ID `netwarden@data-shield.eu` and the same permissions. Its isolated content scripts, popup and options use the Firefox WebExtension APIs. The optional authentication data permission covers credentials a user may include in a custom subscription URL. Firefox users can manage this permission in the add-on's Permissions and data settings. For temporary testing on desktop Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select the ZIP. AMO issues the Mozilla signature for public distribution. [Mozilla submission guide](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/)
+Run `python3 scripts/package.py --firefox` to build a single Firefox Add-ons (AMO) package for desktop and Android. The command writes `dist/netwarden-0.2.8-firefox.zip` from tracked extension and Firefox sources. To reproduce a saved release revision, add `--revision <commit>`. The packager selects `firefox/browser-api.js` for Firefox and `extension/browser-api.js` for Chromium. Both load the adapter before the content guard and toolbar counter. The package uses an event page. The manifest sets `strict_min_version` to `153.0` under both `browser_specific_settings.gecko` and `browser_specific_settings.gecko_android`. Desktop and Android share the add-on ID `netwarden@data-shield.eu` and the same permissions. Its isolated content scripts, popup and options use the Firefox WebExtension APIs. The optional authentication data permission covers credentials a user may include in a custom subscription URL. Firefox users can manage this permission in the add-on's Permissions and data settings. For temporary testing on desktop Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select the ZIP. AMO issues the Mozilla signature for public distribution. [Mozilla submission guide](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/)
+
+Run `python3 .github/scripts/verify-package.py --firefox` to check the selected scripts and compare the ZIP with a fresh build. The Firefox adapter must exclude Chromium's `runtime.onExtensionLoaded` event. On Chromium the worker registers its listener synchronously when available. Keep the activation fallback for older versions and the shared `runtime.onInstalled` handler for updates.
 
 Use an isolated Firefox profile to verify the local package. Set `FIREFOX` to the path of a desktop Firefox executable.
 
 ```sh
-python3 tests/firefox.py --firefox "$FIREFOX" --package dist/netwarden-0.2.7-firefox.zip
+python3 tests/firefox.py --firefox "$FIREFOX" --package dist/netwarden-0.2.8-firefox.zip
 ```
 
 To check a Firefox replacement, set `PREVIOUS_FIREFOX_ZIP` to a trusted older NETwarden Firefox package. Verify the source and destination against their expected SHA-256 digests before running either package. The add-on ID and version checks alone cannot prove authenticity.
 
 ```sh
-python3 tests/firefox.py --firefox "$FIREFOX" --upgrade-from "$PREVIOUS_FIREFOX_ZIP" --package dist/netwarden-0.2.7-firefox.zip
+python3 tests/firefox.py --firefox "$FIREFOX" --upgrade-from "$PREVIOUS_FIREFOX_ZIP" --package dist/netwarden-0.2.8-firefox.zip
 ```
 
 This optional check keeps two local pages open, one protected and one paused. It verifies the installed versions and distinct temporary instances, preserves each draft and attributes the expected cancellations to NETwarden. The manual block must apply on both pages. The paused site must bypass the imported rule. The test probes both sides of replacement without reopening settings. It cannot certify uninterrupted filtering while Firefox unloads the old instance.
 
 For a separate stress comparison, use the same source, alternate destinations and keep processor load and request cadence comparable. Record manual request attempts and server receipts before, during and after each replacement. Keep any instrumented runs separate. Report the duration of each window and the number of attempts inside it. Two tabs share a single upgrade, so use paired upgrades as the experimental units. A network error by itself is insufficient evidence of a block.
 
-To produce and verify a Linux CRX3 with an existing signing key, run `python3 scripts/sign_crx.py`. The signer needs a checkout owned by the signing user or root and a `dist/` directory owned by the signing user. Both must deny write access to the group and other users. Release signing requires tracked inputs matching HEAD. For a local candidate with pending edits and a disposable test identity, use `python3 scripts/sign_crx.py --working-tree`. Both modes reject untracked extension files. The signer stages regular inputs privately, verifies the package and writes `dist/netwarden-0.2.7.crx`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
+To produce and verify a Linux CRX3 with an existing signing key, run `python3 scripts/sign_crx.py`. The signer needs a checkout owned by the signing user or root and a `dist/` directory owned by the signing user. Both must deny write access to the group and other users. Release signing requires tracked inputs matching HEAD. For a local candidate with pending edits and a disposable test identity, use `python3 scripts/sign_crx.py --working-tree`. Both modes reject untracked extension files. The signer stages regular inputs privately, verifies the package and writes `dist/netwarden-0.2.8.crx`. A new distributor can initialize a separate identity once with `python3 scripts/sign_crx.py --init-key`. Store a private backup of `.signing/netwarden.pem`. Every update of the same extension requires that key and a higher manifest version.
 
 ```sh
-NETWARDEN_CRX=dist/netwarden-0.2.7.crx node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs
-NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.2.6.crx NETWARDEN_CRX=dist/netwarden-0.2.7.crx node --test tests/chromium-update.mjs
+NETWARDEN_CRX=dist/netwarden-0.2.8.crx node --test --test-concurrency=1 tests/chromium.mjs tests/chromium-restart.mjs
+NETWARDEN_PREVIOUS_CRX=dist/netwarden-0.2.7.crx NETWARDEN_CRX=dist/netwarden-0.2.8.crx node --test tests/chromium-update.mjs
 ```
 
 The update test uses two CRX files signed with the same key and a fresh Chromium profile. For a test identity, sign both versions with the same disposable key. Set `NETWARDEN_PREVIOUS_CRX` and `NETWARDEN_CRX` to test a different release pair. To measure click handling, run `node scripts/benchmark-navigation.mjs /path/to/old/extension extension`. It reports the median of nine rounds of 10,000 synthetic allowed clicks for each version, first with empty manual lists and then with 256 allowed and 256 blocked domains. The browser suite separately times 100 successful loopback requests with the firewall enabled and disabled.
 
-To test NETwarden 0.2.7, open the [Protection dashboard](user-guide.md#protection-dashboard) in a regular test profile. Check the empty state, a failed HTTPS refresh and a successful check of unchanged content. Change a setting in another tab, wait for the save confirmation and refresh. Check the bounded rule sample with protection on and off, missing rules, large exclusions and a concurrent edit. Verify that private windows cannot retrieve a snapshot and that neither manifest requests browser history.
+To test NETwarden 0.2.8, open the [Protection dashboard](user-guide.md#protection-dashboard) in a regular test profile. Check the empty state, a failed HTTPS refresh and a successful check of unchanged content. Change a setting in another tab, wait for the save confirmation and refresh. Check the bounded rule sample with protection on and off, missing rules, large exclusions and a concurrent edit. Verify that private windows cannot retrieve a snapshot and that neither manifest requests browser history.
 
 Export all three PDF stages and the matching JSON from one snapshot. Compare the SHA-256 digest, both pages and all measurements. Verify translated labels and mobile widths. Check that no hostnames, list addresses, filenames or tokens from the fixtures appear in either export. Exercise each optional category independently with synthetic hosts, confirm the allowed control reaches the test origin and confirm the blocked request does not. Retest after removal, restoration and an interrupted update.
 
@@ -103,7 +105,7 @@ Record the base revision, reviewed diff, list sizes, import time, memory and nav
 
 Run the local video fixtures with both browser packages. Check server receipts for ad delivery, tag requests and ad failure reports. Check GET and POST separately. Verify that playback and user controls remain available when a creative changes its class, when a dismissible notice gains a form and after filtering is disabled. Compare visible placements with network receipts separately.
 
-Check the 0.2.7 toolbar popup near the right edge at 125% display scaling and at a narrow width. Verify that the hostname, protection state, settings button and site controls remain readable and usable. Change a mode and confirm that it saves automatically. Edit a domain list and pause mid-entry. The previous rules must stay active while typing. Test leaving the field and pressing Ctrl+Enter or Cmd+Enter separately. Reopen settings and confirm valid rules persisted. Verify that an invalid entry leaves the previously saved list intact. Check that typing a subscription URL does not start an import.
+Check the 0.2.8 toolbar popup near the right edge at 125% display scaling and at a narrow width. Verify that the hostname, protection state, settings button and site controls remain readable and usable. Change a mode and confirm that it saves automatically. Edit a domain list and pause mid-entry. The previous rules must stay active while typing. Test leaving the field and pressing Ctrl+Enter or Cmd+Enter separately. Reopen settings and confirm valid rules persisted. Verify that an invalid entry leaves the previously saved list intact. Check that typing a subscription URL does not start an import.
 
 In a regular test profile, add `blocked.example` to **Blocked domains**. Use **Test a destination** to compare that domain with `https://control.example/`. Check the decision with protection on and off and with **All links** selected. Confirm that testing an address makes no request to it and that private windows cannot run the test. Verify that changing the language or theme keeps pending edits intact.
 
@@ -145,14 +147,14 @@ Build the Firefox ZIP from the checkout root. Extract it to an empty directory s
 ```sh
 python3 scripts/package.py --firefox
 firefox_dir=$(mktemp -d)
-python3 -m zipfile -e dist/netwarden-0.2.7-firefox.zip "$firefox_dir"
+python3 -m zipfile -e dist/netwarden-0.2.8-firefox.zip "$firefox_dir"
 web-ext lint --source-dir "$firefox_dir"
 adb devices
 web-ext run --target firefox-android --source-dir "$firefox_dir" \
   --adb-device emulator-5554 --firefox-apk org.mozilla.firefox
 ```
 
-For a live 0.2.7 check, use a disposable regular profile. Only proceed if you can contact the [listed publishers](../README.md#category-subscriptions). Confirm all switches are off and enable each one separately. Wait for each HTTPS status before moving on. Activate the firewall and compare the dashboard with a private backup. Check the exact subscription addresses, nonempty domain counts, skipped rows, rule capacity and sample. Counts vary with publisher updates. Do not visit listed sites.
+For a live 0.2.8 check, use a disposable regular profile. Only proceed if you can contact the [listed publishers](../README.md#category-subscriptions). Confirm all switches are off and enable each one separately. Wait for each HTTPS status before moving on. Activate the firewall and compare the dashboard with a private backup. Check the exact subscription addresses, nonempty domain counts, skipped rows, rule capacity and sample. Counts vary with publisher updates. Do not visit listed sites.
 
 Disconnect only the test device. Restore its backup with new sources offline and compare the saved rules with a second export. On Firefox, expect a review for the 15 newly added addresses when previously controlled by switches. Do not store either backup in the repository. Reconnect the device and remove the test profile.
 
@@ -228,6 +230,6 @@ Keep the two official installation badges together in the README. Each badge lin
 
 ## WatchCat assets
 
-The WatchCat kit includes the avatar, light and dark repository banners, an interface preview and a 1280 × 640 social image for GitHub. [Brand assets](../branding/watchcat/) · [NETwarden 0.2.7 interface preview](../branding/watchcat/interface-preview.png) · [GitHub social preview](../branding/watchcat/github-social.png)
+The WatchCat kit includes the avatar, light and dark repository banners, an interface preview and a 1280 × 640 social image for GitHub. [Brand assets](../branding/watchcat/) · [NETwarden 0.2.8 interface preview](../branding/watchcat/interface-preview.png) · [GitHub social preview](../branding/watchcat/github-social.png)
 
 NETwarden uses the [MIT License](../LICENSE). See the [contribution guide](../CONTRIBUTING.md) and [security policy](../SECURITY.md).

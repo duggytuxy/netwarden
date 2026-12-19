@@ -2340,8 +2340,9 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 });
 
 if (!globalThis.NetwardenFirefox) {
-  if (chrome.runtime.onExtensionLoaded) {
-    chrome.runtime.onExtensionLoaded.addListener(({reason}) => {
+  const loaded = NetwardenBrowser.extensionLoadedEvent();
+  if (loaded) {
+    loaded.addListener(({reason}) => {
       if (reason === "update" || reason === "reload" || reason === "enable") restoreReplacement();
     });
   } else {

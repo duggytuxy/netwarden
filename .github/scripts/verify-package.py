@@ -143,6 +143,14 @@ def main():
     if args.firefox:
         firefox = firefox_archive(extension, entries, manifest)
         verify_manifest(json.loads(firefox["manifest.json"]), firefox=True)
+        # Inspect the selected scripts after adapter substitution. Reuse these exact
+        # bytes for the canonical ZIP comparison without opening the supplied ZIP.
+        for name, source in firefox.items():
+            if name.lower().endswith((".js", ".mjs", ".cjs")):
+                script = source if isinstance(source, bytes) else source_bytes(source, entries[source])
+                if b"onExtensionLoaded" in script:
+                    raise SystemExit(f"Chromium-only load event in Firefox script: {name}")
+                firefox[name] = script
         verify_archive(ROOT / "dist" / f"netwarden-{version}-firefox.zip", firefox, entries)
         print(f"Verified the security policy and {len(firefox)} Firefox extension files.")
         return

@@ -131,6 +131,23 @@ test("Firefox packages preserve script order, content isolation and supported ne
   f.python(["-c", "import zipfile; assert 'firefox-api.js' not in zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist()"]);
 });
 
+test("Firefox verification rejects the Chromium load event even in an unused script", t => {
+  const f = fixture(t, {firefox: true});
+  const api = "chrome.runtime.onExtensionLoaded.addListener(listener);";
+  f.write("extension/browser-api.js", api);
+  f.build();
+  f.verify();
+  f.build("--firefox");
+  f.verify(["--firefox"]);
+  for (const file of ["extension/first.js", "extension/player.js", "firefox/browser-api.js"]) {
+    const original = fs.readFileSync(path.join(f.root, file));
+    f.write(file, api);
+    f.build("--firefox");
+    assert.match(f.verify(["--firefox"], 1).stderr, /Chromium-only load event in Firefox script/);
+    f.write(file, original);
+  }
+});
+
 test("Chromium packages join only reviewed local scripts and keep the Firefox loader", t => {
   const f = fixture(t, {firefox: true});
   const read = zip => f.python(["-c", "import sys, zipfile; sys.stdout.buffer.write(" +
