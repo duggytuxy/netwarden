@@ -27,6 +27,12 @@ globalThis.NetwardenImportStore = (() => {
     });
   }
 
+  // Overlap opening the catalog with Firefox event-page startup.
+  // Never prefetch a settings snapshot or materialize list payloads.
+  if (globalThis.NetwardenFirefox && globalThis.location?.pathname === "/_generated_background_page.html") {
+    void open().catch(() => {});
+  }
+
   async function snapshot() {
     const db = await open();
     const tx = db.transaction(["meta", "catalog"]);
@@ -43,9 +49,13 @@ globalThis.NetwardenImportStore = (() => {
     return name === undefined ? (await result(store.getAll())).flat() : await result(store.get(name)) || [];
   }
 
-  async function commit(stores, action) {
+  // Only restore boundaries request a disk flush. Ordinary list updates
+  // and temporary file transfers keep the browser's default durability.
+  const restoreCommit = {durability: "strict"};
+
+  async function commit(stores, action, options) {
     const db = await open();
-    const tx = db.transaction(stores, "readwrite");
+    const tx = db.transaction(stores, "readwrite", options);
     const complete = new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error || new Error("List transaction aborted"));
@@ -83,11 +93,11 @@ globalThis.NetwardenImportStore = (() => {
   function updateEntry(entry) { return updateEntries([entry]); }
 
   function prepareRestore(settings) {
-    return commit(["meta"], tx => tx.objectStore("meta").put(settings, "restorePreviousSettings"));
+    return commit(["meta"], tx => tx.objectStore("meta").put(settings, "restorePreviousSettings"), restoreCommit);
   }
 
   function finishRollback() {
-    return commit(["meta"], tx => tx.objectStore("meta").delete("restorePreviousSettings"));
+    return commit(["meta"], tx => tx.objectStore("meta").delete("restorePreviousSettings"), restoreCommit);
   }
 
   function replaceAll(sources, version) {
@@ -101,7 +111,7 @@ globalThis.NetwardenImportStore = (() => {
       }
       meta.put(version, "version");
       meta.delete("restorePreviousSettings");
-    });
+    }, restoreCommit);
   }
 
   const transferLifetime = 60 * 60 * 1000;

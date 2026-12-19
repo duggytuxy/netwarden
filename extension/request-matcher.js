@@ -86,8 +86,10 @@ globalThis.NetwardenRequestMatcher = (() => {
   function coreFor(rules) {
     if (lastCore !== rules) {
       // Only block and allow rules can explain a blocked HTTP(S) request.
-      // The catalog marker (4) only exempts non-HTTP requests.
-      coreMatchers = rules.filter(rule => rule.id > 0 && rule.id !== 4 && rule.id < 100 &&
+      // The catalog marker (4) only exempts non-HTTP requests. The session
+      // pause (9) is scoped to the top frame by the browser. A direct URL
+      // has no top frame and a blocked request did not receive that grant.
+      coreMatchers = rules.filter(rule => rule.id > 0 && rule.id !== 4 && rule.id !== 9 && rule.id < 100 &&
         (rule.action.type === "block" || rule.action.type === "allow"))
         .map(rule => ({rule, matches: compileCore(rule)}))
         .sort((a, b) => b.rule.priority - a.rule.priority ||

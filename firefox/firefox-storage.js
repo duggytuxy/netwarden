@@ -30,6 +30,10 @@
     });
   }
 
+  // The event page can open its private connection while Gecko loads
+  // the remaining modules. Only the serialized load reads the policy.
+  if (location.pathname === "/_generated_background_page.html") void open().catch(() => {});
+
   async function get(keys) {
     const records = (await open()).transaction("records").objectStore("records");
     if (keys === null) {
@@ -47,21 +51,35 @@
     }
   }
 
-  // Only invalidations cross contexts. Data is read from the extension database.
+  // The background page is the only settings writer and notifies its own
+  // listeners directly. A delayed invalidation must never expose preferences
+  // staged by a later restore. Editors read through the serialized policy.
+  let settingsRead = 0;
   channel.onmessage = async ({data: keys}) => {
     if (!listeners.size || !Array.isArray(keys)) return;
     const changes = {};
     for (const key of ["settings", "autoBlocks", "listRefreshRevision"]) {
       if (keys.includes(key)) changes[key] = {};
     }
-    if (changes.settings) changes.settings.newValue = (await get("settings")).settings;
+    if (changes.settings && location.pathname === "/options.html") {
+      const current = ++settingsRead;
+      try {
+        const reply = await browser.runtime.sendMessage({type: "getSettings"});
+        // A recovery snapshot is read-only. Signal an invalidation without
+        // letting a previously open editor display it as an active policy.
+        if (current !== settingsRead || !reply?.ok) delete changes.settings;
+        else if (!reply.recovery) changes.settings.newValue = reply.settings;
+      } catch { delete changes.settings; }
+    } else if (location.pathname !== "/popup.html") {
+      delete changes.settings;
+    }
     notify(changes);
   };
 
-  async function set(values) {
+  async function write(values, options) {
     const db = await open();
     await new Promise((resolve, reject) => {
-      const tx = db.transaction("records", "readwrite");
+      const tx = db.transaction("records", "readwrite", options);
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error || new Error("Settings transaction aborted"));
       try {
@@ -72,13 +90,42 @@
         reject(error);
       }
     });
+  }
+
+  function publish(values) {
     const keys = ["settings", "autoBlocks", "listRefreshRevision"].filter(key => Object.hasOwn(values, key));
     if (keys.length) {
-      channel.postMessage(keys);
+      // A closing channel cannot undo an already committed transaction.
+      let sent = false;
+      try {
+        channel.postMessage(keys);
+        sent = true;
+      } catch { /* Local listeners still run. */ }
       notify(Object.fromEntries(keys.map(key => [key, {newValue: values[key]}])));
+      return sent;
     }
   }
 
-  globalThis.NetwardenPrivateStorage = Object.freeze({get, set});
+  async function set(values) {
+    await write(values);
+    publish(values);
+  }
+
+  // The list transaction decides whether the restored preferences survive.
+  // Never send an intermediate policy to open settings pages or documents.
+  async function stageRestore(settings) {
+    await write({settings, restorePending: true}, {durability: "strict"});
+    return () => publishRestore(settings);
+  }
+
+  async function publishRestore(settings) {
+    // The serialized writer waits for this acknowledgement before staging
+    // another restore. A failed acknowledgement only repeats an invalidation.
+    if (publish({settings, listRefreshRevision: true})) {
+      await write({restorePending: false}).catch(() => {});
+    }
+  }
+
+  globalThis.NetwardenPrivateStorage = Object.freeze({get, set, stageRestore, publishRestore});
   globalThis.NetwardenStorageChanges = Object.freeze({addListener: listener => listeners.add(listener)});
 })();

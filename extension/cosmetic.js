@@ -47,29 +47,55 @@
   // Keep relational guards outside "slots", which is also used inside :has().
   const interactive = ':is(button, input, select, textarea, form, video, audio, dialog, article, main, nav, ' +
     '[contenteditable], [role="alert"], [role="status"], [role="button"], [role="dialog"], [role="alertdialog"], [role="toolbar"], [aria-live])';
-  function preserveContent(link = "a[href]") {
-    return ":not(" + interactive + "):not(:has(" + interactive + ", " + link + ", iframe:not(" + adFrame + ")))";
+  function preserveContent(link = "a[href]", fastEmpty = false, grouped = false) {
+    const targets = interactive + ", " + link + ", iframe:not(" + adFrame + ")";
+    // Gecko can check one descendant query instead of three relative paths.
+    const descendants = ":not(:has(" + (grouped ? ":is(" + targets + ")" : targets) + "))";
+    // Empty slots have no descendants. Always check the role of the slot
+    // itself and let the browser re-evaluate the guard on content changes.
+    return ":not(" + interactive + ")" + (fastEmpty ? ":is(:empty," + descendants + ")" : descendants);
   }
   const noControls = preserveContent();
   const reserved = ":is(div[data-ad-slot], div[data-ad-unit], aside.ad-slot-container[data-ad-slot])";
-  const guarded = ":is(" + providerSlots + ", " + reserved + ")" + noControls;
+  const guarded = ":is(" + providerSlots + ", " + reserved + ")";
   const neutral = ":not([role], [tabindex], [aria-label], [aria-labelledby], [aria-live], [hidden], [contenteditable])";
   const shell = ":is(div, span, amp-sticky-ad)" + wrappers + neutral;
   const adShell = shell + ":not(:empty):not(:has(> :not(" + slots + ", " + reserved + ", script, style, template)))";
-  const placement = "div:is(.ad-placeholder, .ad-placement, .google-auto-placed)" + neutral;
+  const placementClasses = ".ad-placeholder, .ad-placement, .google-auto-placed";
+  const placement = "div:is(" + placementClasses + ")" + neutral;
   // Flatten at most one neutral wrapper around a confirmed placement.
   // Keep the text, original controls and any sibling link in the page flow.
   const inner = "div:only-child" + neutral;
   const singleSlot = ":is(" + placement + ", " + placement + " > " + inner + "):has(> " + slot + ":only-child)";
   const nested = placement + ":has(> " + inner + " > " + slot + ":only-child)";
-  const flatten = ":is(" + [adShell, singleSlot, nested].join(", ") + "):not(" + slot + ", " + reserved + ")" + noControls;
-  const css = flatten + " { display: contents !important; }" +
-    [frameEndpoint, inventory, shell + ":empty", guarded].join(", ") + collapseSlot;
+  const flatten = ":is(" + [adShell, singleSlot, nested].join(", ") + "):not(" + slot + ", " + reserved + ")";
+  function wrapperRule(guard) {
+    return flatten + guard + " { display: contents !important; }";
+  }
+  function slotRules(guard) {
+    return [frameEndpoint, inventory, shell + ":empty", guarded + guard].join(", ") + collapseSlot;
+  }
+  const commonSlots = slotRules(globalThis.NetwardenFirefox ? preserveContent(undefined, true, true) : noControls);
+  // Avoid tracking :empty on unrelated divs and spans in live feeds.
+  // Keep the full checks for placements and their direct inner wrapper.
+  const wrapperTags = ":where(div,span,amp-sticky-ad)";
+  const css = (globalThis.NetwardenFirefox ?
+    wrapperTags + ":where(" + wrappers + ", " + placementClasses + ", :is(" + placementClasses + ") > div)" +
+    wrapperRule(preserveContent(undefined, false, true)) : wrapperRule(noControls)) + commonSlots;
   let sheet;
+  let sheetIndex = -1;
+  let firstRule;
+  let ruleCount = 0;
   let activeCss;
   let enhanced = false;
   let summaryIndex;
   let stopWatchingFrame;
+  let stopWatchingSheet;
+  let updatePending = globalThis[Symbol.for("NETwarden.update")] === true;
+  let updateChecked = false;
+  let awaitingPolicy = true;
+  let policyReceived = false;
+  let previewTimer;
   let stopWatchingCreatives;
   const videoSite = /(^|\.)you-?porn\.com$/;
   const youtubeSite = /^(?:(?:www|m)\.)?youtube\.com$/;
@@ -254,21 +280,186 @@
     return null;
   }
 
+  // A previous isolated world may have disappeared while its sheet still
+  // belongs to the page. The old context may have been retired before
+  // its settings reply. Require a unique exact match across both templates.
+  function previousSheet(installed, expected) {
+    if (!installed.length || installed.length > 8) return;
+    if (expected && (!expected.length || expected.length > 128)) return;
+    // Most open documents already have the current sheet. Parse older
+    // templates only when a plausible alternative actually needs comparison.
+    // Keep these caches local to this one recovery in this one document.
+    let match, previews, previous, prefixed;
+    function parse(text) {
+      const template = new CSSStyleSheet();
+      template.replaceSync(text);
+      return template.cssRules;
+    }
+    function suffix() {
+      return activeCss.slice(css.length) + (enhanced ? enhancedRules() : "");
+    }
+    function legacy(full) {
+      if (!globalThis.NetwardenFirefox) return [];
+      const tail = full ? suffix() : "";
+      return [noControls, preserveContent(undefined, true)].map(guard =>
+        parse((full ? wrapperRule(noControls) : "") + slotRules(guard) + tail));
+    }
+    function matches(rules) {
+      // Only serialize the first rule once, even on a large unrelated sheet.
+      if (rules.length !== 1 && rules.length !== expected?.length) return false;
+      if (rules[0].type !== 1) return false;
+      const firstText = rules[0].cssText;
+      function same(template) {
+        if (rules.length !== template.length) return false;
+        for (let i = 0; i < rules.length; i++) {
+          if (rules[i].type !== template[i].type || (i ? rules[i].cssText : firstText) !== template[i].cssText) return false;
+        }
+        return true;
+      }
+      if (expected && same(expected)) return true;
+      // The preceding Firefox build used a different wrapper prefix.
+      // Compare the entire private template, including any site rules.
+      if (globalThis.NetwardenFirefox && expected && rules.length === expected.length && firstText.startsWith(":where(")) {
+        return same(prefixed ??= parse(wrapperTags + ":where(:not(:empty))" + wrapperRule(noControls) + commonSlots + suffix()));
+      }
+      // All previews and older unprefixed wrappers start with :is().
+      if (!firstText.startsWith(":is(")) return false;
+      if (rules.length === 1 && (previews ??= [parse(commonSlots), ...legacy(false)]).some(same)) return true;
+      return expected && rules.length === expected.length && (previous ??= legacy(true)).some(same);
+    }
+    try {
+      for (const candidate of installed) {
+        if (candidate === sheet || candidate.disabled || candidate.ownerNode || candidate.ownerRule ||
+            candidate.href || candidate.title || candidate.media?.mediaText) continue;
+        const rules = candidate.cssRules;
+        if (!rules.length || rules.length > 128 || !matches(rules)) continue;
+        if (match) return;
+        match = candidate;
+      }
+    } catch { return; }
+    return match;
+  }
+
+  // Only common layout rules can run before the first settings reply.
+  // Never start site observers, change event handling or trust a page marker.
+  function preview() {
+    if (!awaitingPolicy || updatePending || sheet || document.readyState !== "loading") return;
+    try {
+      sheet = new CSSStyleSheet();
+      activeCss = commonSlots;
+      previewTimer = setTimeout(cancelPreview, 150);
+      restoreSheet();
+    } catch { cancelPreview(); }
+  }
+
+  function finishPreview() {
+    awaitingPolicy = false;
+    if (previewTimer === undefined) return false;
+    clearTimeout(previewTimer);
+    previewTimer = undefined;
+    return true;
+  }
+
+  function cancelPreview() {
+    if (!finishPreview()) return;
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
+    sheet = undefined;
+    firstRule = undefined;
+    activeCss = undefined;
+    summaryIndex = undefined;
+  }
+
+  function recoverUpdate() {
+    if (updateChecked) return;
+    cancelPreview();
+    if (!sheet) {
+      updatePending = true;
+      if (!policyReceived) return;
+      updateChecked = true;
+      // Even if cosmetics are now off, retire a stranded preview.
+      const installed = document.adoptedStyleSheets;
+      const previous = previousSheet(installed);
+      if (previous) document.adoptedStyleSheets = installed.filter(item => item !== previous);
+      return;
+    }
+    updateChecked = true;
+    const installed = document.adoptedStyleSheets;
+    if (installed.length < 2 || installed.length > 8 || !installed.includes(sheet)) return;
+    // The page can already see the current sheet. Compare against a fresh,
+    // private template so edits to a live sheet cannot select other styles.
+    const reference = new CSSStyleSheet();
+    reference.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
+    const previous = previousSheet(installed, reference.cssRules);
+    if (previous) document.adoptedStyleSheets = installed.filter(item => item !== previous);
+  }
+
   function restoreSheet(force = false) {
     if (!sheet) return;
     const installed = document.adoptedStyleSheets;
-    const missing = !installed.includes(sheet);
-    if (force || missing || sheet.disabled || sheet.cssRules?.length === 0) {
+    // We normally append our sheet. Check its current slot in constant
+    // time before searching a site that has reordered its adopted sheets.
+    // Always rebuild detached sheets from the private rules before reuse.
+    const last = installed.length - 1;
+    if (last < 0) sheetIndex = -1;
+    else if (installed[last] === sheet) sheetIndex = last;
+    else if (sheetIndex < 0 || installed[sheetIndex] !== sheet) sheetIndex = installed.indexOf(sheet);
+    const missing = sheetIndex < 0;
+    // A framework may reuse our sheet with a nonempty replacement. Check
+    // identity and size without serializing any page-controlled CSS.
+    const rules = sheet.cssRules;
+    const media = sheet.media;
+    if (force || missing || sheet.disabled || media?.length ||
+        rules?.length !== ruleCount || rules?.[0] !== firstRule) {
+      if (media?.length) media.mediaText = "";
       sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
+      ruleCount = sheet.cssRules?.length;
+      firstRule = sheet.cssRules?.[0];
       sheet.disabled = false;
-      if (missing) document.adoptedStyleSheets = [...installed, sheet];
+      if (missing) {
+        const previous = updatePending && !updateChecked && previousSheet(installed, sheet.cssRules);
+        if (updatePending) updateChecked = true;
+        sheetIndex = previous ? installed.indexOf(previous) : installed.length;
+        document.adoptedStyleSheets = previous ?
+          installed.map(item => item === previous ? sheet : item) : [...installed, sheet];
+      }
     }
   }
 
-  function watchInlineCreatives() {
+  function watchInlineCreatives(isLive) {
     const marked = "[" + inlineAd + "]";
     const slots = new WeakSet();
-    let frame;
+    const reservation = "ins.adsbytrafficjunky, ins[data-spot-id][data-site-id]";
+    const notice = "div#adblock_tooltip, div.warning_block";
+    const targets = new Map();
+    const parent = Object.getOwnPropertyDescriptor(Node.prototype, "parentElement").get;
+    let frame, repairFrame;
+    // Changes to adoptedStyleSheets do not produce DOM mutations. Watch
+    // known boxes for a return to layout, even before playback or scrolling.
+    const sizes = typeof ResizeObserver !== "function" ? undefined : new ResizeObserver(entries => {
+      if (document.hidden || repairFrame !== undefined || !isLive()) return;
+      if (!entries.some(entry => targets.has(entry.target) && entry.contentRect.height > 0)) return;
+      // Do not change box sizes in the resize delivery loop.
+      repairFrame = requestAnimationFrame(() => {
+        repairFrame = undefined;
+        if (!document.hidden && isLive()) restoreSheet();
+      });
+    });
+    function track(node, anchor = node) {
+      // Reserve two places for the notice even when a rail has many ads.
+      if (!sizes || targets.has(node) || targets.size >= (node === anchor ? 32 : 30)) return;
+      targets.set(node, anchor);
+      sizes.observe(node);
+    }
+    function prune() {
+      for (const [node, anchor] of targets) {
+        // A connected slot can outlive its reservation.
+        if (node.isConnected && node.ownerDocument === document &&
+            (node === anchor ? node.matches(notice) : anchor.localName === "ins" ?
+              anchor.parentElement === node && anchor.matches(reservation) : inlineSurface(anchor) === node)) continue;
+        sizes.unobserve(node);
+        targets.delete(node);
+      }
+    }
     function transition(event) {
       if (!event.isTrusted || frame !== undefined || (event.type === "pageshow" && !event.persisted)) return;
       frame = requestAnimationFrame(() => {
@@ -277,13 +468,15 @@
       });
     }
     function check(host) {
-      if (!creativeHost(host)) return;
-      const surface = inlineSurface(host);
+      if (!creativeHost(host) || host.ownerDocument !== document) return;
+      const surface = host.isConnected ? inlineSurface(host) : null;
+      if (surface) track(surface, host);
       host.toggleAttribute(inlineAd, Boolean(surface));
       const video = surface?.firstElementChild;
       if (video?.localName === "video" && !video.paused) video.pause();
     }
     const observer = new MutationObserver(records => {
+      if (!isLive()) return;
       const renamedSlots = new Set();
       const changedHosts = new Set();
       for (const {target, type, addedNodes, removedNodes} of records) {
@@ -292,25 +485,34 @@
           // a sibling only changes the ancestry of that sibling.
           if (type === "attributes") renamedSlots.add(target);
           for (const node of addedNodes) {
-            if (node.parentElement === target && creativeHost(node)) {
+            if (creativeHost(node) && node.parentElement === target) {
               observeHost(node);
               changedHosts.add(node);
             }
           }
           for (const node of removedNodes) {
-            if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute(inlineAd)) changedHosts.add(node);
+            if (creativeHost(node) && node.hasAttribute(inlineAd)) changedHosts.add(node);
           }
         } else {
+          // Only the host, wrapper and surface affect the signature.
+          // Named form controls must not redirect the parent walk.
           let host = target;
-          while (host && !slots.has(host.parentElement)) host = host.parentElement;
-          if (host) changedHosts.add(host);
+          for (let depth = 0; host && depth < 3; depth++) {
+            const container = parent.call(host);
+            if (slots.has(container)) {
+              changedHosts.add(host);
+              break;
+            }
+            host = container;
+          }
         }
       }
       for (const slot of renamedSlots) for (const host of slot.children) changedHosts.add(host);
+      if (changedHosts.size) restoreSheet();
       for (const host of changedHosts) check(host);
     });
     function observeSlot(slot) {
-      if (!slot || slots.has(slot)) return;
+      if (!slot || slot instanceof HTMLFormElement || slots.has(slot)) return;
       slots.add(slot);
       observer.observe(slot, {childList: true, attributes: true, attributeFilter: ["id"]});
     }
@@ -318,34 +520,73 @@
       observer.observe(host, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]});
     }
     function discover(style) {
-      if (style.localName !== "style") return;
+      if (style.localName !== "style" || !style.isConnected || style.ownerDocument !== document) return;
       const wrapper = style.parentElement;
       const host = wrapper?.parentElement;
       const slot = host?.parentElement;
-      if (!slot || wrapper.localName !== "div" || wrapper.firstElementChild !== style ||
-          host.firstElementChild !== wrapper || !creativeHost(host)) return;
+      if (!slot || slot instanceof HTMLFormElement || !creativeHost(host) ||
+          wrapper.localName !== "div" || wrapper.firstElementChild !== style || host.firstElementChild !== wrapper) return;
       // The slot ID and creative class may be assigned after the sheet loads.
       // Watch only this host and the slot's immediate children and ID.
       observeSlot(slot);
       observeHost(host);
       check(host);
     }
+    function inspect(node) {
+      if (node.localName === "style") return discover(node);
+      if (node.localName === "ins" && node.matches(reservation)) {
+        const slot = node.parentElement;
+        if (slot?.localName === "div" || slot?.localName === "aside") {
+          observeSlot(slot);
+          track(slot, node);
+        }
+      } else if (node.localName === "div" && node.matches(notice)) {
+        track(node);
+      }
+    }
+    // A late route render can introduce an entire new rail without any
+    // stylesheet load event. Restrict work to added elements on this site.
+    const additions = new MutationObserver(records => {
+      if (!isLive()) return;
+      let checked = false;
+      const limit = 192;
+      // Retire old anchors before inspecting the newest batch of replacements.
+      if (records.length > limit || records.some(record => record.removedNodes.length)) prune();
+      let budget = limit;
+      for (let i = records.length - 1; i >= 0 && budget > 0; i--) {
+        const nodes = records[i].addedNodes;
+        if (!nodes.length) budget--;
+        for (let j = nodes.length - 1; j >= 0 && budget > 0; j--) {
+          const root = nodes[j];
+          budget--;
+          if (root.nodeType !== Node.ELEMENT_NODE || !root.isConnected || root.ownerDocument !== document) continue;
+          if (!checked) {
+            restoreSheet();
+            checked = true;
+          }
+          inspect(root);
+          if (!root.childElementCount) continue;
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+          for (let node; budget > 0 && (node = walker.nextNode()); budget--) inspect(node);
+        }
+      }
+    });
     function discoverSlots() {
+      if (!isLive()) return;
       restoreSheet();
+      prune();
       // Some engines omit the inline sheet event. Observe only known
       // reservations so an asynchronous replacement can still be recognized.
-      for (const marker of document.querySelectorAll("ins.adsbytrafficjunky, ins[data-spot-id][data-site-id]")) {
-        const slot = marker.parentElement;
-        if (slot?.localName === "div" || slot?.localName === "aside") observeSlot(slot);
-      }
+      for (const marker of document.querySelectorAll(reservation + ", " + notice)) inspect(marker);
       for (const style of document.querySelectorAll("div > style:first-child")) discover(style);
+      if (document.readyState !== "loading") additions.observe(document, {subtree: true, childList: true});
     }
     function styleEvent(event) {
-      discover(event.target);
+      if (event.target.localName === "style" && isLive()) discover(event.target);
     }
     function stopPlayback(event) {
       const video = event.target;
-      if (video.localName !== "video") return;
+      if (video.localName !== "video" || !isLive()) return;
       if (event.isTrusted) restoreSheet();
       const surface = video.parentElement;
       const host = surface?.parentElement?.parentElement;
@@ -367,6 +608,10 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", discoverSlots, {once: true});
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
+      if (repairFrame !== undefined) cancelAnimationFrame(repairFrame);
+      sizes?.disconnect();
+      targets.clear();
+      additions.disconnect();
       navigation?.removeEventListener("navigatesuccess", transition);
       window.removeEventListener("popstate", transition);
       window.removeEventListener("pageshow", transition);
@@ -375,7 +620,7 @@
       document.removeEventListener("load", styleEvent, true);
       document.removeEventListener("error", styleEvent, true);
       document.removeEventListener("play", stopPlayback, true);
-      for (const host of document.querySelectorAll(marked)) host.removeAttribute(inlineAd);
+      for (const host of document.querySelectorAll(marked)) Element.prototype.removeAttribute.call(host, inlineAd);
     };
   }
 
@@ -902,13 +1147,13 @@
     }
   }
 
-  // Check only our own sheet at document transitions. The guide can
-  // replace whole grids, so leave all placement matching to native CSS.
-  function watchGuideTransitions() {
+  // A theme or route change can replace the adopted sheet list. Repair
+  // only our own sheet at transition boundaries, without scanning the DOM.
+  function watchSheetTransitions(isLive) {
     const controller = new AbortController();
     const options = {signal: controller.signal};
     function check(event) {
-      if (event.isTrusted && !document.hidden) restoreSheet();
+      if (event.isTrusted && !document.hidden && isLive()) restoreSheet();
     }
     window.addEventListener("load", check, options);
     document.addEventListener("visibilitychange", check, options);
@@ -1094,7 +1339,7 @@
 
   function summary() {
     const result = {hidden: 0, enhanced: 0, limited: false};
-    if (!sheet || !document.body || !document.adoptedStyleSheets.includes(sheet)) return result;
+    if (awaitingPolicy || !sheet || !document.body || !document.adoptedStyleSheets.includes(sheet)) return result;
     // This bounded, one-off sample never materializes a page-wide node list.
     // Skip nested placements, boxes hidden by the page and layout-only shells.
     const deadline = performance.now() + 10;
@@ -1126,20 +1371,23 @@
     return result;
   }
 
-  function apply(settings, sourceURL, hostRules, replaced = false) {
+  function apply(settings, sourceURL, hostRules, replaced = false, isLive) {
+    policyReceived = true;
+    const previewed = finishPreview();
     const parentOrigin = location.ancestorOrigins?.[0];
     const linkedInParent = linkedInOrigin.test(parentOrigin);
     const policy = globalThis.NetwardenPolicy;
     const streaming = streamingSite.test(location.hostname);
     const active = settings.enabled && settings.cosmeticFiltering && settings.filterLevel !== "essential" &&
       policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
+    if (!active && updatePending && !updateChecked) recoverUpdate();
     if (!active && !sheet) return;
     if (active) {
       // Only browser-supplied origins can select LinkedIn's rules, including in srcdoc.
       const linkedIn = linkedInOrigin.test(globalThis.origin);
       const filterEmbedded = !linkedIn && linkedInParent;
-      if (!sheet) {
-        sheet = new CSSStyleSheet();
+      if (!sheet || previewed) {
+        sheet ??= new CSSStyleSheet();
         let extra = siteRules(location.hostname) + detectionNotice(location.hostname);
         // Keep passive layout rules available in opaque frames and on other ports.
         const securePlayer = location.protocol === "https:" && !location.port && globalThis.origin === location.origin;
@@ -1170,30 +1418,34 @@
       const changed = enhanced !== next;
       if (changed) summaryIndex = undefined;
       enhanced = next;
-      restoreSheet(changed);
-      // document.open() clears the event listeners even if this isolated
-      // world survives. Rebuild only the site-specific observation scope.
-      if (!stopWatchingCreatives || replaced) {
-        if (videoSite.test(location.hostname)) {
+      restoreSheet(changed || previewed);
+      // document.open() clears listeners even if this isolated world survives.
+      if (videoSite.test(location.hostname)) {
+        if (!stopWatchingCreatives || replaced) {
           stopWatchingCreatives?.();
-          stopWatchingCreatives = watchInlineCreatives();
-        } else if (location.hostname === "www.programme-tv.net" && window === window.top) {
-          stopWatchingCreatives?.();
-          stopWatchingCreatives = watchGuideTransitions();
+          stopWatchingCreatives = watchInlineCreatives(isLive);
         }
       }
+      if (isLive && window === window.top && (!stopWatchingSheet || replaced)) {
+        stopWatchingSheet?.();
+        stopWatchingSheet = watchSheetTransitions(isLive);
+      }
     } else {
+      stopWatchingSheet?.();
+      stopWatchingSheet = undefined;
       stopWatchingFrame?.();
       stopWatchingFrame = undefined;
       stopWatchingCreatives?.();
       stopWatchingCreatives = undefined;
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       sheet = undefined;
+      firstRule = undefined;
       activeCss = undefined;
       summaryIndex = undefined;
       enhanced = false;
     }
   }
 
-  globalThis.NetwardenCosmetic = Object.freeze({ apply, summary });
+  globalThis.NetwardenCosmetic = Object.freeze({ apply, summary, recoverUpdate, preview, cancelPreview });
+  if (globalThis[Symbol.for("NETwarden.firstMask")]) preview();
 })();

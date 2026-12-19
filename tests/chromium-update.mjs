@@ -9,11 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium, until } from "./helpers/chromium.mjs";
+import { withToolbar } from "./helpers/toolbar-reload.mjs";
 import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.5.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.6.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -83,7 +84,9 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     Object.assign(settings, {protectDomains: true, protectedDomains: ["bank.test"], guardPasswordDestination: true,
       restrictScriptSources: true, scriptProfiles: ["app-update.test cdn-update.test"]});
   }
-  const hosts = ["update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
+  const sites = {enhanced: "enhanced-update.test", essential: "essential-update.test",
+    pause: "pause-update.test", balanced: "balanced-update.test"};
+  const hosts = [...Object.values(sites), "update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
     "second-feed.test", "safe.second-feed.test", "manual.test", "path-feed.test", "ads.doubleclick.net"];
   const hits = [];
   t.after(() => checkReceipts(hits));
@@ -91,6 +94,11 @@ test("a signed Chromium update preserves filter modes, configured protection, im
   const server = createServer((request, response) => {
     recordReceipt(hits, "http://" + request.headers.host + request.url);
     response.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
+    if (request.url === "/site-levels") {
+      response.end('<!doctype html><a id="article" href="/news">Article</a>' +
+        '<div id="common" data-ad-slot="simple"></div><div id="extra" data-ad-unit-id="unit" data-ad-size="300x250"></div>');
+      return;
+    }
     response.end("<!doctype html><title>Local signed update fixture</title><p>Ready</p>");
   });
   async function open(url) {
@@ -130,7 +138,7 @@ test("a signed Chromium update preserves filter modes, configured protection, im
       assert.equal(result?.ok, true, result?.error);
       return result;
     };
-    return {id, page, options, send};
+    return {id, origin, page, options, send};
   }
   async function closeProfile(instance) {
     await instance.page.close();
@@ -215,6 +223,110 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     const {entries} = await updated.send({type: "getAutoBlocks"});
     for (const original of recorded) assert.deepEqual(entries.find(row => row.host === original.host), original);
     await closeProfile(updated);
+
+    if (previous.localeCompare("0.2.5", "en", {numeric: true}) >= 0) {
+      await t.test("preserves site levels and keeps a paused tab isolated across the signed update", async scenario => {
+        scenario.after(async () => {
+          await browser?.close();
+          browser = undefined;
+        });
+        const siteProfile = join(temp, "site-levels");
+        const original = await launch(siteProfile, previousFile, previous);
+        await original.send({type: "updateSettings", patch: {enabled: true, blocklist: ["manual.test"]}});
+        const targets = async () => (await browser.send("Target.getTargets")).targetInfos;
+
+        async function checkSites(instance, configure) {
+          const tabs = [];
+          for (const [level, host] of Object.entries(sites)) {
+            const url = "http://" + host + "/site-levels";
+            const tab = await open(url);
+            tabs.push({level, tab, url});
+            await until("site fixture for " + level, () => tab.evaluate("!!document.querySelector('#article')"));
+            if (configure && level !== "balanced") {
+              const control = level === "pause" ? "#disable" : "#" + level;
+              const before = await tab.evaluate("performance.timeOrigin");
+              await withToolbar(browser, instance.options, targets, "chrome-extension://" + instance.id, tab, async popup => {
+                await until("site control for " + host, () => popup.evaluate(
+                  "document.querySelector('#scope')?.textContent === " + JSON.stringify(host) +
+                  " && !!document.querySelector('" + control + ":enabled')?.getClientRects().length"));
+                await popup.click(control);
+                await until("site reload for " + host, () => tab.evaluate(
+                  "performance.timeOrigin !== " + before + " && !!document.querySelector('#article')"));
+              });
+            }
+          }
+          // Check all four documents together once each has received its settings.
+          // An uninitialized document must not pass as Essential or Pause.
+          for (const {level, tab, url} of tabs) {
+            const rendered = await until("applied site policy for " + level, () => instance.options.evaluate(`(async () => {
+              const [target] = await chrome.tabs.query({url: ${JSON.stringify(url)}});
+              const [frame] = await chrome.scripting.executeScript({target: {tabId: target.id}, func: () => {
+                if (!globalThis.NetwardenInteractionSummary?.()) return null;
+                return ["#common", "#extra", "#article"].map(s => !!document.querySelector(s).getClientRects().length);
+              }});
+              return frame.result;
+            })()`));
+            assert.deepEqual(rendered, [level === "essential" || level === "pause", level !== "enhanced", true], level);
+            await fetchFrom(tab, "http://update-page.test/editorial", true);
+            await fetchFrom(tab, "http://ads.doubleclick.net/placement", level === "pause");
+            await fetchFrom(tab, "http://manual.test/blocked", false);
+          }
+          for (const {tab} of tabs) await tab.close();
+          return (await instance.send({type: "getSettings"})).settings;
+        }
+
+        const before = await checkSites(original, true);
+        assert.deepEqual(before.siteLevels, [sites.enhanced + " enhanced", sites.essential + " essential"]);
+        assert.deepEqual(before.pausedSites, [sites.pause]);
+        await closeProfile(original);
+        const upgraded = await launch(siteProfile, currentFile, current, true);
+        assert.deepEqual(await checkSites(upgraded, false), before);
+        // A signed same-version reload can omit onInstalled. Check the original
+        // documents before opening another extension page or sending a message.
+        if (await upgraded.options.evaluate("!!chrome.runtime.onExtensionLoaded")) {
+          const openTabs = [];
+          for (const level of ["balanced", "enhanced", "pause"]) {
+            const tab = await open("http://" + sites[level] + "/site-levels");
+            const worlds = new Set();
+            tab.on("Runtime.executionContextCreated", ({context}) => {
+              if (context.origin === upgraded.origin || context.name === upgraded.id) worlds.add(context.id);
+            });
+            await tab.call("Runtime.enable");
+            const active = async contextId => {
+              const {result} = await tab.call("Runtime.evaluate", {contextId, returnByValue: true,
+                expression: "chrome.runtime?.id === " + JSON.stringify(upgraded.id) +
+                  " && !!globalThis.NetwardenInteractionSummary?.()"});
+              return result.value === true;
+            };
+            await until("initial guard on " + level, () => worlds.size && active([...worlds].at(-1)));
+            const initial = new Set(worlds);
+            await until("article on " + level, () => tab.evaluate("!!document.querySelector('#article')"));
+            const epoch = await tab.evaluate("document.querySelector('#article').textContent = 'draft', performance.timeOrigin");
+            openTabs.push({level, tab, worlds, initial, active, epoch});
+          }
+          await upgraded.options.evaluate("chrome.runtime.reload()").catch(() => {});
+          for (const {level, tab, worlds, initial, active, epoch} of openTabs) {
+            await until("replacement guard on " + level, () => {
+              const latest = [...worlds].at(-1);
+              return latest !== undefined && !initial.has(latest) && active(latest);
+            }, 20000);
+            assert.deepEqual(await tab.evaluate("[performance.timeOrigin, document.querySelector('#article').textContent]"),
+              [epoch, "draft"]);
+            await until("cosmetics after reload on " + level, async () => {
+              const visible = await tab.evaluate("['#common','#extra'].map(s => !!document.querySelector(s).getClientRects().length)");
+              return visible[0] === (level === "pause") && visible[1] === (level !== "enhanced");
+            });
+            await fetchFrom(tab, "http://manual.test/reloaded", false);
+            await fetchFrom(tab, "http://ads.doubleclick.net/reloaded", level === "pause");
+            await fetchFrom(tab, "http://update-page.test/reloaded", true);
+            await tab.close();
+          }
+          return;
+        }
+
+        await closeProfile(upgraded);
+      });
+    }
 
     for (const mode of ["untouched", "external", "all"]) {
       await t.test("preserves the " + mode + " profile across the signed update", async scenario => {

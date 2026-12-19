@@ -131,6 +131,29 @@ test("Firefox packages preserve script order, content isolation and supported ne
   f.python(["-c", "import zipfile; assert 'firefox-api.js' not in zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist()"]);
 });
 
+test("Chromium packages join only reviewed local scripts and keep the Firefox loader", t => {
+  const f = fixture(t, {firefox: true});
+  const read = zip => f.python(["-c", "import sys, zipfile; sys.stdout.buffer.write(" +
+    "zipfile.ZipFile(sys.argv[1]).read('background.js'))", zip]).stdout;
+  const marker = "// Inline local worker dependencies in the Chromium package.";
+  const loader = '"use strict";\n\n' + marker + '\nif (typeof importScripts === "function") {\n' +
+    '  importScripts("second.js", "first.js");\n}\nrun();\n';
+  f.write("extension/background.js", loader);
+  f.write("extension/second.js", "// Second");
+  f.write("extension/first.js", "(function() {})()");
+  f.build();
+  f.verify();
+  assert.equal(read("dist/netwarden-1.2.3.zip"), '"use strict";\n\n// second.js\n// Second\n;\n' +
+    "// first.js\n(function() {})()\n;\n\nrun();\n");
+  f.build("--firefox");
+  f.verify(["--firefox"]);
+  assert.equal(read("dist/netwarden-1.2.3-firefox.zip"), loader);
+  for (const name of ["second.js", "../policy.js", "background.js", "https://other.test/x.js", "absent.js"]) {
+    f.write("extension/background.js", loader.replace("first.js", name));
+    assert.match(f.python(["scripts/package.py"], 1).stderr, /distinct tracked local worker scripts/);
+  }
+});
+
 test("Firefox verification checks the selected revision and every ZIP byte without a Chromium build", t => {
   const f = fixture(t, {firefox: true});
   const tagged = ["--firefox", "--tag", "v1.2.3"];

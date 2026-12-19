@@ -6,6 +6,11 @@
   const editor = document.getElementById("editor");
   const status = document.getElementById("save-status");
   const loadStatus = document.getElementById("load-status");
+  const recovery = document.getElementById("rule-recovery");
+  const retryRules = document.getElementById("retry-rules");
+  const disableRules = document.getElementById("disable-rules");
+  const recoveryFeedback = document.getElementById("recovery-feedback");
+  let recoveryRevision, toolsStarted = false, settingsEpoch = 0;
   const chip = document.getElementById("state-chip");
   const offer = document.getElementById("default-lists-offer");
   const activate = document.getElementById("activate-protection");
@@ -73,6 +78,7 @@
   }
 
   function showStatus() {
+    if (!recovery.hidden) return;
     const failed = !["saved", "autosave"].includes(feedback);
     const message = failed ? feedback : writing ? "saving" : drafts.size ? "unsaved" : feedback;
     status.dataset.state = failed ? "error" : writing || drafts.size ? "pending" : feedback;
@@ -90,12 +96,68 @@
     const languageChanged = previous?.language !== settings.language;
     if (languageChanged) localize();
     if (previous?.theme !== settings.theme) ui.setTheme(settings.theme);
-    if (languageChanged || previous?.enabled !== settings.enabled) showState();
+    if (chip.hidden || languageChanged || previous?.enabled !== settings.enabled) showState();
     document.getElementById("paused-sites-panel").hidden = !settings.pausedSites.length && !drafts.has("pausedSites");
     showStatus();
     form.hidden = false;
     loadStatus.hidden = true;
   }
+
+  // Keep the snapshot separate from the editable policy and its autosave queue.
+  function showRecovery({settings, revision}) {
+    recoveryRevision = revision;
+    pending.clear();
+    editor.disabled = true;
+    NetwardenOptionsPreview.clear();
+    NetwardenListsPanel.start(false);
+    NetwardenAutoBlocksPanel.start(false);
+    for (const key of fields) if (!drafts.has(key)) writeField(key, settings);
+    localize();
+    ui.setTheme(settings.theme);
+    document.getElementById("paused-sites-panel").hidden = !settings.pausedSites.length;
+    chip.hidden = status.hidden = offer.hidden = loadStatus.hidden = true;
+    recovery.hidden = form.hidden = false;
+    recoveryFeedback.textContent = drafts.size ? translate("unsaved") : "";
+  }
+
+  // A storage event can overtake a settings response. Consolidate changes
+  // into one fresh read, never a second stop request.
+  async function readCurrent(stop = false) {
+    const read = () => ui.send({type: "getSettings"});
+    let epoch = settingsEpoch;
+    const result = stop ? await ui.send({type: "disableRejectedPolicy", revision: recoveryRevision}).catch(error => {
+      if (error.message !== "siteChanged") throw error;
+      return undefined;
+    }) : await read();
+    if (result && epoch === settingsEpoch) return result;
+    epoch = settingsEpoch;
+    const latest = await read();
+    if (epoch !== settingsEpoch) throw new Error("siteChanged");
+    return latest;
+  }
+
+  async function recover(stop) {
+    if (recovery.hidden || retryRules.disabled) return;
+    retryRules.disabled = disableRules.disabled = true;
+    recoveryFeedback.textContent = translate("loading");
+    try {
+      const result = await readCurrent(stop);
+      if (result.recovery) {
+        showRecovery(result);
+        if (!drafts.size) recoveryFeedback.textContent = translate("ruleRecoveryTitle");
+      } else {
+        feedback = "autosave";
+        showLoaded(result);
+      }
+    } catch {
+      recoveryFeedback.textContent = translate("updateError");
+    } finally {
+      retryRules.disabled = disableRules.disabled = false;
+    }
+  }
+
+  retryRules.addEventListener("click", () => recover(false));
+  disableRules.addEventListener("click", () => recover(true));
 
   function listValue(key) {
     const hosts = new Set();
@@ -203,7 +265,13 @@
         display(settings);
       } catch (error) {
         const conflict = error.message === "siteChanged" || error.message === "listChanged";
-        const latest = await ui.send({type: "getSettings"}).catch(() => ({settings: stored}));
+        const latest = await readCurrent().catch(() => ({settings: stored}));
+        if (latest.recovery) {
+          // A cold worker can refuse a rule while this editor is already open.
+          // Preserve typed text but never replay queued changes on recovery.
+          for (const field of drafts.keys()) if (!lists.includes(field)) drafts.delete(field);
+          return showRecovery(latest);
+        }
         // Never replay an edit based on a superseded list over another tab's changes.
         if (conflict || drafts.get(key) === edit) {
           drafts.delete(key);
@@ -269,7 +337,7 @@
       return;
     }
     const key = event.target.name;
-    if (!stored || !lists.includes(key)) return;
+    if (!stored || editor.disabled || !lists.includes(key)) return;
     // Do not install a syntactically valid prefix while someone is typing a rule.
     clearError(key);
     pending.delete(key);
@@ -294,12 +362,17 @@
   form.addEventListener("submit", event => event.preventDefault());
   (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.settings) settingsEpoch++;
     if (changes.listRefreshRevision) offer.hidden = true;
     if (changes.settings || changes.listRefreshRevision) NetwardenOptionsPreview.invalidate();
+    if (!recovery.hidden) {
+      if (changes.settings) void recover(false);
+      return;
+    }
     if (changes.settings?.newValue && stored) display(changes.settings.newValue);
   });
 
-  NetwardenBackupPanel.start(result => {
+  function restored(result) {
     drafts.clear();
     offer.hidden = true;
     for (const key of lists) clearError(key);
@@ -307,15 +380,31 @@
     NetwardenOptionsPreview.clear();
     display(result.settings);
     NetwardenListsPanel.restored(result);
-  }, async isRestore => {
+  }
+
+  async function prepareBackup(isRestore) {
     if (isRestore) editor.disabled = true;
     await waitForWrites();
-    return () => { editor.disabled = false; };
-  });
+    return () => { editor.disabled = !recovery.hidden; };
+  }
+
+  function showLoaded(result) {
+    recovery.hidden = true;
+    recoveryRevision = undefined;
+    editor.disabled = false;
+    display(result.settings);
+    NetwardenListsPanel.start();
+    NetwardenAutoBlocksPanel.start();
+    if (toolsStarted) return;
+    toolsStarted = true;
+    NetwardenBackupPanel.start(restored, prepareBackup);
+    startRegularTools(result.offerDefaultLists);
+  }
+
   localize();
-  ui.send({type: "getSettings"}).then(({settings, offerDefaultLists}) => {
-    display(settings);
-    startRegularTools(offerDefaultLists);
+  readCurrent().then(result => {
+    if (result.recovery) return showRecovery(result);
+    showLoaded(result);
   }).catch(error => {
     loadStatus.textContent = translate(error.message === "unsupportedRule" ? "unsupportedRule" : "loadError");
   });

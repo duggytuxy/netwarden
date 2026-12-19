@@ -290,6 +290,46 @@ def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_acti
                   await new Promise(resolve => setTimeout(resolve, 25));
                 }
                 const layout = slots.map(shown);
+                // Reuse an empty slot as a control, then as inventory again.
+                // Check each element separately so opposite errors cannot cancel.
+                const recycled = document.createElement('div');
+                recycled.dataset.adSlot = 'local';
+                recycled.className = 'reservation';
+                document.body.append(recycled);
+                const present = () => recycled.getBoundingClientRect().height > 0;
+                const recycledStates = [present()];
+                recycled.setAttribute('role', 'alert');
+                recycledStates.push(present());
+                recycled.removeAttribute('role');
+                for (const tag of ['a', 'button', 'video', 'input']) {
+                  const child = document.createElement(tag);
+                  if (tag === 'a') child.href = '/story';
+                  child.textContent = 'Local control';
+                  recycled.append(child);
+                  recycledStates.push(present());
+                  child.remove();
+                  recycledStates.push(present());
+                }
+                // A wrapper can switch from ad inventory to a nested editorial
+                // link and back without being replaced or losing its classes.
+                const wrapper = document.createElement('span');
+                wrapper.className = 'ad-slot';
+                document.body.append(wrapper);
+                wrapper.append(recycled);
+                const flattened = () => getComputedStyle(wrapper).display === 'contents';
+                const wrapperStates = [flattened(), present()];
+                const nested = document.createElement('div');
+                const link = document.createElement('a');
+                link.href = '/story';
+                link.textContent = 'Local story';
+                nested.append(link);
+                recycled.append(nested);
+                wrapperStates.push(flattened(), present(), link.getClientRects().length > 0);
+                link.removeAttribute('href');
+                wrapperStates.push(flattened(), present());
+                nested.setAttribute('role', 'status');
+                wrapperStates.push(flattened(), present());
+                wrapper.remove();
                 const listings = document.getElementById('listings');
                 const gap = listings.parentElement.offsetWidth - listings.offsetWidth;
                 // Rebuild the rail between frames instead of giving each
@@ -316,11 +356,14 @@ def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_acti
                 search.setAttribute('aria-disabled', 'true');
                 const fallback = shown('lemrock-edito-launcher-bubble');
                 search.removeAttribute('aria-disabled');
-                return {scripts, ran:window.executed, layout, gap, cycles, bubble, fallback,
+                return {scripts, ran:window.executed, layout, gap, cycles, bubble, fallback, recycledStates, wrapperStates,
                   controls:['player','choice','show','story','search','lemrock-chat'].map(shown)};
               }
             }).then(([frame]) => frame.result)""", tab, TV_AD_SCRIPT, visible)
             assert result["layout"] == [visible] * 4 and all(result["controls"]), (level, result)
+            assert result["recycledStates"] == [visible, True] + [True, visible] * 4, (level, result)
+            assert result["wrapperStates"] == [not visible, visible, False, True, True,
+                                               not visible, visible, False, True], (level, result)
             assert result["bubble"] == visible and result["fallback"], (level, result)
             assert result["gap"] == (120 if visible else 0), (level, result)
             assert result["cycles"] == [[visible, result["gap"], True, visible]] * 4, (level, result)
@@ -574,6 +617,40 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         document.getElementById(id).getBoundingClientRect().height > 0)""")
     print("Verified IP lookup ad removal and preserved results and controls on Firefox", flush=True)
 
+    # Live feeds can change the parent class and reuse a placement for a control.
+    # Read each state immediately to catch missing style invalidations.
+    transitions = browser.script("""
+      const box = document.createElement('div');
+      const inner = document.createElement('div');
+      const slot = document.createElement('div');
+      slot.id = 'div-gpt-ad-test';
+      inner.append(slot);
+      box.append(inner);
+      document.body.append(box);
+      const flattened = () => [box, inner].map(el => getComputedStyle(el).display === 'contents');
+      const results = [flattened()];
+      box.className = 'ad-placement';
+      results.push(flattened());
+      const link = document.createElement('a');
+      link.href = '#editorial';
+      link.textContent = 'Details';
+      inner.append(link);
+      results.push(flattened(), link.getBoundingClientRect().height > 0);
+      link.remove();
+      results.push(flattened());
+      box.setAttribute('aria-live', 'polite');
+      results.push(flattened());
+      box.removeAttribute('aria-live');
+      results.push(flattened());
+      box.removeAttribute('class');
+      results.push(flattened(), getComputedStyle(slot).display === 'none');
+      box.remove();
+      return results;
+    """)
+    normal, flat = [False, False], [True, True]
+    assert transitions == [normal, flat, normal, True, flat, normal, flat, normal, True], transitions
+    print("Verified recycled Firefox ad wrappers, editorial links and live regions", flush=True)
+
     # Keep the reader open while the settings tab changes one protection at a time.
     browser.navigate(url(READER, "/document/fixture"))
     reader_visible = """['page','next','decline','accept','play'].every(id =>
@@ -678,6 +755,25 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
           !document.querySelector('#adblock_tooltip').getClientRects().length &&
           !!document.querySelector('#program').getClientRects().length"""), step
     print("Verified eight rapid video transitions, blocked requests, visible controls and hidden placements", flush=True)
+    browser.promise("""(async () => {
+        history.pushState({}, '', '/watch/late');
+        const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+        await tick(); await tick(); await tick();
+        const theme = new CSSStyleSheet();
+        theme.replaceSync('#program { padding-left: 13px }');
+        document.adoptedStyleSheets = [theme];
+    })()""")
+    browser.wait("""!document.querySelector('#adblock_tooltip').getClientRects().length &&
+        !document.querySelector('ins').getClientRects().length && document.getElementById('program').getClientRects().length &&
+        getComputedStyle(document.getElementById('program')).paddingLeft === '13px'""", "late theme change before playback")
+    browser.script("""
+        document.body.insertAdjacentHTML('beforeend', '<aside id="fresh"><qrzvta><div><style></style>' +
+          '<div id="rotated" class="fresh1700000000000">Ad</div></div></qrzvta></aside>');
+    """)
+    browser.wait("!document.getElementById('rotated').getClientRects().length", "late rail after a video transition")
+    assert not fetch(video_host, "/_xa/ads_batch?late") and not seen[video_host, "/_xa/ads_batch?late"]
+    assert fetch(video_host, "/_xa/tabinfo?late") and seen[video_host, "/_xa/tabinfo?late"] == 1
+    print("Verified late style replacement and rotated placements without scrolling or playback", flush=True)
     options()
     original = browser.message({"type": "getSettings"})["settings"]
     assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
@@ -1082,11 +1178,112 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     print("Verified restrictive modes, private window restrictions and disabling protection", flush=True)
 
 
+def check_upgrade(browser, server, origin, package, addon_id, previous_version, version):
+    """Probe already open tabs directly, without opening extension pages after replacement."""
+    # CHILD is the manual block. Its sibling EXCEPTION must still be reachable.
+    targets = (CHILD, CONTROL, EXCEPTION)
+
+    def address(host, path):
+        return f"http://{host}:{server.server_port}{path}"
+
+    def probe(host, phase, expected):
+        path = f"/upgrade/{phase}/{host}"
+        # A failed request alone cannot distinguish a block from a broken fixture.
+        # Compare browser outcomes with the exact loopback receipts, including the sibling control.
+        replies = browser.promise("""Promise.all(arguments[0].map(async url => {
+          try { return (await fetch(url, {cache:'no-store', credentials:'omit'})).status; }
+          catch (error) {
+            if (error.name !== 'TypeError') throw error;
+            return 0;
+          }
+        }))""", [address(target, path) for target in targets])
+        receipts = [server.receipts[target, path] for target in targets]
+        assert replies == [200 * n for n in expected] and receipts == expected, (path, replies, receipts)
+
+    browser.navigate(address(SOURCE, "/upgrade/disabled"))
+    probe(SOURCE, "disabled", [1, 1, 1])
+    browser.navigate(origin + "/options.html")
+    browser.wait("document.querySelector('#settings-form')?.hidden === false", "upgrade settings")
+    browser.set_options({"enabled": True, "mode": "listed", "blockResources": True,
+                         "blocklist": [CHILD], "pausedSites": [SECOND]})
+    imported = browser.message({"type": "importList", "name": "Pause control", "text": CONTROL})
+    assert imported["ok"], imported
+
+    tabs = []
+    for host in (SOURCE, SECOND):
+        if tabs:
+            handle = browser.call("WebDriver:NewWindow", {"type": "tab"})["handle"]
+            browser.call("WebDriver:SwitchToWindow", {"handle": handle})
+        else:
+            handle = browser.call("WebDriver:GetWindowHandle")
+        browser.navigate(address(host, "/upgrade/open"))
+        stamp = browser.script("document.body.dataset.draft = arguments[0]; return performance.timeOrigin", host)
+        tabs.append((handle, host, stamp))
+
+    def chrome(script, *args):
+        browser.call("Marionette:SetContext", {"value": "chrome"})
+        try:
+            return browser.script(script, *args)
+        finally:
+            browser.call("Marionette:SetContext", {"value": "content"})
+
+    def installed_instance(expected_version):
+        actual, temporary, instance = chrome("""
+          const policy = WebExtensionPolicy.getByID(arguments[0]);
+          return [policy?.version, policy?.temporarilyInstalled ?? policy?.extension?.temporarilyInstalled,
+                  policy?.extension?.instanceId];
+        """, addon_id)
+        assert actual == expected_version and temporary is True and instance is not None, (actual, temporary, instance)
+        return instance
+
+    original = installed_instance(previous_version)
+    # Observe only the exact synthetic channels. Gecko sets cancelledByExtension
+    # when DNR cancels one. DNS failures and unrelated aborts must fail the test.
+    blocked = [address(target, f"/upgrade/{phase}/{host}") for phase in ("before", "after")
+               for host in (SOURCE, SECOND) for target in ((CHILD, CONTROL) if host == SOURCE else (CHILD,))]
+    chrome("""
+      const urls = new Set(arguments[0]), channels = [];
+      const observer = subject => {
+        const channel = subject.QueryInterface(Ci.nsIHttpChannel);
+        if (urls.has(channel.URI.spec) && channels.length <= urls.size) channels.push(channel);
+      };
+      window.finishNetwardenProbe = () => {
+        Services.obs.removeObserver(observer, "http-on-modify-request");
+        delete window.finishNetwardenProbe;
+        return channels.map(c => {
+          const bag = c.QueryInterface(Ci.nsIPropertyBag2);
+          const owner = bag.hasKey("cancelledByExtension") ? bag.getProperty("cancelledByExtension") : null;
+          return [c.URI.spec, owner];
+        });
+      };
+      Services.obs.addObserver(observer, "http-on-modify-request");
+    """, blocked)
+    try:
+        for phase in ("before", "after"):
+            if phase == "after":
+                installed = browser.call("Addon:Install", {"path": str(package.resolve()), "temporary": True})
+                assert installed == addon_id
+            for handle, host, stamp in tabs:
+                browser.call("WebDriver:SwitchToWindow", {"handle": handle})
+                # A pause bypasses the imported rule but never the manual block.
+                probe(host, phase, [0, int(host == SECOND), 1])
+                assert browser.script("return [performance.timeOrigin, document.body.dataset.draft]") == [stamp, host]
+                assert server.receipts[host, "/upgrade/open"] == 1, host
+    finally:
+        cancellations = chrome("return window.finishNetwardenProbe()")
+    assert installed_instance(version) != original, "Firefox kept the original extension instance"
+    assert Counter(map(tuple, cancellations)) == Counter((url, addon_id) for url in blocked), cancellations
+    print("Verified manual blocking, site pause and legitimate requests before and after Firefox replacement", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--firefox", default=os.environ.get("FIREFOX_BINARY", "firefox"))
     parser.add_argument("--package", required=True, type=Path)
-    parser.add_argument("--screenshots", type=Path, help="Save English and French screenshots of the popup, settings and protections.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--screenshots", type=Path, help="Save English and French screenshots of the popup, settings and protections.")
+    mode.add_argument("--upgrade-from", type=Path, metavar="ZIP",
+                      help="Only check a temporary Firefox upgrade from a trusted older NETwarden package.")
     args = parser.parse_args()
     binary = shutil.which(args.firefox)
     if not binary:
@@ -1095,6 +1292,18 @@ def main():
         manifest = json.loads(archive.read("manifest.json"))
         static_rules = json.loads(archive.read("legacy-ad-rules.json"))
     addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
+    if args.upgrade_from:
+        if not __debug__:
+            parser.error("The Firefox upgrade check requires Python assertions.")
+        with zipfile.ZipFile(args.upgrade_from) as archive:
+            info = archive.getinfo("manifest.json")
+            if info.file_size > 65536 or archive.namelist().count(info.filename) != 1:
+                parser.error("Unexpected Firefox source manifest.")
+            previous = json.loads(archive.read(info))
+        if addon_id != "netwarden@data-shield.eu" or previous["browser_specific_settings"]["gecko"]["id"] != addon_id:
+            parser.error("Both packages must use the NETwarden Firefox ID.")
+        if tuple(map(int, previous["version"].split("."))) >= tuple(map(int, manifest["version"].split("."))):
+            parser.error("The source package must have an older version.")
     addon_uuid = str(uuid.uuid4())
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -1149,9 +1358,14 @@ def main():
                                             "XDG_CACHE_HOME": str(Path(directory) / "cache")})
             try:
                 browser = Marionette(process, marionette_port)
-                installed = browser.call("Addon:Install", {"path": str(args.package.resolve()), "temporary": True,
-                                                           "allowPrivateBrowsing": True})
+                first = args.upgrade_from or args.package
+                installed = browser.call("Addon:Install", {"path": str(first.resolve()), "temporary": True,
+                                                           "allowPrivateBrowsing": not args.upgrade_from})
                 assert installed == addon_id
+                if args.upgrade_from:
+                    check_upgrade(browser, server, "moz-extension://" + addon_uuid, args.package, addon_id,
+                                  previous["version"], manifest["version"])
+                    return
                 browser.call("WebDriver:SetWindowRect", {"width": 1440, "height": 1024})
                 exercise(browser, server, reader, "moz-extension://" + addon_uuid, args.screenshots, downloads, static_rules)
             except Exception:

@@ -1226,6 +1226,44 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           if (i === 6) assert.ok(await tab.evaluate("getComputedStyle(document.getElementById('account')).paddingLeft === '13px'"));
         }
         assert.deepEqual(outcomes, Array.from({length: 8}, () => [true, true, false, false, false]));
+        await tab.evaluate(`(async () => {
+          document.getElementById('program').pause();
+          history.pushState({}, '', '/watch/late');
+          const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+          await tick(); await tick(); await tick();
+          const theme = new CSSStyleSheet();
+          theme.replaceSync('#account { padding-left: 17px }');
+          document.adoptedStyleSheets = [theme];
+        })()`);
+        await until("late theme change without playback, scroll or DOM changes", () => tab.evaluate(`(() => {
+          const visible = id => document.getElementById(id).getBoundingClientRect().height > 0;
+          return visible('program') && visible('account') && !visible('creative') && !visible('adblock_tooltip') &&
+            !document.querySelector('ins').getClientRects().length &&
+            getComputedStyle(document.getElementById('account')).paddingLeft === '17px';
+        })()`));
+        await tab.evaluate(`(() => {
+          document.getElementById('rail').outerHTML = '<aside id="fresh"><qrzvta><div><style></style>' +
+            '<div id="rotated" class="fresh1700000000000">Ad</div></div></qrzvta></aside>';
+        })()`);
+        await until("a whole rail mounted after navigation is recognized", () => tab.evaluate(
+          "!document.getElementById('rotated').getClientRects().length"));
+        await tab.evaluate(`(async () => {
+          const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+          const notice = document.getElementById('adblock_tooltip');
+          notice.remove();
+          document.getElementById('fresh').remove();
+          const grid = document.getElementById('sponsor');
+          grid.innerHTML = '<div><ins data-spot-id="a" data-site-id="b">Ad</ins></div>'.repeat(48);
+          await tick(); await tick();
+          for (const slot of grid.children) slot.replaceChildren();
+          // Removal records can precede a burst larger than the discovery budget.
+          for (let i = 0; i < 200; i++) grid.append(document.createElement('span'));
+          grid.insertAdjacentHTML('beforeend', '<div><ins data-spot-id="c" data-site-id="d">Ad</ins></div>');
+          await tick(); await tick(); await tick();
+          document.adoptedStyleSheets = [document.adoptedStyleSheets[0]];
+        })()`);
+        await until("recycled reservations release their size observers", () => tab.evaluate(
+          "!document.querySelector('ins').getClientRects().length && document.getElementById('program').getClientRects().length > 0"));
       } finally {
         await tab.close();
       }

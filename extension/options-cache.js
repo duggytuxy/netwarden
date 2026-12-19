@@ -27,6 +27,8 @@ globalThis.NetwardenAutoBlocksPanel = (() => {
     return NetwardenI18n.t(language, key);
   }
 
+  let active = false;
+
   function render() {
     clearTimeout(expiryTimer);
     const now = Date.now();
@@ -57,7 +59,7 @@ globalThis.NetwardenAutoBlocksPanel = (() => {
     next.disabled = clearing || offset + pageSize >= total;
     const label = message || (entries.length ? "" : "autoBlocksEmpty");
     status.textContent = label ? translate(label) : "";
-    if (entries.length && !document.hidden) {
+    if (active && entries.length && !document.hidden) {
       // The worker returns a fixed expiry. Remove stale rows even if the page stays open.
       const firstExpiry = Math.min(...entries.map(entry => entry.expiresAt));
       expiryTimer = setTimeout(() => { render(); scheduleRefresh(); }, Math.min(2147483647, firstExpiry - now + 1));
@@ -85,7 +87,7 @@ globalThis.NetwardenAutoBlocksPanel = (() => {
   }
 
   function scheduleRefresh() {
-    if (document.hidden || refreshTimer !== undefined) return;
+    if (!active || document.hidden || refreshTimer !== undefined) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
       if (!document.hidden && !clearing) void update("getAutoBlocks");
@@ -120,12 +122,22 @@ globalThis.NetwardenAutoBlocksPanel = (() => {
       scheduleRefresh();
     }
   });
-  if (!document.hidden) void update("getAutoBlocks");
+  function start(enabled = true) {
+    active = enabled;
+    if (active) {
+      if (!document.hidden) void update("getAutoBlocks");
+    } else {
+      revision++;
+      clearTimeout(expiryTimer);
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+    }
+  }
 
   function localize(preference) {
     language = preference;
     render();
   }
 
-  return Object.freeze({ localize });
+  return Object.freeze({ localize, start });
 })();

@@ -49,7 +49,8 @@ test("restoring Firefox custom feeds requests consent on the resume click and re
     find("backup-review").querySelector = () => resume;
     find("backup-file").files = [new Blob(["backup"])];
     let active = false, prompts = 0, committed;
-    const context = vm.createContext({document, crypto: {randomUUID: () => "token"}, NetwardenI18n: {t: (_l, k) => k},
+    const context = vm.createContext({document, NetwardenFirefox: true, setTimeout, clearTimeout,
+      crypto: {randomUUID: () => "token"}, NetwardenI18n: {t: (_l, k) => k},
       NetwardenSettingsBackup: {maxBytes: 100}, NetwardenImportStore: {stageTransfer() {}, takeTransfer: async () => {}},
       NetwardenListSources: {async requestDataConsent() { assert.ok(active); prompts++; return grant; }},
       NetwardenUI: {async chooseInDialog() {
@@ -60,7 +61,7 @@ test("restoring Firefox custom feeds requests consent on the resume click and re
       }},
       chrome: {extension: {inIncognitoContext: false}, tabs: {getCurrent: async () => ({incognito: false})},
         runtime: {async sendMessage(message) {
-          if (!message.approval) return {error: "reviewSubscriptions", approval: "reviewed", origins: [], customSubscription: true};
+          if (!message.approval) return {ok: false, error: "reviewSubscriptions", approval: "reviewed", origins: [], customSubscription: true};
           committed = message.decision;
           return {ok: true};
         }}}
@@ -134,6 +135,7 @@ test("automatic blocklist renders only live domains, throttles visible refreshes
     clearTimeout(id) { timers.delete(id); }
   });
   for (const script of ["policy.js", "locale-data.js", "locales/interface.js", "i18n.js", "options-cache.js"]) load(ctx, script);
+  ctx.NetwardenAutoBlocksPanel.start();
   await turn();
   ctx.NetwardenAutoBlocksPanel.localize("fr");
   const rows = document.getElementById("auto-blocks-rows");
@@ -177,6 +179,7 @@ test("the options cache table requests at most one fifty-row page and follows bo
   const ctx = vm.createContext({document, URL, chrome: {runtime: {sendMessage}, storage: {onChanged}},
     setTimeout: () => 1, clearTimeout() {}});
   for (const script of ["policy.js", "locale-data.js", "locales/interface.js", "i18n.js", "options-cache.js"]) load(ctx, script);
+  ctx.NetwardenAutoBlocksPanel.start();
   await turn();
   const find = id => document.getElementById(id);
   assert.equal(find("auto-blocks-rows").children.length, 50);
@@ -199,6 +202,7 @@ async function listsPanel(sendMessage) {
   source.value = "url";
   find("list-file").files = [];
   for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "list-sources.js", "options-lists.js"]) load(ctx, script);
+  ctx.NetwardenListsPanel.start();
   await turn();
   return {find, window, source, submit: async () => {
     find("import-form").listeners.submit({preventDefault() {}});
@@ -291,6 +295,7 @@ test("private options allow saved copies and removal while blocking subscription
       fetchUpdate() { calls.push("https"); }, async readFile() { return "blocked.test"; }},
     showOpenFilePicker() { calls.push("handle"); }});
   for (const script of ["locale-data.js", "locales/interface.js", "i18n.js", "options-lists.js"]) load(ctx, script);
+  ctx.NetwardenListsPanel.start();
   await turn();
   assert.deepEqual(source.options.filter(option => !option.disabled).map(option => option.value), ["file"]);
   assert.equal(find("private-lists-help").hidden, false);
@@ -318,6 +323,137 @@ test("private options allow saved copies and removal while blocking subscription
   await actions[0].listeners.click();
   assert.equal(requests.at(-1).type, "removeList");
   assert.deepEqual(calls, []);
+});
+
+async function backupPanel(replies, firefox = true) {
+  const document = elements();
+  const find = id => document.getElementById(id);
+  const file = find("backup-file"), original = new Blob(["synthetic settings"]);
+  file.files = [original];
+  // Clearing a file input drops its selection, leaving the underlying file intact.
+  Object.defineProperty(file, "value", {
+    get() { return file.files.length ? "local.netwarden" : ""; },
+    set(value) { assert.equal(value, ""); file.files = []; }
+  });
+  const messages = [], staged = [], cleaned = [], restored = [], unlocked = [];
+  const timers = new Map();
+  let nextTimer = 0;
+  const ctx = vm.createContext({document, ...(firefox && {NetwardenFirefox: true}),
+    setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, {fn, ms}); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    chrome: {extension: {inIncognitoContext: false}, tabs: {getCurrent: async () => ({incognito: false})},
+      runtime: {async sendMessage(message) {
+        messages.push(structuredClone(message));
+        const reply = replies.shift();
+        if (reply instanceof Error) throw reply;
+        return reply;
+      }}},
+    crypto: {randomUUID: () => "token"}, NetwardenI18n: {t: (_language, key) => key},
+    NetwardenUI: {chooseInDialog: async () => "offline"},
+    NetwardenSettingsBackup: {maxBytes: 100},
+    NetwardenImportStore: {
+      async stageTransfer(token, selected) { staged.push({token, selected}); },
+      async takeTransfer(token) { cleaned.push(token); }
+    }});
+  load(ctx, "options-backup.js");
+  await ctx.NetwardenBackupPanel.start(result => restored.push(result), isRestore => () => unlocked.push(isRestore));
+  return {file, original, messages, staged, cleaned, restored, unlocked, timers,
+    restore: find("restore-backup"), save: find("export-backup"), status: find("backup-status")};
+}
+
+test("a confirmed Firefox restore updates the editor without another settings request", async () => {
+  const result = {ok: true, settings: {enabled: true}, lists: []};
+  const panel = await backupPanel([result]);
+  await panel.restore.listeners.click();
+  assert.deepEqual(panel.messages, [{type: "restoreBackup", token: "token"}]);
+  assert.deepEqual(panel.restored, [result]);
+  assert.deepEqual(panel.cleaned, ["token"]);
+  assert.deepEqual(panel.unlocked, [true]);
+  assert.equal(panel.file.value, "");
+  assert.equal(panel.status.textContent, "backupRestored");
+  assert.equal(panel.timers.size, 0);
+});
+
+test("Firefox reads settings once after losing a restore reply without confirming or repeating the import", async () => {
+  const request = {type: "restoreBackup", token: "token"};
+  const review = {ok: false, error: "reviewSubscriptions", approval: "reviewed", origins: []};
+  for (const [lost, read, reviewed] of [
+    [undefined, {ok: true, settings: {enabled: true}}, false],
+    [null, {ok: true, recovery: true}, false],
+    [{ok: "true"}, {ok: true, settings: {enabled: true}}, false],
+    [new Error("Disconnected"), new Error("Read failed"), false],
+    [new Error("Disconnected"), {ok: false, error: "storageError"}, true]
+  ]) {
+    const panel = await backupPanel(reviewed ? [review, lost, read] : [lost, read]);
+    await panel.restore.listeners.click();
+    const expected = [request];
+    if (reviewed) expected.push({...request, approval: "reviewed", decision: "offline"});
+    assert.deepEqual(panel.messages, [...expected, {type: "getSettings"}]);
+    assert.deepEqual(panel.staged, [{token: "token", selected: panel.original}]);
+    assert.deepEqual(panel.cleaned, ["token"]);
+    assert.deepEqual(panel.unlocked, [true]);
+    assert.deepEqual(panel.restored, []);
+    assert.equal(panel.file.value, "");
+    assert.equal(await panel.original.text(), "synthetic settings");
+    assert.equal(panel.restore.disabled, true);
+    assert.equal(panel.save.disabled, false);
+    assert.equal(panel.status.textContent, "restoreUnconfirmed");
+    assert.equal(panel.status.dataset.error, "true");
+    assert.equal(panel.timers.size, 0);
+  }
+});
+
+test("Firefox releases the editor within two seconds and ignores a late settings reply", async () => {
+  const read = Promise.withResolvers();
+  const panel = await backupPanel([undefined, read.promise]);
+  const transfer = panel.restore.listeners.click();
+  await turn();
+  assert.equal(panel.file.value, "");
+  assert.equal(panel.save.disabled, true);
+  assert.deepEqual(panel.unlocked, []);
+  assert.equal(panel.timers.size, 1);
+  const [timer] = panel.timers.values();
+  assert.ok(timer.ms > 0 && timer.ms <= 2000);
+  timer.fn();
+  await transfer;
+  assert.equal(panel.timers.size, 0);
+  assert.equal(panel.status.textContent, "restoreUnconfirmed");
+  assert.equal(panel.save.disabled, false);
+  const next = new Blob(["new selection"]);
+  panel.file.files = [next];
+  panel.file.listeners.change();
+  read.resolve({ok: true, settings: {enabled: true}});
+  await turn();
+  assert.equal(panel.file.files[0], next);
+  assert.equal(panel.restore.disabled, false);
+  assert.equal(panel.status.textContent, "");
+  assert.deepEqual(panel.messages, [{type: "restoreBackup", token: "token"}, {type: "getSettings"}]);
+  assert.deepEqual(panel.cleaned, ["token"]);
+  assert.deepEqual(panel.unlocked, [true]);
+  assert.deepEqual(panel.restored, []);
+});
+
+test("explicit restore errors, Chromium and failed exports keep their original response handling", async () => {
+  for (const [firefox, restore, reply, status] of [
+    [true, true, {ok: false, error: "invalidBackup"}, "invalidBackup"],
+    [true, true, {ok: false, error: "storageError"}, "storageError"],
+    [false, true, undefined, "storageError"],
+    [false, true, new Error("Disconnected"), "storageError"],
+    [true, false, undefined, "storageError"],
+    [true, false, new Error("Disconnected"), "storageError"]
+  ]) {
+    const panel = await backupPanel([reply], firefox);
+    await (restore ? panel.restore : panel.save).listeners.click();
+    assert.deepEqual(panel.messages, [{type: restore ? "restoreBackup" : "exportBackup", token: "token"}]);
+    assert.equal(panel.staged.length, Number(restore));
+    assert.deepEqual(panel.cleaned, ["token"]);
+    assert.deepEqual(panel.unlocked, [restore]);
+    assert.deepEqual(panel.restored, []);
+    assert.equal(panel.file.files[0], panel.original);
+    assert.equal(panel.restore.disabled, false);
+    assert.equal(panel.status.textContent, status);
+    assert.equal(panel.timers.size, 0);
+  }
 });
 
 test("backup files reach storage only after the options tab is confirmed as regular", async () => {
