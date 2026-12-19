@@ -88,9 +88,10 @@ class ShadowRoot extends Element {}
 
 function page({ url = "https://inbox.example/mail", settings = { enabled: true },
   iframe = false, incognito = false, origin = new URL(url).origin, initialReply, autoNavigation, watchRoots = false,
-  retired = false } = {}) {
+  retired = false, update = false, sheets = [], marker, firefox = false } = {}) {
   const document = new EventSource();
-  document.adoptedStyleSheets = [];
+  document.readyState = "loading";
+  document.adoptedStyleSheets = [...sheets];
   document.baseURI = url;
   document.querySelector = () => null;
   document.getElementsByTagName = () => ({*[Symbol.iterator]() {
@@ -107,6 +108,7 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   const payloads = [];
   const clock = { now: Date.now() };
   let receive, rootChanged, descendantsChanged;
+  let parsedSheets = 0;
   const observations = new Map();
   const chrome = {
     dom: { openOrClosedShadowRoot: node => node.root || null },
@@ -133,14 +135,30 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
       disconnect() {}
     }} : {}),
     MouseEvent, HTMLElement: Element, Element, ShadowRoot, HTMLFormElement, HTMLInputElement, HTMLAnchorElement, HTMLAreaElement,
-    CSSStyleSheet: class { replaceSync(css) { this.css = css; } }, setTimeout(callback, delay) {
+    CSSStyleSheet: class {
+      replaceSync(css) {
+        parsedSheets++;
+        this.css = css;
+        this.cssRules = [{type: 1, cssText: css}];
+      }
+    }, setTimeout(callback, delay) {
       timers.set(callback, delay);
       return callback;
     }, clearTimeout(callback) { timers.delete(callback); } });
   function inject() {
+    if (firefox) context.NetwardenFirefox = true;
     for (const script of files) vm.runInContext(script, context);
   }
+  function signalUpdate() {
+    vm.runInContext(readFileSync(path.join(__dirname, "../extension/update-context.js"), "utf8"), context);
+  }
+  function preview() {
+    vm.runInContext(readFileSync(path.join(__dirname, "../extension/first-mask.js"), "utf8"), context);
+  }
+  if (update) signalUpdate();
+  if (marker === "before") preview();
   inject();
+  if (marker === "after") preview();
 
   function make(tag, attributes = {}) {
     const constructors = {form: HTMLFormElement, input: HTMLInputElement, a: HTMLAnchorElement, area: HTMLAreaElement};
@@ -153,9 +171,10 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
   function activate(type, path, extra = {}) {
     return window.emit(type, { target: path[0], composedPath: () => path, ...extra });
   }
-  return { document, window, chrome, make, activate, inject, messages, payloads, clock,
+  return { document, window, chrome, make, activate, inject, signalUpdate, preview, messages, payloads, clock,
     added: nodes => descendantsChanged([{addedNodes: nodes}]), observations,
     get cosmetic() { return context.NetwardenCosmetic; },
+    get parsedSheets() { return parsedSheets; },
     interactions: () => structuredClone(context.NetwardenInteractionSummary?.()),
     replaceDocument() {
       window.listeners.clear();
@@ -177,6 +196,80 @@ function page({ url = "https://inbox.example/mail", settings = { enabled: true }
     noticeBody: () => document.documentElement.children.at(-1).root.children[0].children[0].children[1].textContent
   };
 }
+
+test("the session marker covers only common slots and hands one sheet to the final policy", async () => {
+  for (const marker of ["before", "after"]) {
+    const reply = Promise.withResolvers();
+    const theme = {};
+    const p = page({marker, sheets: [theme], initialReply: reply.promise});
+    const sheet = p.document.adoptedStyleSheets[1];
+    const early = sheet.css;
+    assert.match(early, /div\[data-ad-slot\]/);
+    assert.match(early, /a\[href\]/);
+    assert.doesNotMatch(early, /display: contents|data-ad-unit-id/);
+    p.preview();
+    assert.deepEqual(p.messages, ["getSettings"]);
+    reply.resolve({ok: true, settings: {enabled: true, filterLevel: "enhanced"}});
+    await settle();
+    p.tick(500);
+    assert.deepEqual([...p.document.adoptedStyleSheets], [theme, sheet]);
+    assert.ok(sheet.css.includes(early));
+    assert.match(sheet.css, /data-ad-unit-id/);
+    p.change({enabled: false});
+    p.preview();
+    assert.deepEqual([...p.document.adoptedStyleSheets], [theme]);
+  }
+});
+
+test("an unconfirmed mask expires and stale replies cannot defeat a pause", async () => {
+  for (const action of ["timeout", "refresh", "refused", "replacement", "failed"]) {
+    const reply = Promise.withResolvers();
+    const theme = {};
+    const p = page({marker: "after", watchRoots: true, sheets: [theme], initialReply: reply.promise});
+    assert.equal(p.document.adoptedStyleSheets.length, 2);
+    if (action === "refresh") p.change({enabled: false});
+    if (action === "replacement") p.replaceDocument();
+    if (action === "timeout") p.tick(150);
+    if (action === "refused") reply.resolve({ok: false, error: "notAllowed"});
+    if (action === "failed") reply.reject(new Error("Context lost"));
+    await settle();
+    p.preview();
+    assert.deepEqual([...p.document.adoptedStyleSheets], [theme]);
+    reply.resolve({ok: true, settings: {enabled: true}});
+    await settle();
+    assert.equal(p.document.adoptedStyleSheets.length, ["timeout", "replacement"].includes(action) ? 2 : 1);
+  }
+});
+
+test("the marker never anticipates a private, inherited, opaque or recovering document", async () => {
+  for (const scenario of [{incognito: true}, {iframe: true}, {origin: "null"}, {update: true},
+    {retired: true}, {url: "about:blank", origin: "https://inbox.example"}]) {
+    const p = page({...scenario, marker: "before", initialReply: new Promise(() => {})});
+    p.preview();
+    assert.equal(p.document.adoptedStyleSheets.length, 0);
+  }
+});
+
+test("a replacement can retire one interrupted preview and preserves ambiguous sheets", async () => {
+  const prior = page({marker: "before", initialReply: new Promise(() => {})});
+  const [partial] = prior.document.adoptedStyleSheets;
+  const theme = {cssRules: [{type: 1, cssText: "body { color: green; }"}]};
+  for (const enabled of [false, true]) {
+    for (const timing of ["early", "pending", "late"]) {
+      const p = page({settings: {enabled}, update: timing === "early", sheets: [theme, partial]});
+      if (timing === "pending") p.signalUpdate();
+      await settle();
+      if (timing === "late") p.signalUpdate();
+      p.change({enabled: false});
+      assert.deepEqual([...p.document.adoptedStyleSheets], [theme]);
+    }
+  }
+  const copies = [theme, partial, {cssRules: structuredClone(partial.cssRules)}];
+  const p = page({update: true, sheets: copies});
+  await settle();
+  p.change({enabled: false});
+  assert.deepEqual([...p.document.adoptedStyleSheets], copies);
+});
 
 test("overlapping injections register one guard and keep ownership of its cosmetic sheet", async () => {
   const p = page();
@@ -982,6 +1075,46 @@ test("leaf additions keep closed shadow guards without subtree queries or duplic
   assert.equal(root.emit("submit", {target: form, composedPath: () => [form, root]}).defaultPrevented, true);
 });
 
+test("single and overlapping insertions guard every nested form before its first submission", async () => {
+  for (const overlap of [false, true]) {
+    const p = page({settings: {enabled: true, mode: "listed", blockUnsafePasswords: true}, watchRoots: true});
+    await settle();
+    const row = p.make("article");
+    const host = p.make("div");
+    const parent = host.attachShadow({mode: "open"});
+    row.append(host);
+    host.append(p.make("span"));
+    parent.append(p.make("slot"));
+    const forms = ["closed", "open"].map(mode => {
+      const child = p.make("div");
+      parent.append(child);
+      const root = child.attachShadow({mode});
+      const form = p.make("form", {method: "get", action: "https://inbox.example/login"});
+      const field = p.make("input", {name: "account-secret"});
+      field.type = "password";
+      form.controls.push(field);
+      root.append(form);
+      return {root, form};
+    });
+    p.document.documentElement.append(row);
+    p.added(overlap ? [row, host, row] : [row]);
+    assert.equal(row.treeQueries, 1);
+    for (const {root, form} of forms) {
+      const submit = () => root.emit("submit", {target: form, composedPath: () => [form, root]});
+      assert.equal(p.observations.get(root), 1);
+      assert.equal(submit().defaultPrevented, true);
+      form.setAttribute("method", "post");
+      assert.equal(submit().defaultPrevented, false);
+    }
+    p.change({blockUnsafePasswords: false});
+    p.change({blockUnsafePasswords: true});
+    for (const {root} of forms) {
+      assert.equal(p.observations.get(root), 2);
+      assert.equal(root.listeners.get("submit").length, 1);
+    }
+  }
+});
+
 test("nested shadow discovery stays iterative and uses the isolated element method", async () => {
   const p = page({settings: {enabled: true, blockUnsafePasswords: true}, watchRoots: true});
   await settle();
@@ -1251,4 +1384,207 @@ test("typos and short displayed hostname mismatches advise without stopping or r
   assert.equal(p.activate("keydown", [link], {key: "Enter"}).defaultPrevented, false);
   assert.match(p.noticeBody(), /paypal\.com.*exampel\.test/);
   assert.deepEqual(p.messages, ["getSettings"]);
+});
+
+test("an ordinary top document repairs its own sheet at trusted transitions and retires cleanly", async () => {
+  for (const filterLevel of ["balanced", "enhanced"]) {
+    const p = page({settings: {enabled: true, filterLevel}, watchRoots: true});
+    await settle();
+    const [own] = p.document.adoptedStyleSheets;
+    const other = {css: "page theme"};
+    p.document.adoptedStyleSheets = [other];
+    p.document.emit("scrollend", {isTrusted: false});
+    assert.deepEqual(p.document.adoptedStyleSheets, [other]);
+    p.document.hidden = true;
+    p.window.navigation.emit("navigatesuccess");
+    assert.deepEqual(p.document.adoptedStyleSheets, [other]);
+    p.document.hidden = false;
+    p.document.emit("visibilitychange");
+    assert.deepEqual([...p.document.adoptedStyleSheets], [other, own]);
+    const original = own.css;
+    own.disabled = true;
+    p.window.emit("load");
+    assert.equal(own.disabled, false);
+    own.cssRules = [];
+    p.document.emit("scrollend");
+    assert.equal(own.css, original);
+    assert.ok(own.cssRules.length);
+    own.replaceSync(".unrelated { color: blue }");
+    p.document.emit("scrollend");
+    assert.equal(own.css, original);
+    own.media = {length: 1, mediaText: "print"};
+    p.document.emit("scrollend");
+    assert.equal(own.media.mediaText, "");
+    delete own.media;
+    p.replaceDocument();
+    p.document.adoptedStyleSheets = [other];
+    p.window.navigation.emit("navigatesuccess");
+    assert.deepEqual([...p.document.adoptedStyleSheets], [other, own]);
+    p.change({filterLevel: "essential"});
+    p.document.emit("scrollend");
+    assert.deepEqual([...p.document.adoptedStyleSheets], [other]);
+    p.change({filterLevel});
+    p.chrome.runtime.id = undefined;
+    p.document.emit("scrollend");
+    assert.deepEqual([...p.document.adoptedStyleSheets], [other]);
+    assert.equal(p.document.listeners.get("scrollend").length, 0);
+    assert.deepEqual(p.messages, ["getSettings"]);
+  }
+  const child = page({iframe: true});
+  await settle();
+  assert.equal(child.document.listeners.has("scrollend"), false);
+});
+
+test("rapid scroll ends use the last sheet directly and repair losses synchronously without trusting edits", async () => {
+  for (const filterLevel of ["balanced", "enhanced"]) {
+    const p = page({settings: {enabled: true, filterLevel}});
+    await settle();
+    const [own] = p.document.adoptedStyleSheets;
+    const original = own.css;
+    const theme = Array.from({length: 40}, () => ({css: "site theme"}));
+    const installed = [...theme, own];
+    let searches = 0;
+    installed.indexOf = function (target) { searches++; return Array.prototype.indexOf.call(this, target); };
+    p.document.adoptedStyleSheets = installed;
+    const scroll = () => p.document.emit("scrollend");
+    for (let i = 0; i < 50; i++) scroll();
+    assert.equal(searches, 0);
+    installed.unshift(installed.pop());
+    for (let i = 0; i < 50; i++) scroll();
+    assert.equal(searches, 1);
+    assert.deepEqual([...p.document.adoptedStyleSheets], [own, ...theme]);
+    installed.splice(15, 0, installed.shift());
+    for (let i = 0; i < 50; i++) scroll();
+    assert.equal(searches, 2);
+    const rearranged = [own, ...theme];
+    rearranged.indexOf = installed.indexOf;
+    p.document.adoptedStyleSheets = rearranged;
+    for (let i = 0; i < 50; i++) scroll();
+    assert.equal(searches, 3);
+    assert.equal(rearranged[0], own);
+    for (let i = 0; i < 6; i++) {
+      p.document.adoptedStyleSheets = [...theme];
+      own.replaceSync("body { color: red; }");
+      scroll();
+      assert.equal(own.css, original);
+      assert.deepEqual([...p.document.adoptedStyleSheets], [...theme, own]);
+    }
+    own.disabled = true;
+    scroll();
+    assert.equal(own.disabled, false);
+    own.cssRules = [];
+    scroll();
+    assert.ok(own.cssRules.length);
+    p.change({filterLevel: "essential"});
+    scroll();
+    p.tick(1000);
+    assert.deepEqual([...p.document.adoptedStyleSheets], theme);
+    assert.deepEqual(p.messages, ["getSettings"]);
+  }
+});
+
+test("Firefox skips obsolete templates on an exact update but checks every alternative for ambiguity", async () => {
+  const prior = page({firefox: true});
+  const partial = page({firefox: true, marker: "before", initialReply: new Promise(() => {})});
+  await settle();
+  const [full] = prior.document.adoptedStyleSheets;
+  const [preview] = partial.document.adoptedStyleSheets;
+  const theme = {cssRules: [{type: 1, cssText: "body { color: green; }"}]};
+  const next = page({firefox: true, update: true, sheets: [theme, full]});
+  await settle();
+  assert.equal(next.parsedSheets, 1);
+  next.change({enabled: false});
+  assert.deepEqual([...next.document.adoptedStyleSheets], [theme]);
+  for (const pair of [[full, preview], [preview, full]]) {
+    const mixed = page({firefox: true, update: true, sheets: [theme, ...pair]});
+    await settle();
+    mixed.change({enabled: false});
+    assert.deepEqual([...mixed.document.adoptedStyleSheets], [theme, ...pair]);
+  }
+  let reads = 0;
+  const decoys = Array.from({length: 7}, (_, i) => ({
+    cssRules: [{type: 1, get cssText() { reads++; return ":is(div) { color: red; }" + i; }}]
+  }));
+  const many = page({firefox: true, update: true, sheets: [...decoys, full]});
+  await settle();
+  // The mock represents even a full sheet as one rule, so both families
+  // are eligible. No additional parse is needed for subsequent decoys.
+  assert.equal(many.parsedSheets, 6);
+  assert.equal(reads, decoys.length);
+  many.change({enabled: false});
+  assert.deepEqual([...many.document.adoptedStyleSheets], decoys);
+});
+
+test("Firefox recognizes prior slot and wrapper guards without removing a page theme or ambiguous matches", async () => {
+  for (const filterLevel of ["balanced", "enhanced"]) {
+    const settings = {enabled: true, filterLevel};
+    const old = page({settings});
+    const partial = page({settings, marker: "before", initialReply: new Promise(() => {})});
+    const currentPage = page({settings, firefox: true});
+    await settle();
+    const theme = {cssRules: [{type: 1, cssText: "body { color: green; }"}]};
+    // The first local Gecko optimization added an empty-slot shortcut to the
+    // released guard. The selector for a nonempty slot was still unchanged.
+    const originals = [old, partial].flatMap(prior => {
+      const [released] = prior.document.adoptedStyleSheets;
+      const end = released.css.indexOf(" { display: none !important; position: fixed");
+      const start = released.css.lastIndexOf(":not(:has(", end);
+      assert.ok(start > 0 && end > start);
+      const cssText = released.css.slice(0, start) + ":is(:empty," + released.css.slice(start, end) +
+        ")" + released.css.slice(end);
+      return [released, {cssRules: [{type: 1, cssText}]}];
+    });
+    // The last Firefox build had the original wrapper behind an empty
+    // element check, followed by the current grouped slot guard.
+    const wrapper = originals[0].css.split("}")[0] + "}";
+    const currentCss = currentPage.document.adoptedStyleSheets[0].css;
+    const prefixed = ":where(div,span,amp-sticky-ad):where(:not(:empty))" + wrapper + currentCss.slice(currentCss.indexOf("}") + 1);
+    originals.push({cssRules: [{type: 1, cssText: prefixed}]});
+    const edited = {cssRules: [{type: 1, cssText: prefixed + "body { color: red; }"}]};
+    for (const previous of originals) {
+      const next = page({settings, firefox: true, update: true, sheets: [theme, previous, edited]});
+      await settle();
+      const [kept, current] = next.document.adoptedStyleSheets;
+      assert.equal(kept, theme);
+      assert.notEqual(current, previous);
+      assert.ok(current.css.startsWith(":where(div,span,amp-sticky-ad):where(:is(.ad-slot,"));
+      assert.match(current.css, /:is\(:empty,:not\(:has\(:is\(:is\(/);
+      next.change({enabled: false});
+      assert.deepEqual([...next.document.adoptedStyleSheets], [theme, edited]);
+    }
+    const ambiguous = [theme, ...originals];
+    const mixed = page({settings, firefox: true, update: true, sheets: ambiguous});
+    await settle();
+    mixed.change({enabled: false});
+    assert.deepEqual([...mixed.document.adoptedStyleSheets], ambiguous);
+  }
+});
+
+test("only an isolated update can replace a unique matching sheet before or after static registration", async () => {
+  const prior = page();
+  await settle();
+  const [original] = prior.document.adoptedStyleSheets;
+  for (const timing of ["early", "pending", "late", "normal"]) {
+    const other = {cssRules: [{type: 1, cssText: "body { color: green; }"}]};
+    const p = page({update: timing === "early", sheets: [other, original]});
+    if (timing === "pending") p.signalUpdate();
+    await settle();
+    if (timing === "late") p.signalUpdate();
+    assert.equal(p.document.adoptedStyleSheets.length, timing === "normal" ? 3 : 2);
+    assert.notEqual(p.document.adoptedStyleSheets.at(-1), original);
+    if (timing !== "normal") p.signalUpdate();
+    p.change({enabled: false});
+    assert.deepEqual([...p.document.adoptedStyleSheets], timing === "normal" ? [other, original] : [other]);
+  }
+  const copy = () => ({cssRules: [{...original.cssRules[0]}]});
+  for (const sheets of [[copy(), copy()], [{...copy(), disabled: true}], [{...copy(), media: {mediaText: "print"}}],
+    [{cssRules: [{...original.cssRules[0], cssText: original.css + " "}]}],
+    [{cssRules: [...copy().cssRules, {type: 1, cssText: "article {}"}]}],
+    [copy(), {get cssRules() { throw new Error("unreadable"); }}],
+    [copy(), ...Array.from({length: 8}, () => ({cssRules: []}))]]) {
+    const p = page({update: true, sheets});
+    await settle();
+    p.change({enabled: false});
+    assert.deepEqual([...p.document.adoptedStyleSheets], sheets);
+  }
 });

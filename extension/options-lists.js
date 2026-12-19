@@ -417,7 +417,9 @@ globalThis.NetwardenListsPanel = (() => {
     showMessage("importing");
     void run(importSource, "listImported");
   });
+  let active = false;
   function reloadLists() {
+    if (!active) return;
     reloadNeeded = busy;
     if (!busy) void run(() => request({type: "getLists"}));
   }
@@ -438,7 +440,11 @@ globalThis.NetwardenListsPanel = (() => {
     showMessage(message, categoryMessage);
   }
 
-  void run(() => request({ type: "getLists" }));
+  function start(enabled = true) {
+    active = enabled;
+    if (active) reloadLists();
+  }
+
   function restored(result) {
     invalidateCount();
     summaries = result.lists;
@@ -447,5 +453,5 @@ globalThis.NetwardenListsPanel = (() => {
     showLists();
   }
 
-  return Object.freeze({ localize, restored });
+  return Object.freeze({ localize, restored, start });
 })();

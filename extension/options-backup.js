@@ -6,7 +6,7 @@ globalThis.NetwardenBackupPanel = (() => {
   const save = document.getElementById("export-backup");
   const restore = document.getElementById("restore-backup");
   const status = document.getElementById("backup-status");
-  const errors = new Set(["invalidBackup", "backupTooLarge", "backupChanged", "ruleLimit", "unsupportedRule", "storageError", "customSubscriptionConsent"]);
+  const errors = new Set(["invalidBackup", "backupTooLarge", "backupChanged", "ruleLimit", "unsupportedRule", "storageError", "customSubscriptionConsent", "restoreUnconfirmed"]);
   let language = "auto", message = "", busy = false, allowed = false;
 
   function render() {
@@ -35,6 +35,27 @@ globalThis.NetwardenBackupPanel = (() => {
     }
   }
 
+  async function sendTransfer(request) {
+    if (!globalThis.NetwardenFirefox || request.type !== "restoreBackup") return chrome.runtime.sendMessage(request);
+    let reply;
+    try { reply = await chrome.runtime.sendMessage(request); }
+    catch { /* The event page can stop after committing the catalog. */ }
+    if (typeof reply?.ok === "boolean") return reply;
+
+    // Wake the serialized recovery path once. The active settings alone cannot
+    // prove which restore completed. Never replay a file or a consent decision.
+    file.value = "";
+    let timer;
+    try {
+      await Promise.race([
+        chrome.runtime.sendMessage({type: "getSettings"}),
+        new Promise(resolve => { timer = setTimeout(resolve, 2000); })
+      ]);
+    } catch { /* Keep the same warning if the status read fails. */ }
+    finally { clearTimeout(timer); }
+    throw new Error("restoreUnconfirmed");
+  }
+
   async function transfer(isRestore, restored, prepare) {
     if (busy || !allowed) return;
     const token = crypto.randomUUID();
@@ -51,7 +72,7 @@ globalThis.NetwardenBackupPanel = (() => {
         await NetwardenImportStore.stageTransfer(token, selected);
       }
       const request = {type: isRestore ? "restoreBackup" : "exportBackup", token};
-      let result = await chrome.runtime.sendMessage(request);
+      let result = await sendTransfer(request);
       while (isRestore && result?.error === "reviewSubscriptions") {
         document.getElementById("backup-origins").replaceChildren(...result.origins.map(origin => {
           const item = document.createElement("li");
@@ -60,7 +81,7 @@ globalThis.NetwardenBackupPanel = (() => {
         }));
         const decision = await reviewSubscriptions(result.customSubscription === true);
         if (decision !== "offline" && decision !== "resume") { message = ""; return; }
-        result = await chrome.runtime.sendMessage({...request, approval: result.approval, decision});
+        result = await sendTransfer({...request, approval: result.approval, decision});
       }
       if (!result?.ok) throw new Error(result?.error);
       if (isRestore) {

@@ -1,5 +1,6 @@
 "use strict";
 
+// Inline local worker dependencies in the Chromium package.
 if (typeof importScripts === "function") {
   importScripts("browser-api.js", "threats.js", "policy.js", "locale-data.js", "i18n.js", "list-parser.js", "import-store.js", "import-rules.js", "protection-rules.js",
     "block-count.js", "auto-blocks.js", "request-matcher.js", "settings-backup.js", "list-sources.js", "feed-refresh.js", "youtube-player-data.js", "warning-broker.js", "navigation-initiators.js");
@@ -16,8 +17,12 @@ const extensionBase = new URL(chrome.runtime.getURL(""));
 const extensionOrigin = extensionBase.protocol + "//" + extensionBase.host;
 const localStore = globalThis.NetwardenPrivateStorage || chrome.storage.local;
 const storageChanges = globalThis.NetwardenStorageChanges || chrome.storage.onChanged;
-// Only initiator rules depend on the browsing session. The warning broker owns its permits.
-const sessionCoreIds = [1, 7];
+// Only use a top-frame pause when the browser explicitly supports this
+// condition. An unknown field on an allow rule could widen its scope.
+const liveSitePause = !globalThis.NetwardenFirefox && !sharedQuota() &&
+  chrome.tabs.TAB_ID_NONE === -1 && dnr.RuleConditionKeys?.TOP_DOMAINS === "topDomains" &&
+  dnr.RuleConditionKeys.EXCLUDED_TAB_IDS === "excludedTabIds";
+const sessionCoreIds = liveSitePause ? [1, 7, 9] : [1, 7];
 const scriptRuleIds = Array.from({length: policy.maxScriptProfiles}, (_, i) => 10 + i);
 const durableCoreIds = [2, 3, 4, 5, 6, 8, ...scriptRuleIds, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
 const subresources = NetwardenProtectionRules.resourceTypes;
@@ -31,6 +36,44 @@ const playerHosts = ["m.youtube.com", "www.youtube.com", "youtube.com"];
 const pendingPlayerTabs = new Map();
 const warningCandidates = new Map();
 let latestSettingsNotification;
+
+// Only a uniform policy can be known without sending any site choices to
+// the document. The optional marker cannot authorize a request or a click.
+let previewRegistered;
+function uniformCosmetics(settings) {
+  return settings.enabled && settings.cosmeticFiltering && !settings.allowlist.length &&
+    !settings.pausedSites.length && !settings.siteLevels?.some(entry => entry.endsWith(" essential"));
+}
+
+async function syncPreview(enabled, retry = true) {
+  const id = "first-mask";
+  if (previewRegistered === undefined) {
+    const scripts = await chrome.scripting.getRegisteredContentScripts({ids: [id]});
+    previewRegistered = scripts.some(script => script.id === id);
+  }
+  if (enabled === previewRegistered) return;
+  if (enabled) {
+    await chrome.scripting.registerContentScripts([{
+      id, matches: ["http://*/*", "https://*/*"], js: ["first-mask.js"],
+      runAt: "document_start", world: "ISOLATED", allFrames: false, persistAcrossSessions: false
+    }]);
+  } else {
+    try { await chrome.scripting.unregisterContentScripts({ids: [id]}); }
+    catch (error) {
+      previewRegistered = undefined;
+      if (!retry) throw error;
+      return syncPreview(false, false);
+    }
+  }
+  previewRegistered = enabled;
+}
+
+// Remove the marker before committing an exception. Only opt in after
+// both preference storage and any restore journal have committed.
+async function refreshPreview(settings) {
+  try { await syncPreview(uniformCosmetics(settings)); }
+  catch { previewRegistered = undefined; }
+}
 
 async function updatePlayerTab(request) {
   const {tabId} = request;
@@ -150,11 +193,28 @@ function documentSettings(settings, address) {
   return result;
 }
 
-function rulesFor(settings, initiators, catalog) {
-  if (!settings.enabled) return [];
+function requestScope(settings) {
   const httpTypes = settings.blockResources ? allResources : navigationOnly;
   const resourceTypes = settings.blockWebSockets ? [...httpTypes, "websocket"] : httpTypes;
   const regexFilter = settings.blockWebSockets ? "^(https?|wss?)://" : "^https?://";
+  return {httpTypes, resourceTypes, regexFilter};
+}
+
+function manualRule(settings, {regexFilter, resourceTypes}) {
+  return { id: 3, priority: 7, action: { type: "block" },
+    condition: { requestDomains: siteDomains(settings, settings.blocklist), regexFilter, resourceTypes } };
+}
+
+function pauseRule(paused) {
+  return {id: 9, priority: 5, action: {type: "allow"},
+    condition: {topDomains: paused, excludedTabIds: [chrome.tabs.TAB_ID_NONE], regexFilter: "^https?://",
+      resourceTypes: subresources}};
+}
+
+function rulesFor(settings, initiators, catalog, checkedManual) {
+  if (!settings.enabled) return [];
+  const scope = requestScope(settings);
+  const {httpTypes, resourceTypes, regexFilter} = scope;
   const rules = NetwardenProtectionRules.build(settings);
   // Stronger than a generic allow, weaker than a site pause or manual block.
   // An approved source never authorizes other requests or cancels an imported block.
@@ -189,15 +249,18 @@ function rulesFor(settings, initiators, catalog) {
   if (paused.length) {
     rules.push({id: 5, priority: 5, action: {type: "allowAllRequests"},
       condition: {requestDomains: paused, regexFilter: "^https?://", resourceTypes: ["main_frame"]}});
+    // An extension update can discard a frame's allowAllRequests grant.
+    // Keep the existing document paused without reloading unsaved work.
+    // Session scope excludes tabless requests and cannot survive a downgrade.
+    if (liveSitePause) {
+      rules.push(pauseRule(paused));
+    }
   }
   if ((automatic || settings.mode !== "listed") && settings.allowlist.length) {
     rules.push({ id: 2, priority: 3, action: { type: "allow" },
       condition: { requestDomains: allowed, regexFilter, resourceTypes } });
   }
-  if (settings.blocklist.length) {
-    rules.push({ id: 3, priority: 7, action: { type: "block" },
-      condition: { requestDomains: siteDomains(settings, settings.blocklist), regexFilter, resourceTypes } });
-  }
+  if (settings.blocklist.length) rules.push(checkedManual ?? manualRule(settings, scope));
   if (settings.restrictBaseUri) {
     const condition = { regexFilter: "^https?://", resourceTypes: ["main_frame", "sub_frame"] };
     const exceptions = [...new Set([...allowed, ...paused])];
@@ -223,10 +286,16 @@ function sharedQuota() {
   return !dnr.MAX_NUMBER_OF_DYNAMIC_RULES && !!dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES;
 }
 
-// Keep the full pre-upgrade import budget even on a separate 5,000-rule
-// pool. Only use additional dynamic slots when the browser offers them.
-function preferPackagedAds() {
-  return (dnr.MAX_NUMBER_OF_DYNAMIC_RULES || 0) < NetwardenImportRules.maxRules + guideAdIds.size;
+// Firefox resets enabled static rulesets on update. Keep the built-ins in
+// the persistent dynamic pool when the committed or proposed catalog fits.
+// Reserve every durable core ID, even for protections currently turned off.
+// A live packaged generation stays active until disabled or reset by Gecko.
+function preferPackagedAds(catalog) {
+  const capacity = dnr.MAX_NUMBER_OF_DYNAMIC_RULES || 0;
+  if (capacity >= NetwardenImportRules.maxRules + guideAdIds.size) return false;
+  if (!globalThis.NetwardenFirefox || !catalog || !dnr.MAX_NUMBER_OF_SESSION_RULES || staticAdsEnabled) return true;
+  const imported = catalog.entries.reduce((count, entry) => count + entry.ids.length, 0);
+  return imported + durableCoreIds.length > capacity;
 }
 
 // Constrained browsers may still have the validated dynamic generation
@@ -274,7 +343,11 @@ function scopedFeeds(rules, settings) {
 function ruleSignature(value) {
   if (Array.isArray(value)) return JSON.stringify(value.map(ruleSignature).sort());
   if (value && typeof value === "object") {
-    return JSON.stringify(Object.keys(value).sort().map(key => [key, ruleSignature(value[key])]));
+    // Gecko fills unused optional DNR fields with null. A missing field and
+    // its null placeholder must not invalidate an unchanged catalog marker.
+    const keys = Object.keys(value);
+    const present = globalThis.NetwardenFirefox ? keys.filter(key => value[key] !== null) : keys;
+    return JSON.stringify(present.sort().map(key => [key, ruleSignature(value[key])]));
   }
   return JSON.stringify(value);
 }
@@ -298,10 +371,11 @@ function ruleDelta(current, desired) {
 // a URL, a tab or a user-supplied domain here.
 const supportedPatterns = new Set();
 
-async function preflightRules(current, desired) {
+async function preflightRules(current, desired, catalog = state?.catalog, batchSize = 8) {
   // Older derivatives without this probe still validate atomic native updates.
   if (current === desired || !desired.length || typeof dnr.isRegexSupported !== "function") return;
   const pending = new Map();
+  const packagedTarget = preferPackagedAds(catalog);
   for (const {id, condition} of desired) {
     const regex = condition.regexFilter;
     if (regex === undefined) continue;
@@ -313,13 +387,15 @@ async function preflightRules(current, desired) {
     if (packaged && staticAdsEnabled) continue;
     // A cold migration to the packaged ruleset must validate its patterns
     // before enabling it, even when equivalent dynamic copies still exist.
-    if (!(packaged && preferPackagedAds()) && current.some(rule => rule.id === id &&
+    // The live pause uses the same expression as the persisted navigation
+    // grant. Reuse only its regex support, never its scope or authority.
+    if (!(packaged && packagedTarget) && current.some(rule => (rule.id === id || (id === 9 && rule.id === 5)) &&
         rule.condition.regexFilter === regex && (rule.condition.isUrlFilterCaseSensitive === true) === isCaseSensitive)) continue;
     pending.set(key, {regex, isCaseSensitive, requireCapturing: false});
   }
   const checks = [...pending];
-  for (let i = 0; i < checks.length; i += 8) {
-    const batch = checks.slice(i, i + 8);
+  for (let i = 0; i < checks.length; i += batchSize) {
+    const batch = checks.slice(i, i + batchSize);
     const results = await Promise.all(batch.map(async ([, options]) => {
       try { return (await dnr.isRegexSupported(options))?.isSupported === true; }
       catch { return false; }
@@ -331,11 +407,11 @@ async function preflightRules(current, desired) {
 
 // Callers check proposed changes before any side effects. Rollbacks must
 // always be able to reinstall the previous native rules without a new probe.
-async function applyRules(current, desired, removeFeedIds = [], addFeedRules = []) {
+async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [], catalog = state?.catalog) {
   if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
   const cold = !state;
   const wasEnabled = staticAdsEnabled;
-  const useStatic = (preferPackagedAds() || wasEnabled) && desired.some(rule => rule.id === 50);
+  const useStatic = (preferPackagedAds(catalog) || wasEnabled) && desired.some(rule => rule.id === 50);
   if (!useStatic && !wasEnabled) return applyNativeRules(current, desired, removeFeedIds, addFeedRules);
   const withoutAds = rules => rules.filter(rule => !legacyAdIds.has(rule.id));
   let duplicates = [];
@@ -343,6 +419,17 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
     if (useStatic && !wasEnabled) {
       await dnr.updateEnabledRulesets({enableRulesetIds: [legacyAds]});
       staticAdsEnabled = true;
+    }
+    // A ruleset can be enabled while individual routes are still disabled.
+    // Confirm the packaged fallback before releasing any dynamic copies.
+    if (useStatic && globalThis.NetwardenFirefox && (cold || !wasEnabled) && dnr.getDisabledRuleIds) {
+      const missing = async () => (await dnr.getDisabledRuleIds({rulesetId: legacyAds})).filter(id => legacyAdIds.has(id));
+      const [sets, enableRuleIds] = await Promise.all([dnr.getEnabledRulesets(), missing()]);
+      if (!sets.includes(legacyAds)) throw new Error("incompleteRules");
+      if (enableRuleIds.length) {
+        await dnr.updateStaticRules({rulesetId: legacyAds, enableRuleIds});
+        if ((await missing()).length) throw new Error("incompleteRules");
+      }
     }
     // Enable the equivalent static rules before freeing slots held by their
     // old dynamic copies. Reconcile interrupted transitions on a cold worker.
@@ -391,40 +478,143 @@ async function applyNativeRules(current, desired, removeFeedIds = [], addFeedRul
   }
 }
 
-async function load() {
+function readStartupPolicy() {
+  // Start every read immediately. A synchronous API failure must not
+  // detach a rejection from an earlier read in the same batch.
+  return Promise.all([
+    () => localStore.get(globalThis.NetwardenFirefox
+      ? ["settings", "autoBlocks", "defaultListsPending", "restorePending"]
+      : ["settings", "autoBlocks", "defaultListsPending"]),
+    () => chrome.storage.session.get(["navigationInitiators", "initiators"]),
+    () => dnr.getDynamicRules({ruleIds: durableCoreIds}),
+    () => dnr.getSessionRules({ruleIds: [...sessionCoreIds, ...durableCoreIds]}),
+    () => store.snapshot(),
+    () => dnr.getEnabledRulesets()
+  ].map(async read => read()));
+}
+
+function load() {
+  return loadPolicy();
+}
+
+// Check the browser's committed core, including manual rules, exceptions
+// and the catalog generation. Never read every imported domain for a check.
+async function verifyNativeUpdate(rules, transient, restoring = false) {
+  // Verify a session rule that was added, retained or retired. Keep the
+  // default Gecko path free of a second read when both sets are empty.
+  const inSession = rule => sessionCoreIds.includes(rule.id);
+  const checkSession = restoring || !globalThis.NetwardenFirefox || refreshAfterRefusal ||
+    rules.some(inSession) || transient.some(inSession);
+  const [installed, sets, session] = await Promise.all([
+    dnr.getDynamicRules({ruleIds: durableCoreIds}), dnr.getEnabledRulesets(),
+    checkSession ? dnr.getSessionRules({ruleIds: sessionCoreIds}) : undefined
+  ]);
+  if (checkSession) {
+    const delta = ruleDelta(session, rules.filter(inSession));
+    if (delta.removeRuleIds.length || delta.addRules.length) throw new Error("incompleteRules");
+  }
+  const expected = rules.filter(rule => durableCoreIds.includes(rule.id) && !(staticAdsEnabled && legacyAdIds.has(rule.id)));
+  const delta = ruleDelta(installed, expected);
+  if (sets.includes(legacyAds) !== staticAdsEnabled || delta.removeRuleIds.length || delta.addRules.length) {
+    throw new Error("incompleteRules");
+  }
+}
+
+// A retained session grant can outlive an interrupted restore. Revoke a
+// stale grant before attempting any repairs, even if a later write fails.
+async function reconcileLivePause(settings, transient, missingManual) {
+  const index = transient.findIndex(rule => rule.id === 9);
+  if (index < 0) return;
+  if (!missingManual && settings.enabled && settings.pausedSites.length &&
+      ruleSignature(transient[index]) === ruleSignature(pauseRule(settings.pausedSites))) return;
+  await dnr.updateSessionRules({removeRuleIds: [9]});
+  transient.splice(index, 1);
+}
+
+// Check a configured manual rule once before the live pause and reuse its
+// signature comparison in the final policy. Keep journal writes together.
+async function restoreManual(settings, catalog, durable, transient, repair) {
+  const rule = settings.enabled && settings.blocklist.length ? manualRule(settings, requestScope(settings)) : undefined;
+  const index = durable.findIndex(item => item.id === 3);
+  const signature = rule && ruleSignature(rule);
+  const missing = rule && (index < 0 || ruleSignature(durable[index]) !== signature);
+  const canRepair = missing && repair && !catalog.rollback && !transient.some(item => item.id === 3);
+  let revokeFailed = false;
+  if (liveSitePause) {
+    try { await reconcileLivePause(settings, transient, missing); }
+    catch (error) {
+      // A refused session write cannot veto an independent durable block.
+      // Retry the grant cleanup from a fresh snapshot after repairing it.
+      if (!canRepair) throw error;
+      revokeFailed = true;
+    }
+  }
+  if (!rule) return;
+  if (!missing) {
+    durable[index] = rule;
+    return rule;
+  }
+  if (!canRepair) return;
+  // Replace a stale scope in the same native transaction. Never remove the
+  // old block first, even if a different filter will fail validation later.
+  await preflightRules(durable, [rule], catalog);
+  await dnr.updateDynamicRules({removeRuleIds: index < 0 ? [] : [3], addRules: [rule]});
+  const installed = await dnr.getDynamicRules({ruleIds: [3]});
+  if (installed.length !== 1 || ruleSignature(installed[0]) !== signature) throw new Error("incompleteRules");
+  if (revokeFailed) throw new Error("incompleteRules");
+  if (index < 0) durable.push(rule);
+  else durable[index] = rule;
+  return rule;
+}
+
+async function loadPolicy(recovery, pendingPolicy) {
   await trustedStorage;
   if (state) return state;
-  const [local, session, durable, transient, catalog, enabledRulesets] = await Promise.all([
-    localStore.get(["settings", "autoBlocks", "defaultListsPending"]),
-    chrome.storage.session.get(["navigationInitiators", "initiators"]),
-    dnr.getDynamicRules({ruleIds: durableCoreIds}),
-    dnr.getSessionRules({ruleIds: [...sessionCoreIds, ...durableCoreIds]}),
-    store.snapshot(), dnr.getEnabledRulesets()
-  ]);
+  const [local, session, durable, transient, catalog, enabledRulesets] = await (pendingPolicy || readStartupPolicy());
   staticAdsEnabled = enabledRulesets.includes(legacyAds);
   const stored = catalog.rollback ?? local.settings;
+  const pendingNotice = globalThis.NetwardenFirefox && local.restorePending === true;
   // Firefox has no earlier release with implicit preferences. Its first
   // popup or content message can arrive before runtime.onInstalled.
   const initializeSettings = (freshInstallPending || globalThis.NetwardenFirefox) && stored === undefined;
   const settings = initializeSettings ? policy.defaults() : policy.normalizeSettings(stored);
+  // Check a fresh snapshot before granting a live pause, even on retry.
+  // Gecko retries the complete batch. Never replay a previous write.
+  const earlyManual = recovery && (recovery.manualPending || (liveSitePause && settings.pausedSites.length));
+  let checkedManual;
+  if (earlyManual || (liveSitePause && (settings.pausedSites.length || transient.some(rule => rule.id === 9)))) {
+    if (earlyManual) {
+      recovery.manualPending = false;
+      recovery.hadManual = durable.some(rule => rule.id === 3);
+    }
+    checkedManual = await restoreManual(settings, catalog, durable, transient, earlyManual);
+  }
   const initiators = await navigation.restore(settings, session.navigationInitiators);
-  let rules = rulesFor(settings, initiators, catalog);
+  let rules = rulesFor(settings, initiators, catalog, checkedManual);
   const current = [...durable, ...transient.filter(rule => sessionCoreIds.includes(rule.id))];
   // Recover the previously committed policy first after an interrupted restore.
   if (!catalog.rollback) {
     try {
-      await preflightRules(current, rules);
+      // Check the 14 built-in routes in one bounded round on a Gecko upgrade.
+      await preflightRules(current, rules, catalog, recovery && globalThis.NetwardenFirefox ? 16 : 8);
     } catch (error) {
       // A refused move to static rules must not lock users out of a valid
       // dynamic installation. Reuse it only if the entire policy is identical.
-      if (error.message !== "unsupportedRule" || !preferPackagedAds() || staticAdsEnabled) throw error;
+      if (error.message !== "unsupportedRule") throw error;
+      // The retry normally commits one batch, which can free quota. If a
+      // different filter prevents that batch, check the fresh manual block
+      // on its own. Never repeat a refused replacement of an existing rule.
+      if (recovery && !earlyManual && settings.enabled && settings.blocklist.length &&
+          (!recovery.hadManual || !durable.some(rule => rule.id === 3))) {
+        try { await restoreManual(settings, catalog, durable, transient, true); }
+        catch { rejectPolicy(error, settings, catalog); }
+      }
+      if (!preferPackagedAds(catalog) || staticAdsEnabled) rejectPolicy(error, settings, catalog);
       const delta = ruleDelta(current, rules);
-      if (delta.addRules.length || delta.removeRuleIds.length) throw error;
+      if (delta.addRules.length || delta.removeRuleIds.length) rejectPolicy(error, settings, catalog);
       rules = current;
     }
   }
-  const migrated = NetwardenFeedRefresh.migrateCatalog(catalog.entries);
-  if (migrated.length) await store.updateEntries(migrated);
   // Tie the offer to initial preference creation. Firefox can load its
   // first popup before onInstalled, including during the settings write.
   const firstOffer = initializeSettings && local.defaultListsPending === undefined &&
@@ -439,21 +629,57 @@ async function load() {
   const install = catalog.rollback?.dynamicAds === true && !staticAdsEnabled ? applyNativeRules : applyRules;
   const previous = durable.find(rule => rule.id === 4);
   const desired = rules.find(rule => rule.id === 4);
-  if (ruleSignature(previous) !== ruleSignature(desired)) {
+  let oldIds = [], additions = [];
+  // An interrupted disable or restore can leave imports without either
+  // marker. Avoid a full scan or any extra writes on ordinary idle wakes.
+  const unmarked = !previous && (catalog.rollback || (recovery &&
+    (catalog.version || catalog.entries.length || durable.length)));
+  if (unmarked || ruleSignature(previous) !== ruleSignature(desired)) {
     if (globalThis.NetwardenFirefox) NetwardenRequestMatcher.clear();
-    // Gecko ignores unassigned IDs. Clear the complete bounded feed range,
-    // including orphaned slots, without reading the old domain arrays over IPC.
-    const {firstId, maxRules} = NetwardenImportRules;
-    const oldIds = previous === undefined ? [] : globalThis.NetwardenFirefox ?
-      Array.from({length: maxRules}, (_, i) => firstId + i) :
-      (await dnr.getDynamicRules()).filter(rule => rule.id >= firstId).map(rule => rule.id);
+    // A missing generation marker does not prove that the imported slots
+    // are empty. Retire orphaned IDs in the same commit as the restored
+    // rules. Both engines ignore unused IDs in this bounded range.
+    if (unmarked || previous || catalog.entries.length) {
+      const {firstId, maxRules} = NetwardenImportRules;
+      oldIds = Array.from({length: maxRules}, (_, i) => firstId + i);
+    }
     const feeds = desired === undefined || !catalog.entries.length ? [] : await store.read();
-    await install(current, rules, oldIds, scopedFeeds(feeds, settings));
-  } else {
-    await install(current, rules);
+    additions = scopedFeeds(feeds, settings);
   }
+  // A journal rollback, legacy migration or cold read can reach this point
+  // without the upgrade's early manual check. Never expose a new session
+  // exception while its higher-priority durable block is still missing.
+  const deferred = liveSitePause && (catalog.rollback || (!checkedManual && settings.blocklist.length)) &&
+    !transient.some(rule => rule.id === 9) && rules.find(rule => rule.id === 9);
+  try {
+    if (deferred) {
+      await install(current, rules.filter(rule => rule.id !== 9), oldIds, additions, catalog);
+      const installed = await dnr.getDynamicRules({ruleIds: [3, 5]});
+      const delta = ruleDelta(installed, rules.filter(rule => rule.id === 3 || rule.id === 5));
+      if (delta.removeRuleIds.length || delta.addRules.length) throw new Error("incompleteRules");
+      await dnr.updateSessionRules({addRules: [deferred]});
+    } else {
+      await install(current, rules, oldIds, additions, catalog);
+    }
+    // Do not announce a successful retry until the native core agrees.
+    if (recovery || refreshAfterRefusal || catalog.rollback || pendingNotice) {
+      await verifyNativeUpdate(rules, transient, Boolean(catalog.rollback || pendingNotice));
+    }
+  } catch (error) {
+    rejectPolicy(error, settings, catalog);
+  }
+  recovery?.resume();
   // Recover native enforcement even when preference storage is still failing.
-  if (catalog.rollback) await localStore.set({settings});
+  let publishRollback;
+  if (catalog.rollback) {
+    if (!uniformCosmetics(settings)) await syncPreview(false);
+    if (globalThis.NetwardenFirefox) publishRollback = await localStore.stageRestore(settings);
+    else await localStore.set({settings});
+  }
+  // Metadata migration can require a database write. Do it only after
+  // the validated native policy is in place, before starting feed work.
+  const migrated = NetwardenFeedRefresh.migrateCatalog(catalog.entries);
+  if (migrated.length) await store.updateEntries(migrated);
   // Chromium clears session rules on extension updates. Also retire legacy rules
   // if a build reload kept them, after the durable replacement is installed.
   if (transient.some(rule => durableCoreIds.includes(rule.id))) {
@@ -471,10 +697,21 @@ async function load() {
     delete catalog.rollback;
   }
   await syncYouTubePlayer(settings);
+  await refreshPreview(settings);
   // An interrupted catalog edit leaves the previous observations in their slots.
   // Reconcile the paused projection against the restored native rules and catalog.
   if (local.autoBlocks?.navigationPaused) await automaticBlocks.prune(catalog.version).catch(() => {});
   state = { settings, initiators, rules, catalog, offerDefaults: firstOffer || local.defaultListsPending === true };
+  // Only invalidate editors after their next read can return the active policy.
+  // A prior event page may have stopped between catalog commit and publication.
+  if (publishRollback) await publishRollback();
+  else if (pendingNotice) await localStore.publishRestore(settings);
+  if (refreshAfterRefusal) {
+    refreshAfterRefusal = false;
+    // A restore already notified open documents through its local listener.
+    // For ordinary retries, let each frame request its own policy.
+    if (settings.enabled && !publishRollback && !pendingNotice) notifyDocuments();
+  }
   await badges.configure(settings.enabled, settings.language).catch(() => {});
   return state;
 }
@@ -497,6 +734,7 @@ function sourceOf(sender) {
       const regularOptions = options && sender.frameId === 0 && Number.isInteger(sender.tab?.id) &&
         sender.tab.id >= 0 && sender.tab.incognito === false;
       return { extensionPage: true, options, popup, documentId: sender.documentId, tabId: sender.tab?.id,
+        recoveryOptions: regularOptions && sender.url === chrome.runtime.getURL("options.html"),
         incognito: (options ? !regularOptions : sender.tab?.incognito === true) || chrome.extension?.inIncognitoContext === true };
     }
     if (!Number.isInteger(sender.tab?.id) || sender.tab.id < 0) return;
@@ -582,7 +820,9 @@ async function update(current, patch, source) {
     }
     if (settingsChanged) {
       await syncYouTubePlayer(settings);
+      if (!uniformCosmetics(settings)) await syncPreview(false);
       await localStore.set({settings, ...(settings.enabled && current.offerDefaults && {defaultListsPending: false})});
+      await refreshPreview(settings);
     }
   } catch (error) {
     state = undefined;
@@ -592,7 +832,10 @@ async function update(current, patch, source) {
       const restore = oldIds.length ? scopedFeeds(feeds || await store.read(), current.settings) : [];
       const rollback = keepDynamic && !staticAdsEnabled ? applyNativeRules : applyRules;
       await rollback(rules, current.rules, newIds, restore);
-      if (settingsChanged) await syncYouTubePlayer(current.settings);
+      if (settingsChanged) {
+        await syncYouTubePlayer(current.settings);
+        await refreshPreview(current.settings);
+      }
     }
     throw error;
   }
@@ -801,21 +1044,22 @@ async function changeList(current, message, refreshedSource, prepared) {
   };
   const active = current.settings.enabled;
   const rules = rulesFor(current.settings, current.initiators, catalog);
-  await preflightRules(current.rules, rules);
+  await preflightRules(current.rules, rules, catalog);
   const oldIds = old?.ids || [];
   if (globalThis.NetwardenFirefox) NetwardenRequestMatcher.clear();
   await automaticBlocks.pauseNavigation(current.catalog.version);
   let rulesApplied = false;
   try {
     await warnings.revokeAll();
-    await applyRules(current.rules, rules, active ? oldIds : [], scopedFeeds(feedRules, current.settings));
+    await applyRules(current.rules, rules, active ? oldIds : [], scopedFeeds(feedRules, current.settings), catalog);
     rulesApplied = true;
     await store.write(name, replacement, feedRules, catalog.version);
   } catch (error) {
     if (rulesApplied) {
       state = undefined;
       const previous = active && old ? await store.read(name) : [];
-      await applyRules(rules, current.rules, active && replacement ? replacement.ids : [], scopedFeeds(previous, current.settings));
+      await applyRules(rules, current.rules, active && replacement ? replacement.ids : [],
+        scopedFeeds(previous, current.settings), current.catalog);
     }
     await automaticBlocks.prune(current.catalog.version).catch(() => {});
     throw error;
@@ -916,7 +1160,7 @@ async function restoreBackup(current, message, prepared) {
   const catalog = {version: current.catalog.version % 1000000000 + 1, entries: sources.map(source => source.entry)};
   const initiators = await navigation.update(current.initiators, settings);
   const rules = rulesFor(settings, initiators, catalog);
-  await preflightRules(current.rules, rules);
+  await preflightRules(current.rules, rules, catalog);
   const oldIds = current.settings.enabled ? current.catalog.entries.flatMap(entry => entry.ids) : [];
   if (globalThis.NetwardenFirefox) NetwardenRequestMatcher.clear();
   // Keep the old catalog until the final IndexedDB commit. A cold worker can use
@@ -927,11 +1171,19 @@ async function restoreBackup(current, message, prepared) {
   try {
     await automaticBlocks.pauseNavigation(current.catalog.version);
     await warnings.revokeAll();
+    // Complete the private write while the old rules are still active.
+    // The journal remains authoritative until the catalog commits.
+    const publish = globalThis.NetwardenFirefox ? await localStore.stageRestore(settings) : undefined;
     await applyRules(current.rules, rules, oldIds,
-      settings.enabled ? scopedFeeds(sources.flatMap(source => source.rules), settings) : []);
+      settings.enabled ? scopedFeeds(sources.flatMap(source => source.rules), settings) : [], catalog);
+    // Verify the browser's core and atomic feed generation before committing.
+    await verifyNativeUpdate(rules, current.rules, true);
     await syncYouTubePlayer(settings);
-    await localStore.set({settings});
+    if (!uniformCosmetics(settings)) await syncPreview(false);
+    if (!globalThis.NetwardenFirefox) await localStore.set({settings});
     await store.replaceAll(sources, catalog.version);
+    if (publish) await publish();
+    await refreshPreview(settings);
   } catch (error) {
     state = undefined;
     NetwardenRequestMatcher.clear();
@@ -1013,8 +1265,146 @@ async function inspectScriptSources(site) {
   return {ok: true, sources};
 }
 
+// Only a rejected native policy can expose the read-only recovery screen.
+// Keep the original error category for ordinary callers and upgrade retries.
+class RejectedPolicy extends Error {}
+let refreshAfterRefusal = false;
+
+function rejectPolicy(error, settings, catalog) {
+  if (!globalThis.NetwardenFirefox || !settings.enabled || catalog.rollback) throw error;
+  refreshAfterRefusal = true;
+  throw new RejectedPolicy(error?.message || "unsupportedRule");
+}
+
+async function recoveryRevision(settings, version) {
+  const bytes = new TextEncoder().encode(JSON.stringify([settings, version]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// Isolate each rollback so a synchronous API error in one pool cannot
+// prevent another pool from recovering. Retry a failed check only once.
+async function restorePool(write, verify) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await write();
+      if (await verify()) return;
+    } catch { /* Leave state cold even if the second attempt fails. */ }
+  }
+  throw new Error("incompleteRules");
+}
+
+function restoreNativePool(rules, session) {
+  const change = {removeRuleIds: rules.map(rule => rule.id), addRules: rules};
+  // Check the core, not a second full copy of the large imported lists.
+  const core = rules.filter(rule => rule.id < NetwardenImportRules.firstId);
+  // A legacy pool may contain only imported entries. Sample one small
+  // rule in that case instead of normalizing a whole catalog.
+  const size = rule => rule.condition?.requestDomains?.length || 0;
+  const sample = core.length ? core : [rules.reduce((a, b) => size(a) <= size(b) ? a : b)];
+  const filter = {ruleIds: sample.map(rule => rule.id)};
+  return restorePool(
+    () => session ? dnr.updateSessionRules(change) : dnr.updateDynamicRules(change),
+    async () => {
+      const native = await (session ? dnr.getSessionRules(filter) : dnr.getDynamicRules(filter));
+      if (!core.length) return native.length === 1 && native[0].id === sample[0].id;
+      const delta = ruleDelta(native, core);
+      return !delta.removeRuleIds.length && !delta.addRules.length;
+    }
+  );
+}
+
+// This exceptional path runs only after a deliberate global stop. The saved
+// policy cannot be compiled, so rollback needs the actual native rules,
+// including any imported slots left without a catalog marker.
+async function disableRejectedPolicy(settings) {
+  await warnings.revokeAll();
+  const [dynamic, session, sets] = await Promise.all([
+    dnr.getDynamicRules(), dnr.getSessionRules(), dnr.getEnabledRulesets()
+  ]);
+  const managed = session.filter(rule => !downloadSlots.includes(rule.id));
+  const durableIds = dynamic.map(rule => rule.id);
+  const transientIds = managed.map(rule => rule.id);
+  const packaged = sets.includes(legacyAds);
+  const disabled = {...settings, enabled: false};
+  let removedStatic = false, removedSession = false, removedDynamic = false;
+  try {
+    await syncPreview(false);
+    await syncYouTubePlayer(disabled);
+    if (packaged) {
+      await dnr.updateEnabledRulesets({disableRulesetIds: [legacyAds]});
+      removedStatic = true;
+    }
+    if (transientIds.length) {
+      await dnr.updateSessionRules({removeRuleIds: transientIds});
+      removedSession = true;
+    }
+    if (durableIds.length) {
+      await dnr.updateDynamicRules({removeRuleIds: durableIds});
+      removedDynamic = true;
+    }
+    const [remaining, temporary, enabled] = await Promise.all([
+      dnr.getDynamicRules(), dnr.getSessionRules(), dnr.getEnabledRulesets()
+    ]);
+    if (remaining.length || temporary.some(rule => !downloadSlots.includes(rule.id)) || enabled.includes(legacyAds)) {
+      throw new Error("incompleteRules");
+    }
+    await localStore.set({settings: disabled});
+  } catch (error) {
+    // Restore each independent pool even if another restoration fails.
+    // A one-visit exception must never be recreated by recovery.
+    const restore = managed.filter(rule => !warnings.permitIds.includes(rule.id));
+    await Promise.allSettled([
+      removedDynamic && restoreNativePool(dynamic, false),
+      removedSession && restore.length && restoreNativePool(restore, true),
+      removedStatic && restorePool(() => dnr.updateEnabledRulesets({enableRulesetIds: [legacyAds]}),
+        async () => (await dnr.getEnabledRulesets()).includes(legacyAds)),
+      syncYouTubePlayer(settings), refreshPreview(settings)
+    ]);
+    throw error;
+  } finally {
+    state = staticAdsEnabled = undefined;
+    NetwardenRequestMatcher.clear();
+    automaticBlocks.resetRuleCache();
+  }
+  refreshAfterRefusal = false;
+  reports.clear();
+  await badges.configure(false, disabled.language).catch(() => {});
+  return {ok: true, settings: disabled};
+}
+
+async function recoveryControls(message, source) {
+  const [{settings: saved}, catalog] = await Promise.all([localStore.get("settings"), store.snapshot()]);
+  if (catalog.rollback || saved?.enabled !== true) throw new Error("unavailable");
+  const settings = policy.normalizeSettings(saved);
+  if (source.popup) {
+    return {ok: true, recovery: true, settings: {language: settings.language, theme: settings.theme}};
+  }
+  const revision = await recoveryRevision(settings, catalog.version);
+  if (message.type === "getSettings") return {ok: true, recovery: true, settings, revision};
+  if (revision !== message.revision) return {ok: false, error: "siteChanged"};
+  return disableRejectedPolicy(settings);
+}
+
 async function handle(message, source, prepared) {
-  const current = await load();
+  const stop = message.type === "disableRejectedPolicy";
+  if (stop && (!globalThis.NetwardenFirefox || !source.recoveryOptions || source.incognito ||
+      !Object.hasOwn(message, "type") || !Object.hasOwn(message, "revision") || Object.keys(message).length !== 2 ||
+      typeof message.revision !== "string" || !/^[a-f0-9]{64}$/.test(message.revision))) {
+    return {ok: false, error: "notAllowed"};
+  }
+  let current;
+  try {
+    current = await load();
+  } catch (error) {
+    const read = message.type === "getSettings" && Object.hasOwn(message, "type") && Object.keys(message).length === 1;
+    if (error instanceof RejectedPolicy && !source.incognito && (stop || (read && (source.recoveryOptions || source.popup)))) {
+      return recoveryControls(message, source);
+    }
+    throw error;
+  }
+  // Another tab or a transient recovery already resolved the refusal.
+  if (stop) return {ok: false, error: "siteChanged"};
   if (source.warning) return warnings.page(message, source, current, serialized);
   switch (message.type) {
     case "openLinkWarning": return {ok: false, error: "notAllowed"};
@@ -1087,11 +1477,9 @@ async function handle(message, source, prepared) {
           func: notifyFormRoots, args: [effective.enabled && effective.blockUnsafePasswords],
           injectImmediately: true}).catch(() => {});
       }
-      // Chromium reconciles its badge alongside registration. On Firefox the
-      // toolbar has its own queue entry immediately after this settings read.
-      const restore = !globalThis.NetwardenFirefox && source.topLevelWebDocument && current.settings.enabled ?
-        badges.restore(source.tabId).catch(() => {}) : undefined;
-      await Promise.all([update(current, null, source), restore]);
+      // Commit the document policy before replying. Toolbar painting follows
+      // in its own queue entry and does not delay this document's response.
+      await update(current, null, source);
       return message.includeSettings === false ? {ok: true} : {ok: true, settings: effective,
         ...(source.extensionPage && await offerDefaults(current, source) && {offerDefaultLists: true})};
     }
@@ -1171,10 +1559,13 @@ serialized(async () => {
     const obsolete = await dnr.getSessionRules({ruleIds: downloadSlots});
     if (obsolete.length) await dnr.updateSessionRules({removeRuleIds: obsolete.map(rule => rule.id)});
   };
-  for (const clear of [warnings.clearOrphans, clearDownloads]) {
+  // The two ID ranges are disjoint. Both must finish before the
+  // serialized queue can grant a permit or start a download.
+  await Promise.all([warnings.clearOrphans, clearDownloads].map(async clear => {
     try { await clear(); } catch { await clear().catch(() => {}); }
-  }
+  }));
 }).catch(() => {});
+const startupQueue = queue;
 // This listener runs after a terminal error. Chromium handles the network decision
 // in DNR without waiting for JavaScript, including when the worker is asleep.
 // These short-lived counters contain no destinations. Identity ties queued
@@ -1352,9 +1743,9 @@ chrome.tabs.onUpdated.addListener((id, change) => {
     reports.delete(id);
   }
   warnings.changed(id, change, serialized);
-  // Firefox restores the badge after document registration. Keep completion
-  // as a fallback for tabs without a content script, including browser pages.
-  if (change.status === "complete" || (!globalThis.NetwardenFirefox && change.status === "loading")) serialized(async () => {
+  // Registration restores the badge even if a subresource never completes.
+  // Keep completion as a fallback for tabs without a content script.
+  if (change.status === "complete") serialized(async () => {
     if (!state) {
       if (!await badges.get(id)) return;
       await load();
@@ -1510,9 +1901,12 @@ async function changePopupSite(message) {
       const next = policy.normalizeSettings({...settings, ...patch});
       try {
         await syncYouTubePlayer(next);
+        if (!uniformCosmetics(next)) await syncPreview(false);
         await localStore.set({settings: next});
+        await refreshPreview(next);
       } catch (error) {
         await syncYouTubePlayer(settings);
+        await refreshPreview(settings);
         throw error;
       }
       current.settings = next;
@@ -1587,7 +1981,7 @@ async function dispatchMessage(message, source) {
     return restore;
   }
   const response = serialized(() => handle(message, source, prepared));
-  if (globalThis.NetwardenFirefox && message.type === "getSettings" && source.topLevelWebDocument) {
+  if (message.type === "getSettings" && source.topLevelWebDocument) {
     // Reserve both operations in the same turn. The document can apply its
     // policy before slow toolbar calls finish, but a close or pause still
     // runs after the badge update and cannot be undone by a late write.
@@ -1843,8 +2237,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       void reloadPopupDocument(message.target, originalDocument, message.enabled).catch(() => {});
     }
     if (result.ok && ["importList", "removeList", "restoreBackup"].includes(message.type)) {
-      // Invalidate destination previews in other open settings tabs as well.
-      void localStore.set({listRefreshRevision: crypto.randomUUID()}).catch(() => {});
+      // Firefox restores already invalidate settings and lists in one message.
+      if (!globalThis.NetwardenFirefox || message.type !== "restoreBackup") {
+        void localStore.set({listRefreshRevision: crypto.randomUUID()}).catch(() => {});
+      }
       void feedRefresh.schedule(state?.catalog.entries).catch(() => {});
     }
     reply(result);
@@ -1856,65 +2252,158 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 
-function reconcile() {
-  void badges.initializeToolbar().catch(() => {});
+function reconcile({upgrade = false, onNativeReady} = {}) {
+  // On replacement, start the core reads before toolbar IPC. The
+  // resume path also runs after a failed install, exactly once.
+  const toolbar = () => void badges.initializeToolbar().catch(() => {});
+  if (!onNativeReady) toolbar();
+  // Only an upgrade at the head of the queue may overlap startup cleanup.
+  // Read disjoint IDs after storage isolation. Keep all writes serialized.
+  const pending = upgrade && queue === startupQueue ?
+    (globalThis.NetwardenPrivateStorage ? readStartupPolicy() : Promise.resolve(trustedStorage).then(readStartupPolicy)) :
+    undefined;
+  pending?.catch(() => {}); // The serialized operation below handles the error.
+  let nativeReady = false;
+  const resume = () => {
+    nativeReady = true;
+    const restore = onNativeReady;
+    onNativeReady = undefined;
+    if (restore) {
+      toolbar();
+      restore();
+    }
+  };
+  const recovery = upgrade ? {manualPending: true, resume} : undefined;
   serialized(async () => {
     state = undefined;
-    await load();
+    try {
+      await loadPolicy(recovery, pending);
+    } catch (error) {
+      // Retry an interrupted native upgrade once, using a fresh snapshot.
+      // Never replay stale settings or repeat a completed native commit.
+      if (!upgrade || nativeReady || error?.message === "unsupportedRule" || error?.message === "ruleLimit") throw error;
+      state = undefined;
+      // Gecko retries the complete batch, including the manual block.
+      if (globalThis.NetwardenFirefox) recovery.manualPending = false;
+      await loadPolicy(recovery);
+    } finally {
+      // Even a failed native restore must not strand open documents.
+      resume();
+    }
     if (!await chrome.alarms.get(cacheAlarm)) {
       await chrome.alarms.create(cacheAlarm, { periodInMinutes: 60 });
     }
   }).then(() => feedRefresh.run()).catch(() => { /* The next alarm retries reconciliation. */ });
 }
 
-async function restoreOpenDocuments() {
+async function restoreOpenDocuments(updating) {
   const [guard] = chrome.runtime.getManifest().content_scripts;
-  const tabs = await chrome.tabs.query({ url: guard.matches, discarded: false });
+  const files = updating ? ["update-context.js", ...guard.js] : guard.js;
+  // Only retry discovery. Once injection starts, never replay a tab snapshot.
+  const discover = () => chrome.tabs.query({url: guard.matches, discarded: false});
+  let tabs;
+  try { tabs = await discover(); }
+  catch (error) {
+    if (!updating || globalThis.NetwardenFirefox) throw error;
+    tabs = await discover();
+  }
   // Frozen documents may resume later. Start each tab independently so a closed,
   // restricted or suspended tab cannot delay the guard in another document.
-  await Promise.allSettled(tabs.filter(tab => Number.isInteger(tab.id) && tab.id >= 0).map(tab =>
+  await Promise.allSettled(tabs.filter(tab => Number.isInteger(tab.id) && tab.id >= 0).map(async tab =>
     chrome.scripting.executeScript({
       target: { tabId: tab.id, allFrames: guard.all_frames },
-      files: guard.js,
+      files,
       world: "ISOLATED",
       injectImmediately: true
     })
   ));
 }
 
+// A signed reload can invalidate existing isolated worlds without firing
+// onInstalled. Unpacked reloads can report both events in the same worker.
+let replacementStarted = false;
+let installEventSeen = false;
+function restoreReplacement() {
+  if (replacementStarted) return;
+  replacementStarted = true;
+  reconcile({upgrade: true, onNativeReady: () => {
+    void restoreOpenDocuments(true).catch(() => { /* The browser may already be shutting down. */ });
+  }});
+}
+
 chrome.runtime.onInstalled.addListener(({ reason }) => {
+  installEventSeen = true;
+  if (reason === "update") return restoreReplacement();
   if (reason === "install") freshInstallPending = true;
   reconcile();
-  if (reason === "install" || reason === "update") {
-    void restoreOpenDocuments().catch(() => { /* The browser may already be shutting down. */ });
-  }
+  if (reason === "install") void restoreOpenDocuments(false).catch(() => {});
 });
+
+if (!globalThis.NetwardenFirefox) {
+  if (chrome.runtime.onExtensionLoaded) {
+    chrome.runtime.onExtensionLoaded.addListener(({reason}) => {
+      if (reason === "update" || reason === "reload" || reason === "enable") restoreReplacement();
+    });
+  } else {
+    // Older Chromium can activate a replacement worker without onInstalled.
+    // Activation is distinct from an ordinary wake of an existing worker.
+    globalThis.addEventListener?.("activate", () => {
+      if (installEventSeen || replacementStarted) return;
+      // A late installation wins over either read. Retry only a failed
+      // presence check, never the storage isolation step or an empty result.
+      void trustedStorage.then(async () => {
+        const pending = () => !installEventSeen && !replacementStarted;
+        if (!pending()) return;
+        let bytes;
+        try { bytes = await localStore.getBytesInUse("settings"); }
+        catch {
+          if (!pending()) return;
+          bytes = await localStore.getBytesInUse("settings");
+        }
+        if (bytes > 0 && pending()) restoreReplacement();
+      }).catch(() => {});
+    });
+  }
+}
 // Some Chromium versions discard alarms on restart. A cold worker can restore
 // the timer from its catalog without downloading anything on a page event.
-void chrome.alarms.get(NetwardenFeedRefresh.alarmName).then(async alarm => {
-  if (!alarm && (await store.snapshot()).entries.length) await feedRefresh.schedule();
+void chrome.alarms.get(NetwardenFeedRefresh.alarmName).then(alarm => {
+  if (alarm) return;
+  // Schedule from one ordered metadata snapshot. Calling schedule without
+  // entries would load the policy again, even after a failed upgrade retry.
+  return serialized(async () => {
+    const {entries} = await store.snapshot();
+    if (!entries.length) return;
+    // Project the same due dates as a normal load. Only loadPolicy commits
+    // migrations, and the alarm reads the committed catalog before fetching.
+    NetwardenFeedRefresh.migrateCatalog(entries);
+    await feedRefresh.schedule(entries);
+  });
 }).catch(() => {});
 chrome.runtime.onStartup.addListener(() => {
   // A transfer can be abandoned when the browser closes with the options page open.
   void store.clearTransfer().catch(() => {});
   reconcile();
 });
-storageChanges.addListener((changes, area) => {
-  if (area !== "local" || !changes.settings) return;
-  const settings = policy.normalizeSettings(changes.settings.newValue);
+function notifyDocuments(settings) {
   latestSettingsNotification = settings;
   void chrome.tabs.query({discarded: false}).then(tabs => {
     if (latestSettingsNotification !== settings) return;
     // A tab can navigate between query and delivery. Resolve overrides using
     // the receiving document's sender, never a URL from a stale tab snapshot.
     const notification = {type: "refreshDocumentSettings"};
-    if (!settings.enabled || (!settings.pausedSites.length && !settings.siteLevels?.length)) {
+    if (settings && (!settings.enabled || (!settings.pausedSites.length && !settings.siteLevels?.length))) {
       notification.settings = documentSettings(settings);
     }
     for (const tab of tabs) {
       if (Number.isInteger(tab.id)) chrome.tabs.sendMessage(tab.id, notification).catch(() => {});
     }
   }).catch(() => {});
+}
+
+storageChanges.addListener((changes, area) => {
+  if (area !== "local" || !changes.settings) return;
+  notifyDocuments(policy.normalizeSettings(changes.settings.newValue));
   // Includes preferences changed in another extension context, such as split incognito.
   serialized(async () => {
     const { settings } = await localStore.get("settings");

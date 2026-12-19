@@ -7,6 +7,10 @@ globalThis.NetwardenLanguageNames = {
 
 globalThis.NetwardenInterfaceMessages = {
   en: {
+    ruleRecoveryTitle: "Protection unverified",
+    ruleRecoveryHelp: "Firefox could not apply all filters. Your saved settings are read-only. You can retry or turn off protection everywhere without losing your lists.",
+    ruleRecoveryPopup: "Firefox could not apply all filters. Open settings to retry.",
+    retryRules: "Retry",
     levelTitle: "Site protection",
     pause: "Pause",
     essential: "Essential",
@@ -61,6 +65,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Preparing settings…",
     backupExported: "Backup ready to download.",
     backupRestored: "Your settings and filter lists have been restored.",
+    restoreUnconfirmed: "NETwarden could not confirm the restore. Check your settings and filter lists before trying again.",
     invalidBackup: "Choose a complete NETwarden settings backup.",
     backupTooLarge: "This backup exceeds the supported size.",
     autoBlocksTitle: "Automatic blocklist",
@@ -244,6 +249,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Check your domain rules and try again."
   },
   fr: {
+    ruleRecoveryTitle: "Protection non vérifiée",
+    ruleRecoveryHelp: "Firefox n’a pas pu appliquer tous les filtres. Vos réglages enregistrés sont en lecture seule. Vous pouvez réessayer ou désactiver la protection partout sans perdre vos listes.",
+    ruleRecoveryPopup: "Firefox n’a pas pu appliquer tous les filtres. Ouvrez les réglages pour réessayer.",
+    retryRules: "Réessayer",
     levelTitle: "Protection du site",
     pause: "Pause",
     essential: "Essentiel",
@@ -298,6 +307,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Préparation des réglages…",
     backupExported: "La sauvegarde est prête au téléchargement.",
     backupRestored: "Les réglages et les listes de filtrage ont été restaurés.",
+    restoreUnconfirmed: "NETwarden n’a pas pu confirmer la restauration. Vérifiez vos réglages et vos listes de filtrage avant de réessayer.",
     invalidBackup: "Choisissez une sauvegarde complète des réglages de NETwarden.",
     backupTooLarge: "Cette sauvegarde dépasse la taille prise en charge.",
     autoBlocksTitle: "Liste de blocage automatique",
@@ -481,6 +491,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Vérifiez vos règles par domaine et réessayez."
   },
   it: {
+    ruleRecoveryTitle: "Protezione non verificata",
+    ruleRecoveryHelp: "Firefox non ha potuto applicare tutti i filtri. Le impostazioni salvate sono in sola lettura. Puoi riprovare o disattivare la protezione ovunque senza perdere gli elenchi.",
+    ruleRecoveryPopup: "Firefox non ha potuto applicare tutti i filtri. Apri le impostazioni per riprovare.",
+    retryRules: "Riprova",
     levelTitle: "Protezione del sito",
     pause: "Pausa",
     essential: "Essenziale",
@@ -535,6 +549,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Preparazione delle impostazioni…",
     backupExported: "Il backup è pronto per il download.",
     backupRestored: "Le impostazioni e gli elenchi di filtri sono stati ripristinati.",
+    restoreUnconfirmed: "NETwarden non ha potuto confermare il ripristino. Controlla le impostazioni e gli elenchi di filtri prima di riprovare.",
     invalidBackup: "Scegli un backup completo delle impostazioni di NETwarden.",
     backupTooLarge: "Questo backup supera le dimensioni supportate.",
     autoBlocksTitle: "Lista di blocco automatica",
@@ -718,6 +733,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Controlla le regole per dominio e riprova."
   },
   es: {
+    ruleRecoveryTitle: "Protección sin verificar",
+    ruleRecoveryHelp: "Firefox no ha podido aplicar todos los filtros. Los ajustes guardados son de solo lectura. Puedes volver a intentarlo o desactivar la protección en todos los sitios sin perder tus listas.",
+    ruleRecoveryPopup: "Firefox no ha podido aplicar todos los filtros. Abre los ajustes para volver a intentarlo.",
+    retryRules: "Volver a intentarlo",
     levelTitle: "Protección del sitio",
     pause: "Pausa",
     essential: "Esencial",
@@ -772,6 +791,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Preparando los ajustes…",
     backupExported: "La copia está lista para descargar.",
     backupRestored: "Se han restaurado los ajustes y las listas de filtros.",
+    restoreUnconfirmed: "NETwarden no ha podido confirmar la restauración. Revisa los ajustes y las listas de filtros antes de volver a intentarlo.",
     invalidBackup: "Elige una copia completa de los ajustes de NETwarden.",
     backupTooLarge: "Esta copia supera el tamaño admitido.",
     autoBlocksTitle: "Lista de bloqueo automática",
@@ -955,6 +975,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Revisa las reglas por dominio y vuelve a intentarlo."
   },
   pl: {
+    ruleRecoveryTitle: "Nie zweryfikowano ochrony",
+    ruleRecoveryHelp: "Firefox nie mógł zastosować wszystkich filtrów. Zapisane ustawienia są dostępne tylko do odczytu. Możesz spróbować ponownie lub wyłączyć ochronę wszędzie bez utraty list.",
+    ruleRecoveryPopup: "Firefox nie mógł zastosować wszystkich filtrów. Otwórz ustawienia, aby spróbować ponownie.",
+    retryRules: "Spróbuj ponownie",
     levelTitle: "Ochrona witryny",
     pause: "Wstrzymaj",
     essential: "Podstawowa",
@@ -1009,6 +1033,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Przygotowywanie ustawień…",
     backupExported: "Kopia zapasowa jest gotowa do pobrania.",
     backupRestored: "Przywrócono ustawienia i listy filtrów.",
+    restoreUnconfirmed: "NETwarden nie mógł potwierdzić przywrócenia danych. Przed ponowną próbą sprawdź ustawienia i listy filtrów.",
     invalidBackup: "Wybierz pełną kopię zapasową ustawień NETwarden.",
     backupTooLarge: "Ta kopia zapasowa przekracza dozwolony rozmiar.",
     autoBlocksTitle: "Lista automatycznych blokad",
@@ -1192,6 +1217,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Sprawdź reguły dla domen i spróbuj ponownie."
   },
   de: {
+    ruleRecoveryTitle: "Schutz nicht bestätigt",
+    ruleRecoveryHelp: "Firefox konnte nicht alle Filter anwenden. Deine gespeicherten Einstellungen sind schreibgeschützt. Versuche es erneut oder deaktiviere den Schutz überall. Deine Listen bleiben erhalten.",
+    ruleRecoveryPopup: "Firefox konnte nicht alle Filter anwenden. Öffne die Einstellungen und versuche es erneut.",
+    retryRules: "Erneut versuchen",
     levelTitle: "Schutz für diese Website",
     pause: "Pause",
     essential: "Basis",
@@ -1246,6 +1275,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Einstellungen werden vorbereitet…",
     backupExported: "Die Sicherung steht zum Download bereit.",
     backupRestored: "Ihre Einstellungen und Filterlisten wurden wiederhergestellt.",
+    restoreUnconfirmed: "NETwarden konnte die Wiederherstellung nicht bestätigen. Prüfen Sie Ihre Einstellungen und Filterlisten, bevor Sie es erneut versuchen.",
     invalidBackup: "Wählen Sie eine vollständige Sicherung der NETwarden-Einstellungen aus.",
     backupTooLarge: "Diese Sicherung überschreitet die zulässige Größe.",
     autoBlocksTitle: "Automatische Sperrliste",
@@ -1429,6 +1459,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Prüfen Sie Ihre Domainregeln und versuchen Sie es erneut."
   },
   nl: {
+    ruleRecoveryTitle: "Bescherming niet geverifieerd",
+    ruleRecoveryHelp: "Firefox kon niet alle filters toepassen. Je kunt je opgeslagen instellingen alleen bekijken. Probeer het opnieuw of schakel de bescherming overal uit. Je lijsten blijven bewaard.",
+    ruleRecoveryPopup: "Firefox kon niet alle filters toepassen. Open de instellingen en probeer het opnieuw.",
+    retryRules: "Opnieuw proberen",
     levelTitle: "Sitebeveiliging",
     pause: "Pauzeren",
     essential: "Basis",
@@ -1483,6 +1517,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "Instellingen voorbereiden…",
     backupExported: "De back-up staat klaar om te downloaden.",
     backupRestored: "Je instellingen en filterlijsten zijn hersteld.",
+    restoreUnconfirmed: "NETwarden kon het herstel niet bevestigen. Controleer je instellingen en filterlijsten voordat je het opnieuw probeert.",
     invalidBackup: "Kies een volledige back-up van je NETwarden-instellingen.",
     backupTooLarge: "Deze back-up is te groot.",
     autoBlocksTitle: "Automatische blokkeerlijst",
@@ -1666,6 +1701,10 @@ globalThis.NetwardenInterfaceMessages = {
     invalidSettings: "Controleer je domeinregels en probeer het opnieuw."
   },
   pt: {
+    ruleRecoveryTitle: "Proteção não verificada",
+    ruleRecoveryHelp: "O Firefox não conseguiu aplicar todos os filtros. As configurações salvas estão em modo de somente leitura. Você pode tentar novamente ou desativar a proteção em todos os sites sem perder suas listas.",
+    ruleRecoveryPopup: "O Firefox não conseguiu aplicar todos os filtros. Abra as configurações para tentar novamente.",
+    retryRules: "Tentar novamente",
     levelTitle: "Proteção do site",
     pause: "Pausa",
     essential: "Essencial",
@@ -1720,6 +1759,7 @@ globalThis.NetwardenInterfaceMessages = {
     backupWorking: "A preparar as definições…",
     backupExported: "A cópia de segurança está pronta a descarregar.",
     backupRestored: "As suas definições e listas de filtros foram restauradas.",
+    restoreUnconfirmed: "O NETwarden não conseguiu confirmar o restauro. Verifique as suas definições e listas de filtros antes de tentar novamente.",
     invalidBackup: "Escolha uma cópia de segurança completa das definições do NETwarden.",
     backupTooLarge: "Esta cópia de segurança excede o tamanho permitido.",
     autoBlocksTitle: "Lista de bloqueio automática",

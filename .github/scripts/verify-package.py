@@ -11,7 +11,7 @@ from tempfile import TemporaryFile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from package import ROOT, archives, firefox_archive, git, inventory, source_bytes, write_archive
+from package import ROOT, archives, chromium_archive, firefox_archive, git, inventory, source_bytes, write_archive
 
 
 def verify_version(version, supported, expected_tag=None):
@@ -146,7 +146,7 @@ def main():
         verify_archive(ROOT / "dist" / f"netwarden-{version}-firefox.zip", firefox, entries)
         print(f"Verified the security policy and {len(firefox)} Firefox extension files.")
         return
-    verify_archive(ROOT / "dist" / f"netwarden-{version}.zip", extension, entries)
+    verify_archive(ROOT / "dist" / f"netwarden-{version}.zip", chromium_archive(extension, entries), entries)
     verify_archive(ROOT / "dist" / "netwarden-watchcat-kit.zip", artwork, entries)
     print(f"Verified the security policy, {len(extension)} extension files and {len(artwork)} artwork files.")
 

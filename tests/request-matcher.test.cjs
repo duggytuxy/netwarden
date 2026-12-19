@@ -646,3 +646,11 @@ test("unrecognized imported rule conditions never authorize count or cache expan
   assert.equal(await match("https://feed.test/"), null);
   assert.equal(await match("https://url.test/Exact?x=Yes"), null);
 });
+
+test("a session pause for one top-level host does not suppress block evidence elsewhere", async () => {
+  const {state, match, matcher} = setup({pausedSites: ["paused.example"]});
+  state.rules.push({id: 9, priority: 5, action: {type: "allow"},
+    condition: {topDomains: ["paused.example"], excludedTabIds: [-1], resourceTypes: ["image"]}});
+  assert.equal(await match("https://ads.doubleclick.net/banner"), 50);
+  assert.deepEqual(Array.from(matcher.directNavigation(new URL("https://deny.safe.example/"), state.rules)).slice(0, 1), [3]);
+});

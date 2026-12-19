@@ -56,6 +56,15 @@
       <p id="save-status" hidden class="save-status" role="status" aria-live="polite"></p>
     </div>
     <p id="load-status" role="status" data-i18n="loading">Loading…</p>
+    <section class="panel" id="rule-recovery" hidden aria-labelledby="recovery-title">
+      <h2 id="recovery-title" data-i18n="ruleRecoveryTitle">Protection unverified</h2>
+      <p class="section-help" data-i18n="ruleRecoveryHelp">Firefox could not apply all filters. Your saved settings are read-only. You can retry or turn off protection everywhere without losing your lists.</p>
+      <div class="backup-actions">
+        <button id="retry-rules" class="button" type="button" data-i18n="retryRules">Retry</button>
+        <button id="disable-rules" class="secondary-button" type="button" data-i18n="globalDisable">Turn off everywhere</button>
+      </div>
+      <p class="section-help" id="recovery-feedback" role="status"></p>
+    </section>
     <form id="settings-form" hidden>
       <fieldset id="editor" class="editor">
         <legend class="sr-only" data-i18n="settingsTitle">Firewall settings</legend>

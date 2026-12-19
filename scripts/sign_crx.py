@@ -15,7 +15,7 @@ from zipfile import ZipFile
 import sys
 
 sys.dont_write_bytecode = True
-from package import archives, git, inventory, source_bytes
+from package import archives, chromium_worker, git, inventory, source_bytes
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +88,11 @@ def stage_inputs(root_fd, staged, working_tree):
             stage_file(relative.name, descriptor, target)
         if committed is not None and target.read_bytes() != source_bytes(path, committed[path]):
             raise SystemExit(f"The staged signing input differs from HEAD: {path}")
+    # Match the ZIP using only the verified regular files already copied to
+    # the private signing directory. Never reopen paths in the checkout.
+    worker = chromium_worker(files, lambda name: (staged / name).read_bytes())
+    if worker is not None:
+        (staged / "background.js").write_bytes(worker)
 
 
 def pack_and_verify(workspace, staged):

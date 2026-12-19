@@ -9,6 +9,7 @@
   const enable = document.getElementById("enable");
   const disable = document.getElementById("disable");
   const globalToggle = document.getElementById("global-toggle");
+  const openRecovery = document.getElementById("open-recovery");
   const offer = document.getElementById("default-lists-offer");
   const useDefaults = document.getElementById("use-default-lists");
   const actions = document.getElementById("primary-actions");
@@ -33,6 +34,8 @@
     ui.setTheme(settings.theme);
     ui.localize(language);
     const translate = (key) => NetwardenI18n.t(language, key);
+    controls.dataset.recovery = "false";
+    openRecovery.hidden = true;
     current = settings;
     offer.hidden = offerDefaultLists !== true || !regular || settings.enabled || !!chrome.extension?.inIncognitoContext;
     useDefaults.disabled = offer.hidden;
@@ -191,7 +194,24 @@
   async function refresh() {
     const stamp = ++version;
     try {
-      const [response, {target: tab, regular}] = await Promise.all([ui.send({type: "getSettings"}), selectedTab()]);
+      const [response, selected] = await Promise.all([ui.send({type: "getSettings"}), selectedTab().catch(() => null)]);
+      if (stamp !== version) return;
+      if (response.recovery) {
+        language = response.settings.language;
+        ui.setTheme(response.settings.theme);
+        ui.localize(language);
+        current = target = reviewToken = undefined;
+        report.hidden = offer.hidden = true;
+        controls.hidden = openRecovery.hidden = false;
+        controls.dataset.recovery = "true";
+        card.dataset.enabled = card.dataset.blocked = "false";
+        scope.textContent = scope.title = feedback.textContent = "";
+        heading.textContent = NetwardenI18n.t(language, "ruleRecoveryTitle");
+        description.textContent = NetwardenI18n.t(language, "ruleRecoveryPopup");
+        return;
+      }
+      if (!selected) throw new Error("siteChanged");
+      const {target: tab, regular} = selected;
       const pending = !globalThis.NetwardenFirefox && tab && regular && response.settings.enabled ?
         await chrome.runtime.sendMessage({type: "getPendingWarning", tabId: tab.tabId, windowId: tab.windowId}) : null;
       if (stamp !== version) return;
@@ -200,8 +220,11 @@
       display(response, regular);
     } catch (error) {
       if (stamp !== version) return;
-      current = undefined;
-      offer.hidden = true;
+      current = target = undefined;
+      card.dataset.enabled = card.dataset.blocked = "false";
+      scope.textContent = scope.title = document.getElementById("active-mode").textContent = "";
+      report.hidden = offer.hidden = true;
+      controls.hidden = false;
       reviewToken = undefined;
       review.hidden = true;
       globalToggle.disabled = true;
@@ -255,7 +278,7 @@
     report.hidden = true;
     diagnose.focus();
   });
-  document.getElementById("open-settings").addEventListener("click", async () => {
+  async function openSettings() {
     try {
       await chrome.runtime.openOptionsPage();
       // Firefox for Android can leave its panel covering the new settings tab.
@@ -263,7 +286,9 @@
     } catch (error) {
       showError(error);
     }
-  });
+  }
+  openRecovery.addEventListener("click", openSettings);
+  document.getElementById("open-settings").addEventListener("click", openSettings);
   (globalThis.NetwardenStorageChanges || chrome.storage.onChanged).addListener((changes, area) => {
     if (area === "local" && (changes.settings || (!offer.hidden && changes.listRefreshRevision)) && !busy) void refresh();
     // The popup can be open before the browser finishes committing its error page.

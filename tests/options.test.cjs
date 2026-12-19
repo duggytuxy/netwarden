@@ -10,7 +10,7 @@ const read = file => fs.readFileSync(path.join(__dirname, "..", "extension", fil
 const domains = size => Array.from({length: size}, (_, i) => "source" + i + ".example");
 const submit = {preventDefault() {}};
 
-async function options({tab = {incognito: false}, privateContext = false, inspect, beforeWrite} = {}) {
+async function options({tab = {incognito: false}, privateContext = false, inspect, beforeWrite, readSettings, stop} = {}) {
   const elements = {mode: {name: "mode"}};
   for (const [, id, rest] of read("options.html").matchAll(/ id="([^"]+)"([^>]*)>/g)) {
     elements[id] = {
@@ -38,8 +38,9 @@ async function options({tab = {incognito: false}, privateContext = false, inspec
       runtime: {
         getManifest: () => ({version: "1"}),
         async sendMessage(message) {
-          if (message.type === "getSettings") return {ok: true, settings};
+          if (message.type === "getSettings") return readSettings ? readSettings(settings) : {ok: true, settings};
           calls.push(structuredClone(message));
+          if (message.type === "disableRejectedPolicy") return stop(settings);
           if (message.type === "inspectScriptSources") return inspect(message);
           const error = await beforeWrite?.(message);
           if (error) return {ok: false, error};
@@ -75,6 +76,111 @@ async function options({tab = {incognito: false}, privateContext = false, inspec
     inspect: () => elements["inspect-form"].listeners.submit(submit)
   };
 }
+
+test("Firefox opens the saved settings read-only, preserves the language and permits only explicit recovery", async () => {
+  const revision = "a".repeat(64);
+  let broken = true;
+  const {elements, calls, backup, input, change} = await options({
+    readSettings: settings => broken ? {ok: true, settings: {...settings, enabled: true, language: "fr",
+      theme: "dark", blocklist: ["manual.test"]}, recovery: true, revision} : {ok: true, settings},
+    stop: settings => {
+      broken = false;
+      return {ok: true, settings: {...settings, enabled: false, language: "fr", blocklist: ["manual.test"]}};
+    }
+  });
+  assert.equal(elements["rule-recovery"].hidden, false);
+  assert.equal(elements.editor.disabled, true);
+  assert.equal(elements["state-chip"].hidden, true);
+  assert.equal(elements["save-status"].hidden, true);
+  assert.equal(elements.blocklist.value, "manual.test");
+  assert.equal(elements.language.value, "fr");
+  assert.equal(backup.restored, undefined);
+  input("blockResources", false);
+  await change("blockResources");
+  await elements["retry-rules"].listeners.click();
+  assert.equal(elements.editor.disabled, true);
+  assert.ok(elements["recovery-feedback"].textContent);
+  assert.deepEqual(calls, []);
+  await elements["disable-rules"].listeners.click();
+  assert.deepEqual(calls, [{type: "disableRejectedPolicy", revision}]);
+  assert.equal(elements.editor.disabled, false);
+  assert.equal(elements["rule-recovery"].hidden, true);
+  assert.equal(elements["state-chip"].dataset.enabled, "false");
+  assert.equal(elements.blocklist.value, "manual.test");
+  assert.equal(typeof backup.restored, "function");
+});
+
+test("a settings notification during Firefox recovery wins over a late success without repeating the stop", async () => {
+  for (const stop of [false, true]) {
+    const wait = Promise.withResolvers();
+    let reads = 0;
+    const {elements, calls, refresh} = await options({
+      readSettings(settings) {
+        reads++;
+        if (reads === 1) return {ok: true, settings: {...settings, enabled: true}, recovery: true, revision: "b".repeat(64)};
+        if (!stop && reads === 2) return wait.promise;
+        return {ok: true, settings};
+      },
+      stop: () => wait.promise
+    });
+    const button = elements[stop ? "disable-rules" : "retry-rules"];
+    const pending = button.listeners.click();
+    assert.ok(button.disabled);
+    refresh({enabled: false, blocklist: ["latest.test"]});
+    await button.listeners.click();
+    wait.resolve({ok: true, settings: {enabled: true}});
+    await pending;
+    assert.equal(reads, stop ? 2 : 3);
+    assert.equal(elements["state-chip"].dataset.enabled, "false");
+    assert.equal(elements.blocklist.value, "latest.test");
+    assert.equal(calls.length, Number(stop));
+  }
+});
+
+test("an external shutdown wins over a stale settings read after an ordinary refused edit", async () => {
+  const started = Promise.withResolvers();
+  const wait = Promise.withResolvers();
+  let reads = 0;
+  const {elements, input, change, refresh, calls} = await options({
+    readSettings(settings) {
+      if (++reads !== 2) return {ok: true, settings};
+      started.resolve();
+      return wait.promise;
+    },
+    beforeWrite: () => "unsupportedRule"
+  });
+  refresh({enabled: true});
+  input("blockResources", false);
+  const edit = change("blockResources");
+  await started.promise;
+  refresh({enabled: false, blocklist: ["new.test"]});
+  wait.resolve({ok: true, settings: {enabled: true}});
+  await edit;
+  assert.equal(reads, 3);
+  assert.equal(calls.length, 1);
+  assert.equal(elements["state-chip"].dataset.enabled, "false");
+  assert.equal(elements.blocklist.value, "new.test");
+});
+
+test("a failed write can enter recovery without erasing a draft or replaying it on retry", async () => {
+  let broken = false;
+  const {elements, calls, input, change, refresh} = await options({
+    readSettings: settings => broken ? {ok: true, settings, recovery: true, revision: "c".repeat(64)} : {ok: true, settings},
+    beforeWrite() { broken = true; return "unsupportedRule"; }
+  });
+  refresh({enabled: true});
+  input("blocklist", "typing.test");
+  input("blockResources", false);
+  await change("blockResources");
+  assert.ok(elements.editor.disabled && elements["state-chip"].hidden && elements["save-status"].hidden);
+  assert.equal(elements.blocklist.value, "typing.test");
+  broken = false;
+  await elements["retry-rules"].listeners.click();
+  assert.equal(elements.editor.disabled, false);
+  assert.equal(elements.blocklist.value, "typing.test");
+  assert.equal(elements["state-chip"].dataset.enabled, "true");
+  assert.equal(calls.length, 1);
+});
 
 test("the three opt-ins persist separately and list edits survive unrelated updates", async () => {
   const {elements, input, change, calls, refresh} = await options();

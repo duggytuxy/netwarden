@@ -2,11 +2,17 @@
 
 ## Supported versions
 
-NETwarden [0.2.6](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.6) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+NETwarden [0.2.7](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.7) is the supported release for Chrome, Chromium, desktop Firefox and Firefox for Android. Security fixes are maintained in the current development tree. [Latest published release](https://github.com/duggytuxy/netwarden/releases/latest)
+
+This release changes how protection resumes on open pages. It adds no permissions or remote code. A tab with a paused site must keep its pause without overriding manual blocks. Brief gaps can occur while the browser replaces the extension. See the [update risk assessment](docs/threat-model.md#scope-of-the-027-update).
+
+Firefox keeps eligible ad rules in its persistent dynamic pool. If a catalog needs the reserved capacity, the packaged fallback is enabled before redundant copies are removed. A browser-controlled replacement can interrupt protection, particularly during an upgrade from a version that used packaged rules. The default on an inactive profile stays off.
+
+A backup restore checks the browser’s core rules and list generation before confirming success. If a restore stops before the new catalog commits, NETwarden attempts to recover the previous configuration. Provisional rules can remain active during recovery. Check the current configuration before retrying.
 
 When a cached page returns without a settings response, NETwarden retries once within the browser. A newer settings change takes priority. The TV guide layout changes use packaged filters. Browser permissions and subscription sources are unchanged.
 
-The [0.2.6 threat model](docs/threat-model.md) describes the extension's trust boundaries, defensive controls, residual risks and validation steps. Only the packaged filters can change page layout. Temporary backup transfers expire after one hour. Exported files remain under your control and can contain private subscription addresses.
+The [0.2.7 threat model](docs/threat-model.md) describes the extension's trust boundaries, defensive controls, residual risks and validation steps. Only the packaged filters can change page layout. Temporary backup transfers expire after one hour. Exported files remain under your control and can contain private subscription addresses.
 
 If you use an earlier version, upgrade through your installation channel when the update is available. The Chrome Web Store and Firefox Add-ons review updates independently.
 
@@ -28,7 +34,7 @@ With network protection enabled, the worker also registers a packaged script in 
 
 The built-in rules filter known video advertising and measurement endpoints while allowing ordinary media delivery. On the regular YouTube web player, playback and watch-time requests can reach YouTube regardless of sign-in state. The privacy-enhanced embed hosts block those requests. Sponsor filtering on supported Dailymotion, Vimeo and Twitch recordings uses the player's local chapter track and only seeks when the following chapter confirms the end of a labeled sponsor segment. [Video filtering guide](docs/user-guide.md#dailymotion-vimeo-and-twitch)
 
-## List subscriptions and filtering in 0.2.6
+## List subscriptions and filtering in 0.2.7
 
 On a fresh installation, the first activation offers [seven HTTPS subscriptions](README.md#default-lists) with the checkbox selected. Clear it to start offline. Upgrading does not add subscriptions. The providers see the downloading IP address. Checks continue approximately hourly even with protection off. Remove a subscription to stop future checks. [Privacy policy](PRIVACY.md)
 
@@ -114,7 +120,7 @@ Review changes to the cache for fixed expiry, private browsing exclusion, manual
 
 ## Firefox on desktop and Android
 
-The 0.2.6 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
+The 0.2.7 Firefox ZIP declares a minimum browser version of 153.0 on both platforms. The Android target uses the same add-on ID and permissions as desktop Firefox. [Inspect the package](docs/verify-releases.md#firefox-build-for-desktop-and-android) · [Test on Android](docs/development.md#test-firefox-for-android)
 
 Firefox reduces repeated domain entries only inside a single imported rule. It handles blocked names and exclusions separately. This preserves manual priorities, source-specific exceptions and the exact entries used for backups and diagnostics. When migrating an existing catalog marker, the add-on replaces its reserved list rules and the marker together. If Firefox rejects this dynamic update, the previous list rules stay in place. The ten-second idle timer affects only the in-memory lookup index used by previews and warnings. The index stores list entries. The extension discards each preview's temporary matches after use and never adds submitted addresses to that index. [Large-list checks](docs/development.md#large-lists-in-firefox)
 

@@ -327,17 +327,19 @@
   function discoverTrees(pending) {
     // Visit overlapping mutation records once. A nested shadow tree must
     // never grow the call stack or dispatch through a form's named fields.
-    const seen = new WeakSet();
+    // A single light tree contains each element once. Shadow trees are
+    // disjoint and discoverRoot already tracks their roots separately.
+    const seen = pending.length > 1 ? new WeakSet() : undefined;
     while (pending.length) {
       const node = pending.pop();
-      if (!(node instanceof Element) || seen.has(node)) continue;
-      seen.add(node);
+      if (!(node instanceof Element) || seen?.has(node)) continue;
+      seen?.add(node);
       discoverRoot(node, pending);
       // Check the host itself even when it has no light-DOM children.
       if (!firstChildElement.call(node)) continue;
       for (const child of descendants(node, "*")) {
-        if (seen.has(child)) continue;
-        seen.add(child);
+        if (seen?.has(child)) continue;
+        seen?.add(child);
         discoverRoot(child, pending);
       }
     }
@@ -640,7 +642,7 @@
     ready = true;
     if (!settings.enabled || !settings.guardPasswordDestination) recipients = new WeakMap();
     watchPasswordRoots();
-    cosmetic.apply(settings, sourceURL(), hostRules);
+    cosmetic.apply(settings, sourceURL(), hostRules, false, hasLiveContext);
     if (settings.language !== previous.language || settings.enabled !== previous.enabled) closeNotice();
     if (!settings.enabled) {
       latestActivation = undefined;
@@ -662,6 +664,7 @@
       response = await chrome.runtime.sendMessage(settingsMessage({hadPasswordGuard: settings.enabled && settings.blockUnsafePasswords}));
       if (response?.ok && revision === before && hasLiveContext()) applySettings(response.settings);
     } catch { /* The document or the extension context may have gone away. */ }
+    if (!ready && revision === before) cosmetic.cancelPreview();
     // A restored document can already be ready with an older policy. Retry
     // once per revision, only for a lost reply or a transient storage error.
     if (retry && revision === before && (!response || (!response.ok && response.error === "storageError"))) {
@@ -679,6 +682,7 @@
   }
   function resumeDocument(event) {
     if (event.isTrusted && event.persisted) {
+      cosmetic.cancelPreview();
       revision++;
       interactions = undefined;
       latestActivation = undefined;
@@ -716,6 +720,7 @@
     rootChanges = new MutationObserver(records => {
       if (observedDocumentRoot === document.documentElement &&
           !records.some(record => Array.from(record.removedNodes).includes(observedDocumentRoot))) return;
+      if (observedDocumentRoot) cosmetic.cancelPreview();
       observedDocumentRoot = document.documentElement;
       if (!hasLiveContext()) return;
       interactions = undefined;
@@ -724,12 +729,13 @@
       if (settings.enabled && settings.blockUnsafePasswords) {
         void chrome.runtime.sendMessage(settingsMessage({includeSettings: false})).catch(() => {});
       }
-      if (ready) cosmetic.apply(settings, sourceURL(), hostRules, true);
+      if (ready) cosmetic.apply(settings, sourceURL(), hostRules, true, hasLiveContext);
     });
     rootChanges.observe(document, {childList: true});
   }
   chrome.runtime.onMessage.addListener((message, sender) => {
     if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== "refreshDocumentSettings") return;
+    cosmetic.cancelPreview();
     const previous = settings;
     revision++;
     if (!message.settings) {

@@ -38,7 +38,7 @@ function event() {
   };
 }
 
-function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = false, firefoxOrigin) {
+function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = false, firefoxOrigin, conditionKeys, legacyActivation) {
   const onChanged = event();
   const failures = { rules: false, local: false };
   const counts = { rules: 0, builds: 0, session: 0, payloadReads: 0 };
@@ -94,13 +94,22 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
         const fields = Array.isArray(keys) ? keys : [keys];
         return Object.fromEntries(fields.map(key => [key, structuredClone(data[name][key])]));
       },
-      async set(value) {
+      async stageRestore(settings) {
+        await this.set({settings, restorePending: true}, true);
+        return () => this.publishRestore(settings);
+      },
+      async publishRestore(settings) {
+        onChanged.emit({settings: {newValue: structuredClone(settings)}, listRefreshRevision: {newValue: true}}, name);
+        if (!failures.notice) data[name].restorePending = false;
+      },
+      async set(value, silent = false) {
         if (failures[name]) {
           failures[name] = false;
           throw new Error("Write failed");
         }
         Object.assign(data[name], structuredClone(value));
         if (name === "session") counts.session++;
+        if (silent) return;
         const [key, newValue] = Object.entries(value)[0];
         onChanged.emit({ [key]: { newValue } }, name);
       }
@@ -124,19 +133,32 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
   }
   const chrome = {
     runtime: { id: firefoxOrigin ? "netwarden@example.test" : id, getURL: path => (firefoxOrigin || extensionOrigin) + "/" + path,
-      onMessage: event(), onInstalled: event(), onStartup: event() },
-    tabs: { create: async props => { data.openedTab = props.url; }, sendMessage: async () => {}, onCreated: event(), onRemoved: event(), onUpdated: event(), query: async () => [] },
+      onMessage: event(), onInstalled: event(), onStartup: event(), onExtensionLoaded: event() },
+    tabs: { TAB_ID_NONE: -1, create: async props => { data.openedTab = props.url; }, sendMessage: async () => {}, onCreated: event(), onRemoved: event(), onUpdated: event(), query: async () => [] },
     scripting: {
-      async getRegisteredContentScripts() { return structuredClone(data.playerScripts || []); },
-      async registerContentScripts(scripts) { data.playerScripts = structuredClone(scripts); },
-      async updateContentScripts([script]) { Object.assign(data.playerScripts[0], structuredClone(script)); },
-      async unregisterContentScripts() { data.playerScripts = []; }
+      async getRegisteredContentScripts({ids}) {
+        return structuredClone((data.scripts || []).filter(script => ids.includes(script.id)));
+      },
+      async registerContentScripts(scripts) {
+        data.scripts ??= [];
+        for (const script of scripts) {
+          assert.ok(!data.scripts.some(current => current.id === script.id));
+          data.scripts.push(structuredClone(script));
+        }
+      },
+      async updateContentScripts([script]) {
+        Object.assign(data.scripts.find(current => current.id === script.id), structuredClone(script));
+      },
+      async unregisterContentScripts({ids}) {
+        data.scripts = data.scripts.filter(script => !ids.includes(script.id));
+      }
     },
     webRequest: { onErrorOccurred: event(), onBeforeRequest: event() },
     alarms: { onAlarm: event(), get: async () => undefined, create: async () => {} },
     action: { setBadgeBackgroundColor: async () => {}, setBadgeTextColor: async () => {} },
     storage: { local: area("local"), session: area("session"), onChanged },
     declarativeNetRequest: {
+      RuleConditionKeys: conditionKeys,
       MAX_NUMBER_OF_DYNAMIC_RULES: 30000,
       async setExtensionActionOptions() {},
       async getEnabledRulesets() { return data.staticAds ? ["legacy_ad_routes"] : []; },
@@ -156,6 +178,13 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
     context.NetwardenPrivateStorage = area("local");
     delete chrome.storage.local.setAccessLevel;
     delete chrome.declarativeNetRequest.setExtensionActionOptions;
+  }
+  if (legacyActivation) {
+    delete chrome.runtime.onExtensionLoaded;
+    context.addEventListener = (name, handler) => {
+      assert.equal(name, "activate");
+      legacyActivation.addListener(handler);
+    };
   }
   context.importScripts = (...names) => {
     for (const name of names) {
@@ -719,14 +748,15 @@ test("YouTube early filtering reconciles settings, registration and restored top
   assert.equal((await send(youtube, restore)).ok, true);
   assert.deepEqual(injections.pop(), {target: {tabId: 2, documentIds: ["test-document"]}, args: [false]});
   await send(popup, patch({enabled: true, blockResources: true, allowlist: ["private.test", "m.youtube.com"]}));
-  assert.deepEqual(data.playerScripts, [{id: "youtube-player-data", matches: ["https://www.youtube.com/*", "https://youtube.com/*"],
+  const players = () => data.scripts.filter(script => script.id === "youtube-player-data");
+  assert.deepEqual(players(), [{id: "youtube-player-data", matches: ["https://www.youtube.com/*", "https://youtube.com/*"],
     js: ["youtube-player-data.js"], runAt: "document_start", world: "MAIN"}]);
   failures.local = true;
   assert.equal((await send(popup, patch({blockResources: false}))).error, "storageError");
   assert.equal((await send(youtube, restore)).ok, true);
   assert.deepEqual(injections.pop().args, [true]);
   await send(popup, patch({allowlist: ["youtube.com"]}));
-  assert.deepEqual(data.playerScripts, []);
+  assert.deepEqual(players(), []);
 });
 
 test("a frozen YouTube tab does not delay preference writes and receives the latest setting on resume", async () => {
@@ -799,7 +829,8 @@ test("installation and extension updates attach the packaged guard to existing w
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(queries.splice(0), [{ url: ["http://*/*", "https://*/*"], discarded: false }], reason);
     assert.deepEqual(injections.splice(0), [8, 10].map(tabId => ({
-      target: { tabId, allFrames: true }, files: guard.js, world: "ISOLATED", injectImmediately: true
+      target: { tabId, allFrames: true }, files: reason === "update" ? ["update-context.js", ...guard.js] : guard.js,
+      world: "ISOLATED", injectImmediately: true
     })), reason);
   }
 });
@@ -808,10 +839,1117 @@ const importList = (name, text) => ({ type: "importList", name, text });
 const removeList = name => ({ type: "removeList", name });
 const catalog = { type: "getLists" };
 
-test("Firefox can apply the document policy while the toolbar is busy and closes in order", async () => {
+function firstMask(data) {
+  return data.scripts?.find(script => script.id === "first-mask");
+}
+
+for (const name of ["Chromium", "Firefox"]) test(name + " only previews a uniform policy after commit", async () => {
+  const origin = name === "Firefox" ? "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252" : undefined;
+  const {send, chrome, data, failures} = worker(undefined, true, origin);
+  const control = origin ? {...options, id: chrome.runtime.id, url: origin + "/options.html", origin} : options;
+  const apply = change => send(control, patch(change));
+  const register = chrome.scripting.registerContentScripts;
+  let additions = 0;
+  chrome.scripting.registerContentScripts = scripts => {
+    if (scripts[0].id === "first-mask") {
+      assert.equal(data.local.settings?.enabled, true);
+      assert.ok(!data.local.settings.pausedSites.length && !data.local.settings.allowlist.length);
+      additions++;
+    }
+    return register(scripts);
+  };
+  await send(control, get);
+  assert.equal(firstMask(data), undefined);
+  assert.ok((await apply({enabled: true})).ok);
+  assert.deepEqual(firstMask(data), {id: "first-mask", matches: ["http://*/*", "https://*/*"],
+    js: ["first-mask.js"], runAt: "document_start", world: "ISOLATED", allFrames: false, persistAcrossSessions: false});
+  await apply({mode: "external"});
+  assert.equal(additions, 1);
+  for (const [field, value, reset] of [["allowlist", ["news.example"], []], ["pausedSites", ["news.example"], []],
+    ["cosmeticFiltering", false, true], ["enabled", false, true]]) {
+    assert.ok((await apply({[field]: value})).ok);
+    assert.equal(firstMask(data), undefined);
+    assert.ok((await apply({[field]: reset})).ok);
+    assert.ok(firstMask(data));
+  }
+  failures.local = true;
+  assert.equal((await apply({pausedSites: ["news.example"]})).ok, false);
+  assert.ok(firstMask(data));
+  const remove = chrome.scripting.unregisterContentScripts;
+  let refusals = 0;
+  chrome.scripting.unregisterContentScripts = async props => {
+    if (props.ids.includes("first-mask") && ++refusals === 1) throw Error("Transient refusal");
+    return remove(props);
+  };
+  assert.ok((await apply({cosmeticFiltering: false})).ok);
+  assert.equal(refusals, 2);
+  assert.equal(firstMask(data), undefined);
+});
+
+test("Firefox overlaps cold reads with cleanup but never writes or reinjects ahead of native recovery", async () => {
   const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
-  const {chrome, send, data} = worker(undefined, true, origin);
+  for (const fail of [false, true]) {
+    const data = {local: {settings: {enabled: true, mode: "listed"}}, session: {}, rules: []};
+    const {chrome} = worker(data, true, origin);
+    const api = chrome.declarativeNetRequest;
+    const finish = Promise.withResolvers();
+    const reads = [], calls = [];
+    const session = api.getSessionRules;
+    api.getSessionRules = async filter => {
+      reads.push(filter.ruleIds);
+      if (filter.ruleIds.includes(80)) await finish.promise;
+      return session(filter);
+    };
+    const apply = api.updateDynamicRules;
+    api.updateDynamicRules = async change => {
+      calls.push("native");
+      if (fail) throw Error("Unavailable");
+      await apply(change);
+    };
+    chrome.runtime.getManifest = () => JSON.parse(readFileSync(path.join(__dirname, "../extension/manifest.json")));
+    chrome.tabs.query = async query => query.url?.includes("http://*/*") ? [{id: 5}] : [];
+    chrome.scripting.executeScript = async ({files}) => {
+      if (files?.[0] === "update-context.js") calls.push("documents");
+    };
+    chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    for (const id of [80, 40, 50]) assert.ok(reads.some(ids => ids.includes(id)));
+    assert.deepEqual(calls, []);
+    finish.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, fail ? ["native", "native", "documents"] : ["native", "documents"]);
+    assert.equal(data.rules.some(rule => rule.id === 50), !fail);
+  }
+});
+
+test("Firefox native null placeholders never reload a committed feed or conceal a genuine change", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const initial = worker(undefined, true, origin);
+  const sender = {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin};
+  assert.ok((await initial.send(sender, patch({enabled: true, mode: "listed", blocklist: ["deny.test"],
+    pausedSites: ["pause.test"], allowlist: ["safe.test"], restrictBaseUri: true}))).ok);
+  assert.ok((await initial.send(sender, importList("Saved", "ads.test"))).ok);
+  const {data} = initial;
+  const restart = () => {
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const read = api.getDynamicRules;
+    api.getDynamicRules = async filter => (await read(filter)).map(rule => ({
+      ...rule, action: {redirect: null, requestHeaders: null, responseHeaders: null, ...rule.action},
+      condition: {initiatorDomains: null, urlFilter: null, isUrlFilterCaseSensitive: null, ...rule.condition}
+    }));
+    return w;
+  };
+  const clean = restart();
+  assert.ok((await clean.send(sender, get)).ok);
+  assert.equal(clean.counts.payloadReads, 0);
+  assert.equal(clean.counts.rules, 0);
+  const byId = id => data.rules.find(rule => rule.id === id);
+  byId(3).condition.requestDomains = ["other.test"];
+  byId(64).condition.isUrlFilterCaseSensitive = false;
+  const changed = restart();
+  const api = changed.chrome.declarativeNetRequest;
+  const write = api.updateDynamicRules;
+  api.updateDynamicRules = change => {
+    assert.deepEqual([...change.removeRuleIds].sort(), [3, 64]);
+    return write(change);
+  };
+  assert.ok((await changed.send(sender, get)).ok);
+  assert.equal(changed.counts.payloadReads, 0);
+  assert.ok(byId(3).condition.requestDomains.includes("deny.test"));
+  assert.equal(byId(64).condition.isUrlFilterCaseSensitive, true);
+  byId(4).priority++;
+  const stale = restart();
+  assert.ok((await stale.send(sender, get)).ok);
+  assert.equal(stale.counts.payloadReads, 1);
+});
+
+test("a signed Chromium reload or enable restores open tabs once even if update also fires", async () => {
+  const keys = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const first = worker(undefined, true, undefined, keys);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    pausedSites: ["pause.test"], blocklist: ["manual.test"]}))).ok);
+  for (const events of [["reload"], ["enable"], ["update", "reload"], ["reload", "update"]]) {
+    const data = structuredClone(first.data);
+    data.rules = data.rules.filter(rule => rule.id !== 3);
+    data.sessionRules = [];
+    const {chrome} = worker(data, true, undefined, keys);
+    const injected = [];
+    chrome.runtime.getManifest = () => ({content_scripts: [{matches: ["https://*/*"], all_frames: true, js: ["content.js"]}]});
+    chrome.tabs.query = async query => query.url ? [{id: 44}] : [];
+    chrome.scripting.executeScript = async ({files}) => injected.push([...files]);
+    for (const reason of ["install", "startup", "browser_startup", "browser_update", "unknown"]) {
+      chrome.runtime.onExtensionLoaded.emit({reason});
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(injected, []);
+    assert.deepEqual(data.sessionRules, []);
+    for (const reason of events) {
+      const event = reason === "update" ? chrome.runtime.onInstalled : chrome.runtime.onExtensionLoaded;
+      event.emit({reason});
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(injected, [["update-context.js", "content.js"]], events.join(","));
+    assert.deepEqual(data.rules.find(rule => rule.id === 3), first.data.rules.find(rule => rule.id === 3));
+    assert.deepEqual(data.sessionRules, first.data.sessionRules);
+  }
+});
+
+test("legacy activation restores a saved profile without duplicating an installation", async () => {
+  for (const reason of ["reload", "install", "update", "chrome_update", "wake", "empty", "refused"]) {
+    const activate = event();
+    const {chrome} = worker(undefined, true, undefined, undefined, activate);
+    let injections = 0;
+    chrome.runtime.getManifest = () => ({content_scripts: [{matches: ["https://*/*"], all_frames: true, js: ["content.js"]}]});
+    chrome.tabs.query = async query => query.url ? [{id: 44}] : [];
+    chrome.scripting.executeScript = async () => { injections++; };
+    chrome.storage.local.getBytesInUse = async key => {
+      assert.equal(key, "settings");
+      if (reason === "refused") throw new Error("Restricted");
+      return reason === "empty" ? 0 : 100;
+    };
+    if (reason === "wake") chrome.runtime.onStartup.emit();
+    else {
+      activate.emit();
+      if (["install", "update", "chrome_update"].includes(reason)) chrome.runtime.onInstalled.emit({reason});
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(injections, Number(["reload", "install", "update"].includes(reason)), reason);
+    if (reason !== "wake") activate.emit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(injections, Number(["reload", "install", "update"].includes(reason)), reason);
+  }
+});
+
+test("either Chromium update event repairs the policy and reconnects each tab only once", async () => {
+  for (const order of ["loaded", "loaded-first", "installed-first"]) {
+    const {chrome, data} = worker();
+    data.local.settings = {enabled: true, mode: "listed", blocklist: ["manual.test"]};
+    chrome.runtime.getManifest = () => ({content_scripts: [{matches: ["https://*/*"], all_frames: true, js: ["content.js"]}]});
+    chrome.tabs.query = async query => query.url ? [{id: 14}] : [];
+    const injections = [];
+    chrome.scripting.executeScript = async ({target, files}) => {
+      injections.push([target.tabId, ...files, data.rules.some(rule => rule.id === 3)]);
+    };
+    const installed = () => chrome.runtime.onInstalled.emit({reason: "update"});
+    if (order === "installed-first") installed();
+    chrome.runtime.onExtensionLoaded.emit({reason: "update"});
+    if (order === "loaded-first") installed();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(injections, [[14, "update-context.js", "content.js", true]], order);
+  }
+});
+
+test("legacy activation retries only a rejected presence check and respects late installation", async () => {
+  for (const scenario of ["transient", "permanent", "late", "empty"]) {
+    const activate = event();
+    const {chrome} = worker(undefined, true, undefined, undefined, activate);
+    let attempts = 0;
+    const injections = [];
+    chrome.runtime.getManifest = () => ({content_scripts: [{matches: ["https://*/*"], all_frames: true, js: ["content.js"]}]});
+    chrome.tabs.query = async query => query.url ? [{id: 11}] : [];
+    chrome.scripting.executeScript = async ({files}) => injections.push([...files]);
+    chrome.storage.local.getBytesInUse = key => {
+      assert.equal(key, "settings");
+      attempts++;
+      if (scenario === "late") chrome.runtime.onInstalled.emit({reason: "install"});
+      if (scenario === "empty") return Promise.resolve(0);
+      if (attempts === 1 || scenario === "permanent") throw new Error("Read interrupted");
+      return Promise.resolve(22);
+    };
+    activate.emit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, ["late", "empty"].includes(scenario) ? 1 : 2, scenario);
+    assert.deepEqual(injections, scenario === "transient" ? [["update-context.js", "content.js"]] :
+      scenario === "late" ? [["content.js"]] : [], scenario);
+  }
+});
+
+test("a failed Chromium tab query retries once and a synchronous injection error stays local", async () => {
+  for (const scenario of ["transient", "permanent", "closed"]) {
+    const {chrome} = worker();
+    const matches = ["http://*/*", "https://*/*"];
+    const queries = [];
+    const injected = [];
+    chrome.runtime.getManifest = () => ({content_scripts: [{matches, all_frames: true, js: ["content.js"]}]});
+    chrome.tabs.query = query => {
+      if (!query.url) return Promise.resolve([]);
+      queries.push(structuredClone(query));
+      if (scenario === "permanent" || (scenario === "transient" && queries.length === 1)) {
+        return Promise.reject(new Error("Tab query interrupted"));
+      }
+      return Promise.resolve([{id: 12}, {id: 13}]);
+    };
+    chrome.scripting.executeScript = ({target, world}) => {
+      injected.push([target.tabId, world]);
+      if (target.tabId === 12) throw new Error("Document closed");
+      return Promise.resolve([]);
+    };
+    chrome.runtime.onExtensionLoaded.emit({reason: "reload"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(queries, Array(scenario === "closed" ? 1 : 2).fill({url: matches, discarded: false}), scenario);
+    assert.deepEqual(injected, scenario === "permanent" ? [] : [[12, "ISOLATED"], [13, "ISOLATED"]], scenario);
+  }
+});
+
+
+test("cold recovery restores the saved manual block before any new live pause", async () => {
+  const keys = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const first = worker(undefined, true, undefined, keys);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    pausedSites: ["pause.test"], blocklist: ["manual.test"], blockWebSockets: true}))).ok);
+  const manual = first.data.rules.find(rule => rule.id === 3);
+  for (const scenario of ["journal", "altered", "refused", "lost", "wake", "legacy", "interrupted"]) {
+    const data = structuredClone(first.data);
+    data.rules = data.rules.filter(rule => rule.id !== 3);
+    if (scenario === "altered") data.rules.push({...manual, priority: 1});
+    data.sessionRules = scenario === "legacy" ? [{...manual, priority: 1}] : [];
+    if (!["wake", "legacy"].includes(scenario)) {
+      data.rollback = structuredClone(data.local.settings);
+      data.local.settings = {...data.local.settings, blocklist: [], pausedSites: []};
+    }
+    const {chrome} = worker(data, true, undefined, keys);
+    const api = chrome.declarativeNetRequest;
+    const commit = api.updateDynamicRules;
+    const grant = api.updateSessionRules;
+    const order = [];
+    api.updateDynamicRules = async change => {
+      if (scenario === "refused") throw new Error("quota");
+      if (scenario === "lost") return;
+      await commit(change);
+    };
+    api.updateSessionRules = async change => {
+      if (change.addRules?.some(rule => rule.id === 9)) {
+        order.push(structuredClone(data.rules.find(rule => rule.id === 3)));
+        if (scenario === "interrupted" && order.length === 1) throw new Error("Interrupted");
+      }
+      await grant(change);
+    };
+    if (scenario === "wake") chrome.runtime.onStartup.emit();
+    else chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    if (["refused", "lost"].includes(scenario)) {
+      assert.deepEqual(order, [], scenario);
+      assert.ok(data.rollback);
+      assert.deepEqual(data.sessionRules, []);
+    } else {
+      assert.deepEqual(order, scenario === "interrupted" ? [manual, manual] : [manual], scenario);
+      assert.deepEqual(data.sessionRules, first.data.sessionRules, scenario);
+      assert.equal(data.rollback, undefined);
+    }
+  }
+});
+
+
+test("a stale Chromium pause cannot return after a refused recovery", async () => {
+  const keys = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const first = worker(undefined, true, undefined, keys);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    pausedSites: ["pause.test"], blocklist: ["manual.test"]}))).ok);
+  for (const scenario of ["removed", "changed", "missing block", "disabled", "wake", "unchanged"]) {
+    const data = structuredClone(first.data);
+    if (scenario === "removed") data.rollback = {...data.local.settings, pausedSites: []};
+    if (scenario === "changed") data.rollback = {...data.local.settings, pausedSites: ["other.test"]};
+    if (scenario === "disabled") data.local.settings.enabled = false;
+    if (scenario === "wake") data.local.settings.pausedSites = [];
+    if (scenario === "missing block") data.rules = data.rules.filter(rule => rule.id !== 3);
+    const {chrome} = worker(data, true, undefined, keys);
+    const api = chrome.declarativeNetRequest;
+    const commit = api.updateSessionRules;
+    const writes = [];
+    api.updateSessionRules = async change => {
+      writes.push(structuredClone(change));
+      await commit(change);
+    };
+    api.updateDynamicRules = async () => { throw new Error("Write refused"); };
+    if (scenario === "wake") chrome.runtime.onStartup.emit();
+    else chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    const retained = scenario === "unchanged";
+    assert.deepEqual(data.sessionRules, retained ? first.data.sessionRules : [], scenario);
+    assert.deepEqual(writes, retained ? [] : [{removeRuleIds: [9]}], scenario);
+  }
+});
+
+test("a session revocation failure cannot prevent an independent Chromium manual repair", async () => {
+  const keys = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const first = worker(undefined, true, undefined, keys);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    pausedSites: ["pause.test"], blocklist: ["manual.test"]}))).ok);
+  for (const permanent of [false, true]) {
+    const data = structuredClone(first.data);
+    data.local.settings.pausedSites = [];
+    data.rules = data.rules.filter(rule => rule.id !== 3);
+    const {chrome} = worker(data, true, undefined, keys);
+    const api = chrome.declarativeNetRequest;
+    const commit = api.updateSessionRules;
+    const write = api.updateDynamicRules;
+    const order = [];
+    api.updateSessionRules = async change => {
+      if (change.removeRuleIds?.includes(9)) {
+        order.push("revoke");
+        if (permanent || order.length === 1) throw new Error("Session update refused");
+      }
+      await commit(change);
+    };
+    api.updateDynamicRules = async change => {
+      if (change.addRules?.some(rule => rule.id === 3)) order.push("repair");
+      await write(change);
+    };
+    chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(order, ["revoke", "repair", "revoke"]);
+    assert.deepEqual(data.rules.find(rule => rule.id === 3), first.data.rules.find(rule => rule.id === 3));
+    assert.deepEqual(data.sessionRules, permanent ? first.data.sessionRules : []);
+  }
+});
+
+
+test("Chromium upgrades verify the restored pause and retry one interrupted read with fresh settings", async () => {
+  const keys = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const first = worker(undefined, true, undefined, keys);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    pausedSites: ["pause.test"], blocklist: ["manual.test"]}))).ok);
+  assert.ok((await first.send(options, importList("Saved", "imported.test"))).ok);
+  for (const scenario of ["healthy", "interrupted", "lost", "shutdown", "permanent", "wake"]) {
+    const data = structuredClone(first.data);
+    data.sessionRules = [];
+    const w = worker(data, true, undefined, keys);
+    const api = w.chrome.declarativeNetRequest;
+    const read = api.getDynamicRules;
+    const update = api.updateSessionRules;
+    let attempts = 0, writes = 0;
+    api.getDynamicRules = async filter => {
+      if (!filter?.ruleIds?.includes(3)) return read(filter);
+      attempts++;
+      if (scenario === "permanent" || (scenario === "interrupted" && attempts === 1)) throw new Error("Busy");
+      return read(filter);
+    };
+    api.updateSessionRules = async change => {
+      await update(change);
+      if (!change.addRules?.some(rule => rule.id === 9)) return;
+      if (++writes === 1 && ["lost", "shutdown"].includes(scenario)) {
+        data.sessionRules = [];
+        if (scenario === "shutdown") data.local.settings.enabled = false;
+      }
+    };
+    if (scenario === "wake") w.chrome.runtime.onStartup.emit();
+    else w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(w.counts.payloadReads, 0, scenario);
+    if (scenario === "permanent") {
+      assert.equal(attempts, 2);
+      assert.equal(writes, 0);
+      assert.deepEqual(data.rules, first.data.rules);
+    } else if (scenario === "shutdown") {
+      assert.deepEqual(data.sessionRules, []);
+      assert.deepEqual(data.rules, []);
+    } else {
+      assert.deepEqual(data.sessionRules, first.data.sessionRules, scenario);
+      assert.deepEqual(data.rules, first.data.rules, scenario);
+      assert.equal(writes, scenario === "lost" ? 2 : 1, scenario);
+      if (scenario === "wake") assert.equal(attempts, 1);
+    }
+  }
+});
+
+test("Chromium never grants a live pause before a missing manual block is repaired", async () => {
+  const keys = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const first = worker(undefined, true, undefined, keys);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    pausedSites: ["pause.test"], blocklist: ["manual.test"]}))).ok);
+  for (const permanent of [false, true]) {
+    const data = structuredClone(first.data);
+    data.rules = data.rules.filter(r => r.id !== 3);
+    data.sessionRules = [];
+    const w = worker(data, true, undefined, keys);
+    const api = w.chrome.declarativeNetRequest;
+    const commit = api.updateDynamicRules;
+    const grant = api.updateSessionRules;
+    const events = [];
+    api.updateDynamicRules = async change => {
+      events.push("manual");
+      if (permanent || events.length === 1) throw new Error("Write interrupted");
+      await commit(change);
+    };
+    api.updateSessionRules = async change => {
+      if (change.addRules?.some(rule => rule.id === 9)) {
+        events.push(data.rules.some(rule => rule.id === 3) ? "paused" : "unsafe");
+      }
+      await grant(change);
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, permanent ? ["manual", "manual"] : ["manual", "manual", "paused"]);
+    assert.equal(data.sessionRules.some(rule => rule.id === 9), !permanent);
+    assert.equal(data.rules.some(rule => rule.id === 3), !permanent);
+  }
+});
+
+test("Chromium protects the manual destination first even if another upgrade filter is refused", async () => {
+  const first = worker(undefined, true);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed",
+    blockWebSockets: true, blocklist: ["manual.test"]}))).ok);
+  const manual = first.data.rules.find(r => r.id === 3);
+  const ad = first.data.rules.find(r => r.id === 51);
+  for (const scenario of ["missing", "altered", "interrupted", "disabled", "journal"]) {
+    const data = structuredClone(first.data);
+    data.rules = data.rules.filter(r => r.id !== 51 && (r.id !== 3 || scenario === "altered"));
+    if (scenario === "altered") data.rules.find(r => r.id === 3).condition.requestDomains = ["other.test"];
+    if (scenario === "disabled") data.local.settings.enabled = false;
+    if (scenario === "journal") data.rollback = {...data.local.settings, enabled: false};
+    const w = worker(data, true);
+    const api = w.chrome.declarativeNetRequest;
+    const write = api.updateDynamicRules;
+    const changes = [];
+    if (scenario === "interrupted") {
+      const read = api.getDynamicRules;
+      api.getDynamicRules = async () => {
+        api.getDynamicRules = read;
+        throw new Error("Initial read interrupted");
+      };
+    }
+    api.isRegexSupported = async ({regex}) => ({isSupported: regex !== ad.condition.regexFilter});
+    api.updateDynamicRules = async change => {
+      changes.push(structuredClone(change));
+      await write(change);
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    if (["disabled", "journal"].includes(scenario)) {
+      assert.deepEqual(data.rules, []);
+      assert.equal(changes.flatMap(c => c.addRules).some(r => r.id === 3), false);
+    } else {
+      assert.deepEqual(changes, [{removeRuleIds: scenario === "altered" ? [3] : [], addRules: [manual]}]);
+      assert.deepEqual(data.rules.find(r => r.id === 3), manual);
+      assert.ok(!data.rules.some(r => r.id === 51));
+    }
+  }
+});
+
+test("Chromium recovers a missing generation marker without duplicating live imports or losing exceptions", async () => {
+  const first = worker(undefined, true);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed"}))).ok);
+  assert.ok((await first.send(options, importList("Saved", "imported.test\n@@||safe.imported.test^"))).ok);
+  const data = structuredClone(first.data);
+  data.rules = data.rules.filter(r => r.id !== 4);
+  const feed = data.rules.find(r => r.id === 100);
+  feed.condition.requestDomains = ["old.test"];
+  data.rules.push({...feed, id: 5099});
+  const w = worker(data, true);
+  const api = w.chrome.declarativeNetRequest;
+  const write = api.updateDynamicRules;
+  const changes = [];
+  api.updateDynamicRules = async change => {
+    changes.push(structuredClone(change));
+    await write(change);
+  };
+  w.chrome.runtime.onInstalled.emit({reason: "update"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(changes.length, 1);
+  assert.deepEqual(changes[0].addRules.map(r => r.id), [4, 100]);
+  assert.ok([100, 5099].every(id => changes[0].removeRuleIds.includes(id)));
+  const byId = (a, b) => a.id - b.id;
+  assert.deepEqual(data.rules.slice().sort(byId), first.data.rules.slice().sort(byId));
+  assert.deepEqual(data.rules.find(r => r.id === 100).condition.excludedRequestDomains, ["safe.imported.test"]);
+});
+
+test("upgrades clear unmarked imports after shutdown, list removal or an interrupted restore", async () => {
+  const first = worker(undefined, true);
+  assert.ok((await first.send(options, patch({enabled: true, mode: "listed"}))).ok);
+  assert.ok((await first.send(options, importList("Saved", "imported.test"))).ok);
+  for (const scenario of ["disabled", "removed", "journal", "empty journal"]) {
+    const data = structuredClone(first.data);
+    data.rules = data.rules.filter(r => r.id >= 100);
+    if (scenario === "removed" || scenario === "empty journal") data.feeds.clear();
+    if (scenario === "empty journal") data.version = 0;
+    if (scenario === "disabled") data.local.settings.enabled = false;
+    if (scenario.endsWith("journal")) data.rollback = {...data.local.settings, enabled: false};
+    const w = worker(data, true);
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(data.rules.some(r => r.id >= 100), false, scenario);
+    assert.equal(data.rules.some(r => r.id === 50), scenario === "removed");
+    assert.equal(w.counts.payloadReads, 0);
+    assert.equal(data.rollback, undefined);
+    const restarted = worker(data, true);
+    assert.ok((await restarted.send(options, get)).ok);
+    assert.equal(restarted.counts.rules, 0);
+  }
+});
+
+test("Firefox updates check native manual blocks and pauses, repair once and respect a newer shutdown", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const failure of ["missing", "stale", "reject", "shutdown", "permanent", "unsupported"]) {
+    const initial = worker(undefined, true, origin);
+    const sender = {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin};
+    await initial.send(sender, patch({enabled: true, mode: "listed", allowlist: ["safe.test"],
+      blocklist: ["deny.test"], pausedSites: ["paused.test"]}));
+    await initial.send(sender, importList("Saved", "ads.test"));
+    const data = structuredClone(initial.data);
+    data.rules = data.rules.filter(rule => rule.id < 50 || rule.id >= 100);
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const write = api.updateDynamicRules;
+    const requests = [];
+    let active = 0, peak = 0;
+    api.isRegexSupported = async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return {isSupported: failure !== "unsupported"};
+    };
+    api.updateDynamicRules = async change => {
+      requests.push(change);
+      if (failure === "permanent" || (failure === "reject" && requests.length === 1)) throw Error("Transient");
+      await write(change);
+      if (requests.length !== 1) return;
+      if (failure === "shutdown") data.local.settings.enabled = false;
+      if (failure === "stale") data.rules.find(r => r.id === 3).condition.requestDomains = ["other.test"];
+      if (failure === "missing" || failure === "shutdown") data.rules = data.rules.filter(r => ![2, 3, 5].includes(r.id));
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(peak > 8 && peak <= 16);
+    assert.equal(requests.length, failure === "unsupported" ? 0 : 2, failure);
+    if (failure === "shutdown") {
+      assert.equal(data.rules.length, 0);
+    } else if (failure !== "unsupported" && failure !== "permanent") {
+      for (const id of [2, 3, 4, 5, 50, 64, 100]) assert.ok(data.rules.some(rule => rule.id === id));
+      assert.ok(data.rules.find(r => r.id === 3).condition.requestDomains.includes("deny.test"));
+      assert.equal(w.counts.payloadReads, 0);
+    }
+  }
+});
+
+test("Firefox recovers a missing manual rule before unrelated upgrade checks, even when an ad route is refused", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const [blockResources, blockWebSockets] of [[true, false], [false, false], [true, true], [false, true]]) {
+    const initial = worker(undefined, true, origin);
+    const sender = {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin};
+    const settings = {enabled: true, mode: "listed", blockResources, blockWebSockets,
+      allowlist: ["trusted.test"], pausedSites: ["pause.test"], blocklist: ["manual.test", "192.0.2.1"]};
+    assert.ok((await initial.send(sender, patch(settings))).ok);
+    const data = structuredClone(initial.data);
+    const expected = data.rules.find(r => r.id === 3);
+    const ad = data.rules.find(r => r.id >= 50 && r.condition.regexFilter?.includes("initplayback"));
+    if (blockResources) assert.ok(ad);
+    data.rules = data.rules.filter(r => r.id !== 3 && r !== ad);
+    const before = structuredClone(data.rules);
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const checks = [];
+    let blocked = true;
+    api.isRegexSupported = async ({regex}) => {
+      if (ad && regex === ad.condition.regexFilter) checks.push(data.rules.find(r => r.id === 3));
+      return {isSupported: !blocked || regex !== ad?.condition.regexFilter};
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(data.rules.find(rule => rule.id === 3), expected);
+    assert.deepEqual(data.rules.filter(rule => rule.id !== 3), before);
+    assert.equal(expected.priority, 7);
+    assert.deepEqual(expected.condition.requestDomains, ["manual.test", "manual.test.", "192.0.2.1"]);
+    assert.equal(expected.condition.resourceTypes.includes("websocket"), blockWebSockets);
+    assert.equal(expected.condition.resourceTypes.includes("script"), blockResources);
+    if (ad) assert.deepEqual(checks, [expected]);
+    assert.equal(w.counts.payloadReads, 0);
+    blocked = false;
+    assert.ok((await w.send(sender, patch({enabled: false}))).ok);
+    assert.deepEqual(data.rules, []);
+  }
+});
+
+test("Firefox atomically repairs altered manual blocks even if a different filter is refused", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const initial = worker(undefined, true, origin);
+  const sender = {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin};
+  assert.ok((await initial.send(sender, patch({enabled: true, mode: "listed", blockResources: true,
+    blockWebSockets: true, pausedSites: ["pause.test"], allowlist: ["trusted.test"],
+    blocklist: ["manual.test", "192.0.2.1"]}))).ok);
+  const expected = initial.data.rules.find(rule => rule.id === 3);
+  const refused = initial.data.rules.find(rule => rule.id === 63);
+  for (const [name, alter] of Object.entries({
+    domain: rule => { rule.condition.requestDomains = ["old.test"]; },
+    priority: rule => { rule.priority = 1; },
+    action: rule => { rule.action.type = "allow"; },
+    types: rule => { rule.condition.resourceTypes = ["main_frame"]; },
+    pattern: rule => { rule.condition.regexFilter = "^https://"; },
+    unchanged: rule => { rule.condition.requestDomains.reverse(); rule.condition.domainType = null; },
+    rejected: rule => { rule.condition.requestDomains = ["old.test"]; }
+  })) {
+    const data = structuredClone(initial.data);
+    data.rules = data.rules.filter(rule => rule.id !== refused.id);
+    const manual = () => data.rules.find(rule => rule.id === 3);
+    alter(manual());
+    const before = structuredClone(data.rules);
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const write = api.updateDynamicRules;
+    const writes = [], observed = [];
+    api.updateDynamicRules = async change => {
+      writes.push(structuredClone(change));
+      if (name === "rejected") throw new Error("Quota");
+      return write(change);
+    };
+    api.isRegexSupported = async ({regex}) => {
+      if (regex !== refused.condition.regexFilter) return {isSupported: true};
+      observed.push(structuredClone(manual()));
+      return {isSupported: false};
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    const repair = name !== "unchanged";
+    assert.deepEqual(writes, repair ? [{removeRuleIds: [3], addRules: [expected]}] : [], name);
+    const retained = name === "rejected" || !repair;
+    const correct = retained ? before.find(rule => rule.id === 3) : expected;
+    assert.deepEqual(observed, [correct], name);
+    assert.deepEqual(manual(), correct, name);
+    assert.deepEqual(data.rules.filter(rule => rule.id !== 3), before.filter(rule => rule.id !== 3));
+    assert.deepEqual(data.local.settings, initial.data.local.settings);
+    assert.equal(w.counts.payloadReads, 0);
+  }
+});
+
+test("Firefox upgrade starts policy reads ahead of toolbar work, even if a rule fails", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const refused of [false, true]) {
+    const data = {local: {settings: {enabled: true, blockResources: true}}, session: {}, rules: []};
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const read = api.getDynamicRules;
+    const order = [];
+    api.getDynamicRules = async filter => {
+      order.push("read");
+      return read(filter);
+    };
+    api.isRegexSupported = async () => {
+      order.push("check");
+      return {isSupported: !refused};
+    };
+    w.chrome.action.setBadgeBackgroundColor = async () => { order.push("toolbar"); };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(order[0], "read");
+    assert.ok(order.includes("check"));
+    assert.equal(order.at(-1), "toolbar");
+    assert.equal(order.filter(item => item === "toolbar").length, 1);
+    assert.equal(data.rules.some(rule => rule.id === 50), !refused);
+  }
+});
+
+test("Firefox observes concurrent startup failures and retries with a fresh policy", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const data = {local: {settings: {enabled: true, mode: "listed", blocklist: ["manual.test"]}}, session: {}, rules: []};
+  const w = worker(data, true, origin);
+  const api = w.chrome.declarativeNetRequest;
+  const session = w.chrome.storage.session;
+  const getSession = session.get, getDynamic = api.getDynamicRules;
+  let reads = 0;
+  session.get = keys => {
+    if (!Array.isArray(keys) || !keys.includes("navigationInitiators") || ++reads > 1) return getSession(keys);
+    return Promise.reject(new Error("Session read refused"));
+  };
+  api.getDynamicRules = filter => {
+    if (reads === 1) throw new Error("Native service unavailable");
+    return getDynamic(filter);
+  };
+  w.chrome.runtime.onInstalled.emit({reason: "update"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2);
+  assert.ok(data.rules.find(rule => rule.id === 3)?.condition.requestDomains.includes("manual.test"));
+  assert.equal(w.counts.rules, 1);
+});
+
+for (const origin of [undefined, "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252"]) {
+  const name = origin ? "Firefox" : "Chromium";
+  test(name + " recovers a missing manual block on retry despite an unrelated refusal", async () => {
+    const initial = worker(undefined, true, origin);
+    const sender = origin ? {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin} : options;
+    assert.ok((await initial.send(sender, patch({enabled: true, mode: "listed", blockWebSockets: true,
+      allowlist: ["trusted.test"], blocklist: ["manual.test"]}))).ok);
+    const expected = initial.data.rules.find(rule => rule.id === 3);
+    const refused = initial.data.rules.find(rule => rule.id === 63).condition.regexFilter;
+    for (const failure of ["read", "stale", "write", "lost", "altered", "changed", "cleared", "permanent", "unsupported"]) {
+      const data = structuredClone(initial.data);
+      data.rules = data.rules.filter(rule => rule.id !== 3 && rule.id !== 63);
+      const before = structuredClone(data.rules);
+      if (failure === "stale") {
+        const stale = structuredClone(expected);
+        stale.condition.requestDomains = ["old.test"];
+        data.rules.push(stale);
+      }
+      const w = worker(data, true, origin);
+      const api = w.chrome.declarativeNetRequest;
+      const read = api.getDynamicRules, write = api.updateDynamicRules;
+      let interrupted = false;
+      const changes = [];
+      api.getDynamicRules = async filter => {
+        if (["read", "stale"].includes(failure) && !interrupted) {
+          interrupted = true;
+          throw new Error("Initial read interrupted");
+        }
+        return read(filter);
+      };
+      api.isRegexSupported = async ({regex}) => ({isSupported: regex !== refused &&
+        !(failure === "unsupported" && regex === expected.condition.regexFilter)});
+      api.updateDynamicRules = async change => {
+        changes.push(structuredClone(change));
+        if (failure === "permanent") throw new Error("Write refused");
+        if (!interrupted && changes.length === 1) {
+          if (failure === "lost") return;
+          if (failure === "altered") {
+            await write(change);
+            data.rules.find(rule => rule.id === 3).condition.requestDomains = ["other.test"];
+            return;
+          }
+          if (failure === "changed") data.local.settings.blocklist = ["replacement.test"];
+          if (failure === "cleared") data.local.settings.blocklist = [];
+          throw new Error("Write interrupted");
+        }
+        await write(change);
+      };
+      w.chrome.runtime.onInstalled.emit({reason: "update"});
+      await new Promise(resolve => setImmediate(resolve));
+      const target = structuredClone(expected);
+      if (failure === "changed") target.condition.requestDomains =
+        origin ? ["replacement.test", "replacement.test."] : ["replacement.test"];
+      const absent = ["cleared", "permanent", "unsupported"].includes(failure);
+      assert.deepEqual(data.rules.filter(rule => rule.id === 3), absent ? [] : [target], failure);
+      assert.deepEqual(data.rules.filter(rule => rule.id !== 3), before, failure);
+      assert.ok(changes.length <= 2 && changes.every(c => (failure === "stale" || (failure === "altered" && c === changes[1]) ?
+        c.removeRuleIds.length === 1 && c.removeRuleIds[0] === 3 : c.removeRuleIds.length === 0) &&
+        c.addRules.length === 1 && c.addRules[0].id === 3), failure);
+      assert.equal(w.counts.payloadReads, 0);
+      if (origin) assert.ok((await w.send(sender, get)).recovery, failure);
+      else assert.equal((await w.send(sender, get)).ok, false, failure);
+    }
+  });
+
+  test(name + " can free a full rule slot in the complete upgrade retry", async () => {
+    const initial = worker(undefined, true, origin);
+    const sender = origin ? {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin} : options;
+    assert.ok((await initial.send(sender, patch({enabled: true, mode: "listed", blocklist: ["manual.test"]}))).ok);
+    const data = structuredClone(initial.data);
+    const manual = data.rules.find(rule => rule.id === 3);
+    data.rules = data.rules.filter(rule => rule.id !== 3);
+    assert.ok(!data.rules.some(rule => rule.id === 8));
+    data.rules.push({...manual, id: 8});
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    api.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = data.rules.length + data.sessionRules.length;
+    const update = api.updateDynamicRules;
+    const attempts = [];
+    api.updateDynamicRules = async change => {
+      attempts.push(structuredClone(change));
+      await update(change);
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(attempts, [{removeRuleIds: [], addRules: [manual]}, {removeRuleIds: [8], addRules: [manual]}]);
+    assert.deepEqual(data.rules.filter(rule => rule.id === 3 || rule.id === 8), [manual]);
+  });
+}
+
+test("Firefox confirms missing and retired session blocks before completing an upgrade", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const adding of [true, false]) {
+    const data = {local: {settings: {enabled: true, mode: adding ? "all" : "listed"}}, session: {}, rules: [],
+      sessionRules: adding ? [] : [{id: 1, action: {type: "block"}, condition: {requestDomains: ["old.test"]}}]};
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const update = api.updateSessionRules;
+    let writes = 0;
+    api.updateSessionRules = async change => {
+      if (change.addRules?.some(rule => rule.id === 1) || change.removeRuleIds?.includes(1)) {
+        if (++writes === 1) return;
+      }
+      return update(change);
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 2);
+    assert.equal(data.sessionRules.some(rule => rule.id === 1), adding);
+  }
+});
+
+test("Firefox retries the complete batch when the other upgrade filters are supported", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const scenario of ["missing", "reject", "lost", "changed", "shutdown", "journal", "legacy", "idle", "disabled", "refused"]) {
+    const settings = {enabled: scenario !== "disabled", mode: "listed", blocklist: ["manual.test"]};
+    const data = {local: {settings}, session: {}, rules: []};
+    if (scenario === "legacy") data.sessionRules = [{id: 3}];
+    if (scenario === "journal") data.rollback = {...settings, blocklist: ["restored.test"]};
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    const write = api.updateDynamicRules;
+    const reads = [], writes = [];
+    const read = api.getDynamicRules;
+    api.getDynamicRules = async filter => {
+      reads.push(filter?.ruleIds);
+      if (scenario === "shutdown" && filter?.ruleIds?.length === 1) throw new Error("Read interrupted");
+      return read(filter);
+    };
+    api.isRegexSupported = async () => ({isSupported: scenario !== "refused"});
+    api.updateDynamicRules = async change => {
+      writes.push(structuredClone(change));
+      if (writes.length === 1 && scenario === "reject") throw new Error("Quota");
+      await write(change);
+      if (writes.length !== 1) return;
+      if (scenario === "shutdown") settings.enabled = false;
+      if (scenario === "changed") data.rules[0].condition.requestDomains = ["other.test"];
+      if (scenario === "lost") data.rules = [];
+    };
+    w.chrome.runtime.onInstalled.emit({reason: scenario === "idle" ? "browser_update" : "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    const direct = ["missing", "reject", "lost", "changed", "shutdown"].includes(scenario);
+    assert.equal(writes.length, ["disabled", "refused"].includes(scenario) ? 0 : direct ? 2 : 1, scenario);
+    if (direct) {
+      assert.deepEqual(writes[0].removeRuleIds, []);
+      assert.deepEqual(writes[0].addRules.map(rule => rule.id), [3]);
+    }
+    assert.equal(reads.filter(ids => ids?.length === 1 && ids[0] === 3).length,
+      Number(direct && scenario !== "reject"), scenario);
+    if (["disabled", "refused", "shutdown"].includes(scenario)) {
+      assert.deepEqual(data.rules, []);
+      continue;
+    }
+    assert.ok(data.rules.some(rule => rule.id === 50));
+    const manual = data.rules.filter(rule => rule.id === 3);
+    assert.equal(manual.length, 1);
+    assert.equal(manual[0].condition.requestDomains[0], scenario === "journal" ? "restored.test" : "manual.test");
+    assert.equal(writes.at(-1).addRules.some(rule => rule.id === 3), scenario !== "missing");
+  }
+});
+
+async function rejectedFirefox() {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const first = worker(undefined, true, origin);
+  const control = {...options, id: first.chrome.runtime.id, url: origin + "/options.html", origin};
+  const panel = {...popup, id: control.id, url: origin + "/popup.html", origin};
+  assert.ok((await first.send(control, patch({enabled: true, mode: "listed", language: "fr",
+    pausedSites: ["pause.test"], allowlist: ["trusted.test"], blocklist: ["manual.test"]}))).ok);
+  assert.ok((await first.send(control, importList("Saved", "ads.test"))).ok);
+  const data = structuredClone(first.data);
+  data.rules = data.rules.filter(rule => rule.id !== 63);
+  const w = worker(data, true, origin);
+  const api = w.chrome.declarativeNetRequest;
+  api.isRegexSupported = async ({regex}) => ({isSupported: !regex.includes("initplayback")});
+  return {...w, control, panel, api};
+}
+
+test("a rejected Firefox startup shows preferences to the regular editor without publishing a partial policy", async () => {
+  const {send, control, panel, data, api, counts} = await rejectedFirefox();
+  const prior = structuredClone(data);
+  const dynamic = api.getDynamicRules;
+  let full = 0;
+  api.getDynamicRules = filter => {
+    if (!filter) full++;
+    return dynamic(filter);
+  };
+  const page = await send(control, get);
+  assert.ok(page.ok && page.recovery);
+  assert.match(page.revision, /^[0-9a-f]{64}$/);
+  assert.deepEqual(page.settings, prior.local.settings);
+  assert.deepEqual(await send(panel, get), {ok: true, recovery: true, settings: {language: "fr", theme: "auto"}});
+  const stop = {type: "disableRejectedPolicy", revision: page.revision};
+  for (const source of [panel, {...website, id: control.id}, {...control, frameId: 1},
+    {...control, tab: {id: 6, incognito: true}}, {...control, tab: undefined},
+    {...control, url: control.url + "?other"}, {...control, origin: "null"}]) {
+    assert.equal((await send(source, stop)).ok, false);
+    if (source !== panel) assert.equal((await send(source, get)).settings, undefined);
+  }
+  for (const message of [{...stop, extra: true}, {...stop, revision: null}, {...stop, revision: "x".repeat(64)}]) {
+    assert.equal((await send(control, message)).error, "notAllowed");
+  }
+  assert.equal((await send(control, {type: "getLists"})).ok, false);
+  assert.equal((await send(control, patch({enabled: false}))).ok, false);
+  assert.equal((await send(control, {type: "getSettings", includeSettings: false})).ok, false);
+  assert.deepEqual(data, prior);
+  assert.equal(counts.rules, 0);
+  assert.equal(counts.payloadReads, 0);
+  assert.equal(full, 0);
+});
+
+test("explicit Firefox recovery stops only the rejected revision and keeps lists, scope and active downloads", async () => {
+  const {send, control, data, api} = await rejectedFirefox();
+  const saved = structuredClone(data.local.settings);
+  const stop = async () => ({type: "disableRejectedPolicy", revision: (await send(control, get)).revision});
+  const old = await stop();
+  data.local.settings.theme = "dark";
+  assert.equal((await send(control, old)).error, "siteChanged");
+  data.local.settings.theme = saved.theme;
+  data.version++;
+  assert.equal((await send(control, old)).error, "siteChanged");
+  assert.ok(data.local.settings.enabled);
+  data.rules = data.rules.filter(rule => rule.id !== 4);
+  data.rules.push({id: 5099, priority: 2, action: {type: "block"}, condition: {requestDomains: ["orphan.test"]}});
+  data.sessionRules.push({id: 40}, {id: 7}, {id: 80});
+  const message = await stop();
+  const [a, b] = await Promise.all([send(control, message), send({...control, tab: {id: 9, incognito: false}}, message)]);
+  assert.deepEqual(a, {ok: true, settings: {...saved, enabled: false}});
+  assert.equal(b.error, "siteChanged");
+  assert.deepEqual(data.rules, []);
+  assert.deepEqual(data.sessionRules.map(rule => rule.id), [40]);
+  assert.deepEqual(data.local.settings, {...saved, enabled: false});
+  assert.equal(data.scripts.length, 0);
+  assert.equal(data.feeds.size, 1);
+  assert.equal((await send(control, patch({enabled: true}))).error, "unsupportedRule");
+  assert.deepEqual(data.rules, []);
+  api.isRegexSupported = async () => ({isSupported: true});
+  assert.ok((await send(control, patch({enabled: true}))).ok);
+  assert.deepEqual(data.local.settings, saved);
+  for (const id of [3, 5, 63, 100]) assert.ok(data.rules.some(rule => rule.id === id));
+});
+
+test("Firefox recovery refuses a stale stop, invalidates open documents once and never shares the snapshot", async () => {
+  const {send, control, api, chrome, data} = await rejectedFirefox();
+  const {revision} = await send(control, get);
+  const sent = [];
+  chrome.tabs.query = async query => query.discarded === false ? [{id: 5}, {id: 6}] : [];
+  chrome.tabs.sendMessage = async (id, m) => sent.push([id, structuredClone(m)]);
+  api.isRegexSupported = async () => ({isSupported: true});
+  assert.equal((await send(control, {type: "disableRejectedPolicy", revision})).error, "siteChanged");
+  assert.equal((await send(control, get)).recovery, undefined);
+  assert.ok(data.local.settings.enabled && data.rules.some(rule => rule.id === 63));
+  assert.deepEqual(sent, [[5, {type: "refreshDocumentSettings"}], [6, {type: "refreshDocumentSettings"}]]);
+});
+
+test("a failed Firefox emergency stop rolls back the actual native pools independently and never revives a permit", async () => {
+  for (const failure of ["storage", "sync", "async", "silent", "disable", "unconfirmed"]) {
+    const {send, control, api, data, failures} = await rejectedFirefox();
+    // Reject a new built-in outside the packaged routes while the static set is in use.
+    data.staticAds = true;
+    data.rules = data.rules.filter(rule => rule.id < 50 || rule.id >= 100);
+    api.isRegexSupported = async () => ({isSupported: false});
+    const {revision} = await send(control, get);
+    assert.ok(revision);
+    data.sessionRules = [{id: 7}, {id: 40}, {id: 80}];
+    const prior = structuredClone(data.rules);
+    const original = api.updateDynamicRules;
+    let restores = 0;
+    api.updateDynamicRules = change => {
+      if (!change.addRules?.length) {
+        if (failure === "disable") throw new Error("Removal refused");
+        if (failure === "unconfirmed") return Promise.resolve();
+      } else if (++restores === 1) {
+        if (failure === "sync") throw new Error("Transient refusal");
+        if (failure === "async") return Promise.reject(new Error("Transient refusal"));
+        if (failure === "silent") return Promise.resolve();
+      }
+      return original(change);
+    };
+    failures.local = true;
+    const result = await send(control, {type: "disableRejectedPolicy", revision});
+    assert.equal(result.ok, false, failure);
+    assert.ok(data.local.settings.enabled && data.staticAds, failure);
+    assert.deepEqual(data.rules, prior, failure);
+    assert.deepEqual(data.sessionRules.map(rule => rule.id).sort(), [40, 7], failure);
+    assert.equal(restores, failure === "disable" ? 0 : ["sync", "async", "silent"].includes(failure) ? 2 : 1);
+  }
+});
+
+test("native installation refusal is recoverable, a pending settings rollback is not an editable snapshot", async () => {
+  const {send, api, control, data} = await rejectedFirefox();
+  api.isRegexSupported = async () => ({isSupported: true});
+  api.updateDynamicRules = async () => { throw new Error("Native refusal"); };
+  const first = await send(control, get);
+  assert.ok(first.ok && first.recovery);
+  data.rollback = structuredClone(data.local.settings);
+  const pending = await send(control, get);
+  assert.equal(pending.ok, false);
+  assert.equal(pending.settings, undefined);
+  assert.equal((await send(control, {type: "disableRejectedPolicy", revision: first.revision})).ok, false);
+  assert.ok(data.rollback && data.local.settings.enabled);
+});
+
+test("Firefox keeps the recovery screen until dynamic and session rules are confirmed", async () => {
+  for (const pool of ["Dynamic", "Session"]) {
+    const {api, send, control, data} = await rejectedFirefox();
+    data.local.settings.mode = "all";
+    assert.ok((await send(control, get)).recovery);
+    api.isRegexSupported = async () => ({isSupported: true});
+    const method = "update" + pool + "Rules";
+    const original = api[method];
+    api[method] = async () => {};
+    assert.ok((await send(control, get)).recovery, pool);
+    api[method] = original;
+    const final = await send(control, get);
+    assert.ok(final.ok && final.settings.enabled && !final.recovery);
+    assert.ok(data.rules.some(rule => rule.id === 63));
+    assert.ok(data.sessionRules.some(rule => rule.id === 1));
+  }
+});
+
+test("rollback checks an imported-only native pool without reinstating a temporary exception", async () => {
+  const {send, control, api, data, failures} = await rejectedFirefox();
+  const {revision} = await send(control, get);
+  data.rules = [{id: 100, action: {type: "block"}, condition: {requestDomains: ["imported.test"]}}];
+  data.sessionRules = [{id: 101}, {id: 80}];
+  const attempts = [];
+  for (const pool of ["Session", "Dynamic"]) {
+    const method = "update" + pool + "Rules";
+    const original = api[method];
+    api[method] = change => {
+      if (change.addRules?.length && !attempts.includes(pool)) {
+        attempts.push(pool);
+        return Promise.resolve();
+      }
+      return original(change);
+    };
+  }
+  failures.local = true;
+  assert.equal((await send(control, {type: "disableRejectedPolicy", revision})).ok, false);
+  assert.deepEqual(attempts.sort(), ["Dynamic", "Session"]);
+  assert.deepEqual(data.rules.map(rule => rule.id), [100]);
+  assert.deepEqual(data.sessionRules.map(rule => rule.id), [101]);
+  assert.ok(data.local.settings.enabled);
+});
+
+test("Firefox confirms packaged routes before releasing the dynamic copies", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  for (const failure of ["none", "inactive", "disabled"]) {
+    const initial = worker(undefined, true, origin);
+    const sender = {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin};
+    await initial.send(sender, patch({enabled: true, mode: "listed"}));
+    const data = structuredClone(initial.data);
+    const w = worker(data, true, origin);
+    const api = w.chrome.declarativeNetRequest;
+    api.MAX_NUMBER_OF_DYNAMIC_RULES = 5000;
+    let disabled = [64, 900];
+    if (failure === "inactive") api.updateEnabledRulesets = async () => {};
+    api.getDisabledRuleIds = async () => [...disabled];
+    api.updateStaticRules = async change => {
+      assert.equal(change.rulesetId, "legacy_ad_routes");
+      assert.deepEqual([...change.enableRuleIds], [64]);
+      assert.ok(data.rules.some(r => r.id === 64));
+      if (failure !== "disabled") disabled = [900];
+    };
+    w.chrome.runtime.onInstalled.emit({reason: "update"});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(data.rules.some(rule => rule.id === 64), failure !== "none");
+    assert.equal(!!data.staticAds, failure === "none");
+    assert.ok(disabled.includes(900));
+  }
+});
+
+test("a queued shutdown wins over a Firefox update without a stale startup read", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const data = {local: {settings: {enabled: true, mode: "listed"}}, session: {}, rules: []};
+  const {chrome, send} = worker(data, true, origin);
   const control = {...options, id: chrome.runtime.id, url: origin + "/options.html", origin};
+  const disable = send(control, patch({enabled: false}));
+  chrome.runtime.onInstalled.emit({reason: "update"});
+  assert.ok((await disable).ok);
+  assert.equal((await send(control, get)).settings.enabled, false);
+  assert.equal(firstMask(data), undefined);
+  assert.deepEqual(data.rules, []);
+});
+
+for (const name of ["Chromium", "Firefox"]) test(name + " can apply the document policy while the toolbar is busy and closes in order", async () => {
+  const origin = name === "Firefox" ? "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252" : undefined;
+  const {chrome, send, data} = worker(undefined, true, origin);
+  const control = origin ? {...options, id: chrome.runtime.id, url: origin + "/options.html", origin} : options;
   const page = {...website, id: chrome.runtime.id};
   const tabId = page.tab.id;
   const key = "badge." + tabId;
@@ -1061,8 +2199,20 @@ test("Firefox upgrades native DNS conditions once and leaves backup domains cano
   data.rules.push({id: 5099, priority: 2, action: {type: "block"}, condition: {requestDomains: ["orphan.test"]}});
   const interrupted = worker(structuredClone(data), true, origin);
   interrupted.failures.rules = true;
-  assert.equal((await interrupted.send(sender, get)).error, "storageError");
+  const document = {...website, id: sender.id};
+  assert.deepEqual(await interrupted.send(document, get), {ok: false, error: "storageError"});
   assert.deepEqual(interrupted.data.rules, data.rules);
+  // Only the authenticated settings view can show saved values while the
+  // migration is refused. A subsequent read must retry the migration.
+  interrupted.failures.rules = true;
+  const savedView = await interrupted.send(sender, get);
+  assert.ok(savedView.ok && savedView.recovery);
+  assert.deepEqual(savedView.settings, data.local.settings);
+  assert.deepEqual(interrupted.data.rules, data.rules);
+  assert.deepEqual(interrupted.data.feeds, saved);
+  const retry = await interrupted.send(sender, get);
+  assert.ok(retry.ok && !retry.recovery);
+  assert.ok(!interrupted.data.rules.some(rule => rule.id === 5099));
   const migrated = worker(data, true, origin);
   const dnr = migrated.chrome.declarativeNetRequest;
   const read = dnr.getDynamicRules;
@@ -1365,6 +2515,131 @@ test("Chrome 119 migrates existing ad rules to identical static rules to leave r
 
 });
 
+test("Firefox keeps native ad routes across updates without activating a disabled profile", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const restart = data => {
+    const w = worker(data, true, origin);
+    const dnr = w.chrome.declarativeNetRequest;
+    dnr.MAX_NUMBER_OF_DYNAMIC_RULES = dnr.MAX_NUMBER_OF_SESSION_RULES = 5000;
+    return w;
+  };
+  const initial = restart();
+  const sender = {...options, id: initial.chrome.runtime.id, url: origin + "/options.html", origin};
+  const {data} = initial;
+  const hasRoutes = () => [50, 64, 65, 66].every(id => data.rules.some(r => r.id === id));
+  assert.equal((await initial.send(sender, get)).settings.enabled, false);
+  assert.equal(data.rules.length, 0);
+  assert.ok((await initial.send(sender, patch({enabled: true, mode: "listed", pausedSites: ["pause.test"],
+    blocklist: ["deny.test"], allowlist: ["allowed.test"]}))).ok);
+  assert.ok(hasRoutes());
+  assert.ok(!data.staticAds);
+  assert.ok(data.rules.find(r => r.id === 5).condition.requestDomains.includes("pause.test"));
+  assert.ok(data.rules.find(r => r.id === 3).priority > data.rules.find(r => r.id === 5).priority);
+  const expected = structuredClone(data.rules);
+  // A 0.2.6 update loses the enabled static set, but the settings survive.
+  const ids = JSON.parse(readFileSync(path.join(__dirname, "../extension/legacy-ad-rules.json"), "utf8"))
+    .map(rule => rule.id);
+  data.rules = data.rules.filter(rule => !ids.includes(rule.id));
+  data.staticAds = false;
+  const upgraded = restart(data);
+  assert.ok((await upgraded.send(sender, get)).ok);
+  assert.ok(hasRoutes());
+  const ordered = rules => [...rules].sort((a, b) => a.id - b.id);
+  assert.deepEqual(ordered(data.rules), ordered(expected));
+  const next = restart(data);
+  next.chrome.declarativeNetRequest.isRegexSupported = async () => { throw new Error("Unnecessary revalidation"); };
+  assert.ok((await next.send(sender, get)).ok);
+  assert.equal(next.counts.rules, 0);
+  assert.ok(hasRoutes());
+  assert.ok((await next.send(sender, patch({enabled: false}))).ok);
+  const disabled = restart(data);
+  assert.equal((await disabled.send(sender, get)).settings.enabled, false);
+  assert.equal(data.rules.length, 0);
+  assert.equal(data.staticAds, false);
+});
+
+test("Firefox promotes a growing catalog before releasing dynamic ads and survives a rejected transition", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const w = worker(undefined, true, origin);
+  const sender = {...options, id: w.chrome.runtime.id, url: origin + "/options.html", origin};
+  const {data} = w;
+  const dnr = w.chrome.declarativeNetRequest;
+  dnr.MAX_NUMBER_OF_DYNAMIC_RULES = dnr.MAX_NUMBER_OF_SESSION_RULES = 5000;
+  assert.ok((await w.send(sender, patch({enabled: true, mode: "listed"}))).ok);
+  const old = structuredClone(data.rules);
+  assert.ok(old.some(rule => rule.id === 64));
+  const full = importList("Full", Array.from({length: 4980}, (_, i) => "https://feed.test/entry/" + i).join("\n"));
+  const change = dnr.updateEnabledRulesets;
+  dnr.updateEnabledRulesets = async () => { throw new Error("Ruleset refused"); };
+  assert.equal((await w.send(sender, full)).ok, false);
+  assert.deepEqual(data.rules, old);
+  assert.equal(data.feeds.size, 0);
+  dnr.updateEnabledRulesets = change;
+  const write = dnr.updateDynamicRules;
+  dnr.updateDynamicRules = async delta => {
+    if (delta.removeRuleIds?.includes(50)) assert.equal(data.staticAds, true);
+    await write(delta);
+    assert.ok(data.rules.length <= 5000);
+  };
+  assert.ok((await w.send(sender, full)).ok);
+  assert.ok(data.staticAds);
+  assert.ok(!data.rules.some(rule => rule.id === 64));
+  assert.equal(data.rules.filter(rule => rule.id >= 100).length, 4980);
+  assert.ok((await w.send(sender, removeList("Full"))).ok);
+  assert.ok((await w.send(sender, patch({blockResources: false}))).ok);
+  assert.ok(!data.staticAds);
+  assert.ok((await w.send(sender, patch({blockResources: true}))).ok);
+  assert.ok(data.rules.some(rule => rule.id === 64));
+});
+
+test("Firefox restores the prior catalog and manual policy if a large import or restore fails after promotion", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const restart = data => {
+    const w = worker(data, true, origin);
+    const dnr = w.chrome.declarativeNetRequest;
+    dnr.MAX_NUMBER_OF_DYNAMIC_RULES = dnr.MAX_NUMBER_OF_SESSION_RULES = 5000;
+    return w;
+  };
+  const full = importList("Full", Array.from({length: 4960}, (_, i) => "https://feed.test/restore/" + i).join("\n"));
+  const source = restart();
+  const sender = {...options, id: source.chrome.runtime.id, url: origin + "/options.html", origin};
+  assert.ok((await source.send(sender, patch({enabled: true, mode: "listed"}))).ok);
+  assert.ok((await source.send(sender, full)).ok);
+  const token = webcrypto.randomUUID();
+  assert.ok((await source.send(sender, {type: "exportBackup", token})).ok);
+  for (const restore of [false, true]) {
+    const w = restart();
+    const {data} = w;
+    assert.ok((await w.send(sender, patch({enabled: true, mode: "listed", blocklist: ["manual.test"],
+      pausedSites: ["pause.test"]}))).ok);
+    assert.ok((await w.send(sender, importList("Old", "prior.test"))).ok);
+    // Native replacement can reorder the catalog marker and the restored feed.
+    const committed = () => data.rules.filter(rule => rule.id === 3 || rule.id === 4 || rule.id === 5 || rule.id >= 100)
+      .sort((a, b) => a.id - b.id);
+    const prior = structuredClone(committed());
+    assert.ok(prior.find(rule => rule.id === 5).condition.requestDomains.includes("pause.test"));
+    assert.ok(data.rules.some(rule => rule.id === 64));
+    if (restore) data.transfer = source.data.transfer;
+    w.failures.store = true;
+    const failure = await w.send(sender, restore ? {type: "restoreBackup", token} : full);
+    assert.equal(failure.error, "storageError");
+    const cold = restart(data);
+    assert.ok((await cold.send(sender, get)).ok);
+    assert.equal(data.rollback, undefined);
+    assert.deepEqual([...data.feeds.keys()], ["Old"]);
+    assert.deepEqual(committed(), prior);
+    assert.ok(data.staticAds);
+    assert.ok(!data.rules.some(rule => rule.id === 64));
+    // The browser resets static activation on upgrade. Recover the old,
+    // small catalog using the durable backend without re-reading its payload.
+    data.staticAds = false;
+    const upgraded = restart(data);
+    assert.ok((await upgraded.send(sender, get)).ok);
+    assert.ok(data.rules.some(rule => rule.id === 64));
+    assert.equal(upgraded.counts.payloadReads, 0);
+  }
+});
+
 test("Firefox keeps a full 0.2.4 catalog through migration, restart, toggling and backup restore", async () => {
   const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
   const prior = worker(undefined, true, origin);
@@ -1386,6 +2661,7 @@ test("Firefox keeps a full 0.2.4 catalog through migration, restart, toggling an
   function restart() {
     const w = worker(data, true, origin);
     w.chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES = 5000;
+    w.chrome.declarativeNetRequest.MAX_NUMBER_OF_SESSION_RULES = 5000;
     return w;
   }
   function verifyCatalog() {
@@ -1861,6 +3137,295 @@ test("replacing a local copy is explicit and bound to the list the user selected
   assert.deepEqual([...data.feeds.get(name).rules[0].condition.requestDomains], ["second.example"]);
 });
 
+test("Firefox publishes restored settings only after the catalog or rollback commits", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const token = "78a79acf-d759-48d0-a639-5199b12886e6";
+  const w = worker(undefined, true, origin);
+  const editor = {...options, id: w.chrome.runtime.id, origin, url: origin + "/options.html"};
+  assert.ok((await w.send(editor, patch({enabled: false, language: "en"}))).ok);
+  assert.ok((await w.send(editor, {type: "exportBackup", token})).ok);
+  const staged = w.data.transfer;
+  const previous = (await w.send(editor, patch({enabled: true, blocklist: ["manual.test"]}))).settings;
+  assert.ok((await w.send(editor, importList("Previous", "previous.test"))).ok);
+  const events = [];
+  let listNotices = 0;
+  w.chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.listRefreshRevision) listNotices++;
+    if (area === "local" && changes.settings) events.push({
+      enabled: changes.settings.newValue.enabled, journal: !!w.data.rollback, lists: [...w.data.feeds.keys()],
+      pending: w.data.local.restorePending
+    });
+  });
+  const restore = {type: "restoreBackup", token};
+  w.failures.store = true;
+  assert.equal((await w.send(editor, restore)).error, "storageError");
+  assert.deepEqual((await w.send(editor, get)).settings, previous);
+  assert.deepEqual(events, [{enabled: true, journal: false, lists: ["Previous"], pending: true}]);
+  assert.equal(w.data.local.restorePending, false);
+  assert.equal(listNotices, 1);
+  w.data.transfer = staged;
+  assert.ok((await w.send(editor, restore)).ok);
+  assert.deepEqual(events.slice(1), [{enabled: false, journal: false, lists: [], pending: true}]);
+  assert.equal(listNotices, 2);
+  assert.equal(w.data.local.restorePending, false);
+  assert.equal(w.data.rollback, undefined);
+});
+
+test("Firefox resumes a pending restore notice only after validating the committed or rolled back policy", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const initial = worker(undefined, true, origin);
+  const editor = {...options, id: initial.chrome.runtime.id, origin, url: origin + "/options.html"};
+  const settings = name => patch({enabled: true, mode: "listed", blocklist: [name + ".test"],
+    pausedSites: ["pause-" + name + ".test"]});
+  const previous = (await initial.send(editor, settings("previous"))).settings;
+  const current = (await initial.send(editor, settings("current"))).settings;
+  assert.ok((await initial.send(editor, importList("Saved", "feed.test"))).ok);
+  for (const rollback of [false, true]) {
+    for (const failure of [null, "native", "scripts"]) {
+      // The event page stopped after staging preferences. The catalog
+      // transaction decides whether the recovery journal still exists.
+      const data = structuredClone(initial.data);
+      data.local.restorePending = true;
+      if (rollback) data.rollback = structuredClone(previous);
+      const expected = rollback ? previous : current;
+      const w = worker(data, true, origin);
+      const api = w.chrome.declarativeNetRequest;
+      const read = api.getSessionRules;
+      let verified = 0, scriptChecks = 0;
+      api.getSessionRules = async filter => {
+        const rules = await read(filter);
+        // Listed mode has no session rules. Even this empty pool must be checked.
+        if (filter?.ruleIds.length === 2 && filter.ruleIds.includes(1) && filter.ruleIds.includes(7)) {
+          verified++;
+          if (failure === "native" && verified === 1) return [{id: 1, action: {type: "block"}}];
+        }
+        return rules;
+      };
+      const registered = w.chrome.scripting.getRegisteredContentScripts;
+      w.chrome.scripting.getRegisteredContentScripts = async filter => {
+        if (filter.ids.includes("youtube-player-data")) {
+          scriptChecks++;
+          if (failure === "scripts" && scriptChecks === 1) throw Error("Script registry unavailable");
+        }
+        return registered(filter);
+      };
+      const notices = [], documents = [];
+      w.chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && changes.settings) notices.push({
+          policy: changes.settings.newValue, verified, journal: !!data.rollback,
+          pending: data.local.restorePending, lists: !!changes.listRefreshRevision
+        });
+      });
+      w.chrome.tabs.query = async query => query?.discarded === false ? [{id: 20}] : [];
+      w.chrome.tabs.sendMessage = async (id, message) => {
+        if (message.type === "refreshDocumentSettings") documents.push([id, structuredClone(message)]);
+      };
+      if (failure) {
+        const reply = await w.send(editor, get);
+        if (failure === "native" && !rollback) assert.equal(reply.recovery, true);
+        else assert.equal(reply.error, "storageError");
+        assert.equal(data.local.restorePending, true);
+        assert.equal(!!data.rollback, rollback && failure === "native");
+        assert.deepEqual(data.local.settings, failure === "native" ? current : expected);
+        assert.deepEqual(notices, []);
+        assert.deepEqual(documents, []);
+      }
+      const active = await w.send(editor, get);
+      assert.equal(active.recovery, undefined);
+      assert.deepEqual(active.settings, expected);
+      assert.equal(scriptChecks, failure === "scripts" ? 2 : 1);
+      assert.equal(data.local.restorePending, false);
+      assert.equal(data.rollback, undefined);
+      assert.deepEqual(data.local.settings, expected);
+      assert.ok(data.rules.find(rule => rule.id === 3).condition.requestDomains.includes(expected.blocklist[0]));
+      assert.deepEqual(notices, [{policy: expected, verified: failure ? 2 : 1, journal: false, pending: true, lists: true}]);
+      assert.deepEqual(documents, [[20, {type: "refreshDocumentSettings"}]]);
+      assert.equal(w.counts.payloadReads, 0);
+      const next = worker(data, true, origin);
+      next.chrome.storage.onChanged.addListener(changes => { if (changes.settings) notices.push(changes); });
+      assert.deepEqual((await next.send(editor, get)).settings, expected);
+      assert.equal(notices.length, 1);
+      assert.equal(next.counts.rules, 0);
+    }
+  }
+});
+
+test("Firefox retries a lost restore notice with the latest settings without restoring twice", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const w = worker(undefined, true, origin);
+  const editor = {...options, id: w.chrome.runtime.id, origin, url: origin + "/options.html"};
+  const token = webcrypto.randomUUID();
+  assert.ok((await w.send(editor, patch({enabled: true, blocklist: ["saved.test"]}))).ok);
+  assert.ok((await w.send(editor, {type: "exportBackup", token})).ok);
+  assert.ok((await w.send(editor, patch({blocklist: ["other.test"]}))).ok);
+  w.failures.notice = true;
+  const restore = await w.send(editor, {type: "restoreBackup", token});
+  assert.ok(restore.ok);
+  assert.deepEqual(restore.settings.blocklist, ["saved.test"]);
+  assert.equal(w.data.local.restorePending, true);
+  assert.equal(w.data.transfer, undefined);
+  const revision = w.data.version;
+  const latest = (await w.send(editor, patch({blocklist: ["newer.test"]}))).settings;
+  const events = [];
+  for (const retry of [true, false]) {
+    const wake = worker(w.data, true, origin);
+    wake.chrome.storage.onChanged.addListener(changes => {
+      if (changes.settings) events.push(changes.settings.newValue);
+    });
+    assert.deepEqual((await wake.send(editor, get)).settings, latest);
+    assert.equal(w.data.local.restorePending, false);
+    assert.deepEqual(events, [latest]);
+    assert.equal(w.data.version, revision);
+    assert.equal(wake.counts.rules, 0);
+    if (retry) assert.equal((await wake.send(editor, {type: "restoreBackup", token})).error, "invalidBackup");
+  }
+});
+
+test("incomplete native writes cannot commit a restore or retire a recovery journal", async () => {
+  const token = "d704190f-de31-4ae3-8db3-885d993f12b3";
+  for (const origin of [undefined, "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252"]) {
+    const w = worker(undefined, true, origin);
+    const editor = origin ? {...options, id: w.chrome.runtime.id, origin, url: origin + "/options.html"} : options;
+    assert.ok((await w.send(editor, patch({enabled: true, blocklist: ["restored.test"]}))).ok);
+    assert.ok((await w.send(editor, {type: "exportBackup", token})).ok);
+    const previous = (await w.send(editor, patch({blocklist: ["original.test"]}))).settings;
+    const dnr = w.chrome.declarativeNetRequest;
+    const write = dnr.updateDynamicRules;
+    let omit = true;
+    dnr.updateDynamicRules = change => {
+      if (!omit || !change.addRules?.some(rule => rule.id === 3)) return write(change);
+      omit = false;
+      return write({...change, addRules: change.addRules.filter(rule => rule.id !== 3)});
+    };
+    assert.equal((await w.send(editor, {type: "restoreBackup", token})).error, "storageError");
+    assert.equal(omit, false);
+    assert.deepEqual((await w.send(editor, get)).settings, previous);
+    assert.equal(w.data.rollback, undefined);
+    assert.ok(w.data.rules.find(rule => rule.id === 3).condition.requestDomains.includes("original.test"));
+
+    const cold = structuredClone(w.data);
+    cold.rollback = structuredClone(previous);
+    cold.local.settings = {enabled: false};
+    cold.rules = cold.rules.filter(rule => rule.id !== 3);
+    const restarting = worker(cold, true, origin);
+    const api = restarting.chrome.declarativeNetRequest;
+    const commit = api.updateDynamicRules;
+    api.updateDynamicRules = async () => {};
+    assert.equal((await restarting.send(editor, get)).error, "storageError");
+    assert.deepEqual(cold.rollback, previous);
+    assert.equal(cold.local.settings.enabled, false);
+    api.updateDynamicRules = commit;
+    assert.deepEqual((await restarting.send(editor, get)).settings, previous);
+    assert.equal(cold.rollback, undefined);
+    assert.ok(cold.rules.find(rule => rule.id === 3).condition.requestDomains.includes("original.test"));
+  }
+});
+
+test("Firefox private storage isolates provisional settings from old invalidations and channel failures", async () => {
+  const storage = readFileSync(path.join(__dirname, "../firefox/firefox-storage.js"), "utf8");
+  const events = [], writes = [], broadcasts = [], saved = {};
+  const staged = Promise.withResolvers(), release = Promise.withResolvers();
+  let channel, closed = true, abort = false;
+  const connection = {
+    transaction(name, mode, options) {
+      assert.equal(name, "records");
+      assert.equal(mode, "readwrite");
+      const changes = {};
+      writes.push({durability: options?.durability, changes});
+      const tx = {objectStore: () => ({put(value, key) { changes[key] = structuredClone(value); }})};
+      queueMicrotask(async () => {
+        if (writes.length === 1) {
+          staged.resolve();
+          await release.promise;
+        }
+        if (abort) return tx.onabort();
+        Object.assign(saved, changes);
+        tx.oncomplete();
+      });
+      return tx;
+    }
+  };
+  const ctx = vm.createContext({
+    location: {pathname: "/_generated_background_page.html"},
+    indexedDB: {open() {
+      const request = {result: connection};
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    }},
+    BroadcastChannel: class {
+      constructor() { channel = this; }
+      postMessage(keys) {
+        broadcasts.push([...keys]);
+        if (closed) throw new Error("Channel closed");
+      }
+    },
+    browser: {runtime: {sendMessage: async message => {
+      assert.equal(message.type, "getSettings");
+      return {ok: true, settings: {enabled: true}};
+    }}}
+  });
+  vm.runInContext(storage, ctx);
+  ctx.NetwardenStorageChanges.addListener(changes => {
+    if (changes.settings) events.push(changes.settings.newValue?.enabled);
+  });
+  const store = ctx.NetwardenPrivateStorage;
+  const pendingWrite = store.stageRestore({enabled: false});
+  await staged.promise;
+  assert.deepEqual(writes, [{durability: "strict", changes: {settings: {enabled: false}, restorePending: true}}]);
+  assert.deepEqual(saved, {});
+  assert.deepEqual(broadcasts, []);
+  assert.deepEqual(events, []);
+  release.resolve();
+  const publish = await pendingWrite;
+  assert.deepEqual(saved, {settings: {enabled: false}, restorePending: true});
+  assert.deepEqual(broadcasts, []);
+  await channel.onmessage({data: ["settings"]});
+  assert.deepEqual(events, []);
+  ctx.location.pathname = "/options.html";
+  await channel.onmessage({data: ["settings"]});
+  assert.deepEqual(events, [true]);
+  ctx.location.pathname = "/_generated_background_page.html";
+  await publish();
+  const keys = ["settings", "listRefreshRevision"];
+  assert.deepEqual(broadcasts, [keys]);
+  assert.deepEqual(events, [true, false]);
+  assert.equal(writes.length, 1);
+  assert.equal(saved.restorePending, true);
+  // A successful post followed by an aborted acknowledgement may repeat
+  // the invalidation, but must never reverse the committed preferences.
+  closed = false;
+  abort = true;
+  await store.publishRestore(saved.settings);
+  assert.deepEqual(writes[1].changes, {restorePending: false});
+  assert.deepEqual(saved, {settings: {enabled: false}, restorePending: true});
+  abort = false;
+  await store.publishRestore(saved.settings);
+  assert.deepEqual(writes[2].changes, {restorePending: false});
+  assert.deepEqual(saved, {settings: {enabled: false}, restorePending: false});
+  assert.deepEqual(broadcasts, [keys, keys, keys]);
+  assert.deepEqual(events, [true, false, false, false]);
+  events.length = 0;
+  await store.set({settings: {enabled: true}});
+  assert.deepEqual(writes[3], {durability: undefined, changes: {settings: {enabled: true}}});
+  assert.deepEqual(broadcasts[3], ["settings"]);
+  assert.deepEqual(events, [true]);
+
+  ctx.location.pathname = "/options.html";
+  const pending = [];
+  ctx.browser.runtime.sendMessage = () => new Promise(resolve => pending.push(resolve));
+  const first = channel.onmessage({data: ["settings"]});
+  const second = channel.onmessage({data: ["settings"]});
+  pending[1]({ok: true, settings: {enabled: false}});
+  await second;
+  pending[0]({ok: true, settings: {enabled: true}});
+  await first;
+  assert.deepEqual(events, [true, false]);
+  const recovery = channel.onmessage({data: ["settings"]});
+  pending[2]({ok: true, recovery: true, settings: {enabled: true}});
+  await recovery;
+  assert.deepEqual(events, [true, false, undefined]);
+});
+
 test("an interrupted restore keeps the previous catalog, settings and network rules", async () => {
   const token = "ea6051a3-0942-4171-92c4-ef0579ab253e";
   const {send, data, failures} = worker();
@@ -1876,6 +3441,7 @@ test("an interrupted restore keeps the previous catalog, settings and network ru
     failures[failure] = true;
     assert.equal((await send(options, {type:"restoreBackup", token})).error, "storageError");
     assert.deepEqual((await send(popup, get)).settings, old);
+    assert.ok(firstMask(data));
     assert.deepEqual([...data.feeds.keys()], ["Old"]);
     assert.deepEqual(structuredClone(data.rules).sort((a,b) => a.id-b.id), oldRules);
     assert.equal(data.rollback, undefined);
@@ -1885,6 +3451,7 @@ test("an interrupted restore keeps the previous catalog, settings and network ru
   data.rules = [];
   const restarted = worker(data);
   assert.deepEqual((await restarted.send(popup, get)).settings, old);
+  assert.ok(firstMask(data));
   assert.deepEqual(structuredClone(data.rules).sort((a,b) => a.id-b.id), oldRules);
   assert.equal(data.rollback, undefined);
 });
@@ -1978,6 +3545,32 @@ test("catalog changes cancel queued refreshes and pending file reads for obsolet
   await running;
   assert.deepEqual(calls, ["permission", "/active-a", "/active-b", "/retained"]);
   assert.deepEqual([...w.data.feeds.get("replaced").rules[0].condition.requestDomains], ["replacement.test"]);
+});
+
+test("cold scheduling projects legacy metadata without committing it or reading native payloads", async () => {
+  const url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt";
+  const name = url.slice(8);
+  const other = name + "?extra";
+  for (const origin of [undefined, "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252"]) {
+    const data = {local: {settings: {enabled: true, mode: "listed"}}, session: {}, rules: [],
+      feeds: new Map([name, other].map(label => [label, {entry: {ids: [], summary: {name: label}}, rules: []}]))};
+    const w = worker(data, true, origin);
+    const alarms = [], requests = [];
+    w.chrome.alarms.create = async (id, value) => alarms.push({id, value});
+    w.useTransport(async address => { requests.push(address); throw new Error("Offline"); });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(alarms.length, 1);
+    assert.equal(alarms[0].value.periodInMinutes, 60);
+    assert.equal(w.counts.payloadReads, 0);
+    assert.equal(w.counts.rules, 0);
+    assert.deepEqual(requests, []);
+    assert.equal(data.feeds.get(name).entry.source, undefined);
+    w.chrome.alarms.onAlarm.emit({name: alarms[0].id});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests, [url]);
+    assert.equal(data.feeds.get(name).entry.source.dnsEndAnchors, true);
+    assert.equal(data.feeds.get(other).entry.source.type, "snapshot");
+  }
 });
 
 test("the AdGuard DNS preset upgrades identical bytes once and resumes conditional checks", async () => {
@@ -2759,8 +4352,10 @@ test("site levels keep link modes, frame isolation, security switches and native
   const page = {...website, tab: w.tab, url: target.url, origin: "https://mail.test"};
   w.tab.incognito = false;
   await w.send(options, patch({enabled: true, mode: "external", blockUnsafePasswords: true}));
+  assert.ok(firstMask(w.data));
   const counts = {...w.counts};
   assert.equal((await w.send(popup, change)).ok, true);
+  assert.equal(firstMask(w.data), undefined);
   assert.deepEqual(w.data.local.settings.siteLevels, ["mail.test essential"]);
   assert.equal(w.counts.rules, counts.rules);
   assert.equal(w.counts.builds, counts.builds);
@@ -2785,7 +4380,9 @@ test("site levels keep link modes, frame isolation, security switches and native
   w.failures.local = true;
   assert.equal((await w.send(popup, upgrade)).ok, false);
   assert.equal((await w.send(page, get)).settings.filterLevel, "essential");
+  assert.equal(firstMask(w.data), undefined);
   assert.equal((await w.send(popup, upgrade)).ok, true);
+  assert.ok(firstMask(w.data));
   assert.equal((await w.send(page, get)).settings.filterLevel, "enhanced");
   const pause = {...change, expectedLevel: "enhanced", level: "pause"};
   assert.equal((await w.send(popup, pause)).ok, true);
@@ -2996,4 +4593,26 @@ test("cold recovery restores the old dynamic rules before retrying a failed pref
   assert.deepEqual((await w.send(options, get)).settings, saved);
   assert.deepEqual(w.data.local.settings, saved);
   assert.equal(w.data.rollback, undefined);
+});
+
+test("a live pause is session-only and requires explicit top-domain and tab exclusion support", async () => {
+  const supported = {TOP_DOMAINS: "topDomains", EXCLUDED_TAB_IDS: "excludedTabIds"};
+  const pause = {enabled: true, pausedSites: ["news.example"], blocklist: ["manual.example"]};
+  for (const keys of [undefined, {}, {TOP_DOMAINS: "topDomains"}, {EXCLUDED_TAB_IDS: "excludedTabIds"}, supported]) {
+    const {send, data} = worker(undefined, true, undefined, keys);
+    assert.ok((await send(options, patch(pause))).ok);
+    assert.equal(data.rules.some(rule => rule.id === 9), false);
+    const live = data.sessionRules.find(rule => rule.id === 9);
+    assert.equal(Boolean(live), keys === supported);
+    if (live) {
+      assert.equal(live.action.type, "allow");
+      assert.deepEqual(live.condition.topDomains, ["news.example"]);
+      assert.deepEqual(live.condition.excludedTabIds, [-1]);
+      assert.ok(live.condition.resourceTypes.includes("script"));
+      assert.ok(!live.condition.resourceTypes.includes("main_frame"));
+      assert.ok(data.rules.find(rule => rule.id === 3).priority > live.priority);
+      assert.ok((await send(options, patch({pausedSites: []}))).ok);
+      assert.ok(!data.sessionRules.some(rule => rule.id === 9));
+    }
+  }
 });

@@ -82,6 +82,36 @@ def archives(entries):
     return extension, artwork
 
 
+def chromium_worker(files, read):
+    # Older revisions keep their original loader. Only join an explicitly
+    # marked list of tracked local scripts, preserving order and source text.
+    if "background.js" not in files:
+        return None
+    worker = read("background.js")
+    marker = b"// Inline local worker dependencies in the Chromium package."
+    if marker not in worker:
+        return None
+    header, _, body = worker.partition(marker)
+    match = re.match(rb'\s*if \(typeof importScripts === "function"\) \{\s*importScripts\(([^()]*)\);\s*\}', body)
+    if not match or header.strip() != b'"use strict";':
+        raise SystemExit("Review the Chromium worker loader.")
+    names = json.loads(b"[" + match[1] + b"]")
+    if (not names or not all(isinstance(name, str) and re.fullmatch(r"[a-z0-9-]+\.js", name)
+                             and name in files and name != "background.js" for name in names)
+            or len(names) != len(set(names))):
+        raise SystemExit("Expected distinct tracked local worker scripts.")
+    parts = [header]
+    for name in names:
+        parts.append(b"// " + name.encode("ascii") + b"\n" + read(name) + b"\n;\n")
+    parts.append(body[match.end():])
+    return b"".join(parts)
+
+
+def chromium_archive(files, entries):
+    worker = chromium_worker(files, lambda name: source_bytes(files[name], entries[files[name]]))
+    return files if worker is None else {**files, "background.js": worker}
+
+
 def firefox_archive(files, entries, manifest):
     def read(name):
         path = files[name]
@@ -208,7 +238,7 @@ def main():
         firefox = firefox_archive(extension, entries, manifest)
         package(ROOT / "dist" / f"netwarden-{version}-firefox.zip", firefox, entries)
         return
-    package(ROOT / "dist" / f"netwarden-{version}.zip", extension, entries)
+    package(ROOT / "dist" / f"netwarden-{version}.zip", chromium_archive(extension, entries), entries)
     package(ROOT / "dist" / "netwarden-watchcat-kit.zip", artwork, entries)
 
 
