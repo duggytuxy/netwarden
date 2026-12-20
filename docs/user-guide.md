@@ -2,7 +2,7 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.8 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To test NETwarden 0.2.9 locally, open `chrome://extensions` in a test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Open the extension popup on a web page. On a recognized webmail page, the reminder opens the same controls in a separate tab. Controls opened in a separate tab apply globally.
 
@@ -10,7 +10,9 @@ On a fresh installation, protection starts **off** and **Blocklist only** is sel
 
 Firefox on desktop and Android now uses a package without the Chromium load event. You do not need to change your settings or reimport your lists.
 
-When you update to NETwarden 0.2.8, the extension asks the browser to restore filtering on eligible tabs without reloading them or discarding a draft. Open the popup to check the installed version and the site's protection level. Updating does not turn protection on if you had it off.
+When you update to NETwarden 0.2.9, the extension asks the browser to restore filtering on eligible tabs without reloading them or discarding a draft. Open the popup to check the installed version and the site's protection level. Updating does not turn protection on if you had it off.
+
+On Chromium, the extension checks saved settings and browser rules after an update. It checks imported lists against their local copies separately. On LinkedIn it can restore hidden placements after a theme change. A brief empty space can remain while a frame is being identified. Keep the cache intact. If a placement persists, note the version, site level and whether the issue affects the feed or sidebar. Avoid sharing personal browsing data.
 
 Let Chromium finish the update automatically. During replacement, the browser may let requests through or cancel legitimate requests. Local tests reproduced this during forced reloads and during an automatic update on Vivaldi. Save important work before manually reloading the extension. When the browser reports a reload, NETwarden reconnects eligible tabs and checks manual blocks and pauses. A paused tab may briefly filter resources before its exception takes effect. If a form submission was interrupted, check its status before trying again. NETwarden never resends it.
 
@@ -30,7 +32,9 @@ The browser controls when it replaces an extension. Some requests can pass durin
 
 With cosmetic filtering enabled, Balanced and Enhanced can hide common advertising slots while the regular settings load. This first step only runs on ordinary top-level web pages. If the profile has a paused site, an allowlist entry or a site set to Essential, all pages wait for their own settings. You can keep your exceptions. No new switch or permission is needed.
 
-### First activation in 0.2.8
+On a large list, Chromium can restore a saved site pause and start blocking the updated tracker rule in one operation. Manual blocks still apply to the paused site. During the browser's replacement step, a newly covered request may pass or an older paused tab may briefly lose access to a resource. Check the popup before retrying an action. If you sent a form, check its status first.
+
+### First activation in 0.2.9
 
 1. In a regular window, review **7 HTTPS lists with automatic updates** in the popup or settings. The box starts checked on a new profile with no imported lists. [Review the seven sources and download addresses](../README.md#default-lists).
 2. Clear the box to start without subscriptions, or leave it checked to have your browser contact the providers. Select **Turn on globally** or **Enable** in the separate tab. Changing the checkbox alone starts no downloads.
@@ -89,7 +93,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.8 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.9 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -133,11 +137,11 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.2.8 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.9 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
-3. On a fresh installation, review the [first activation choice](#first-activation-in-028) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
+3. On a fresh installation, review the [first activation choice](#first-activation-in-029) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
 
 Check the hostname in the popup before using the [site controls](#pause-one-site). Pause also affects subdomains. Essential and Enhanced apply to the exact hostname. **Turn off everywhere** affects all sites.
 
@@ -207,7 +211,7 @@ Only visits that match an enabled deceptive-link rule or an imported list qualif
 
 The following three protections are on by default and take effect when the firewall is enabled.
 
-- **Block ad and tracker requests** uses a small offline starter set for known endpoints, including DoubleClick ad delivery, Google Analytics, the Facebook tracking pixel, and the LinkedIn and Pinterest conversion tags. On LinkedIn it blocks the sponsored `/li/tscp/sct` redirect. On supported video sites it also targets ad delivery and click redirects. Regular player and job URLs remain accessible in Blocklist only mode. Chromium can stop matching scripts, images, frames and other page requests before loading them. With this setting on, manual domain rules and imported lists also cover eligible resource requests. Turning it off keeps link filtering available.
+- **Block ad and tracker requests** uses a small offline starter set for known endpoints, including DoubleClick ad delivery, Google Analytics, the Meta Pixel and the LinkedIn and Pinterest conversion tags. On `connect.facebook.net`, the built-in rule blocks `/fbevents.js` and localized paths such as `/fr_FR/fbevents.js`, including query strings. The rule leaves `sdk.js` and direct visits available. Your manual rules and imported lists can also affect these requests. On LinkedIn it blocks the sponsored `/li/tscp/sct` redirect. On supported video sites it also targets ad delivery and click redirects. Regular player and job URLs remain accessible in Blocklist only mode. Chromium can stop matching scripts, images, frames and other page requests before loading them. With this setting on, manual domain rules and imported lists also cover eligible resource requests. Turning it off keeps link filtering available.
 - **Block misleading links** checks for a username or password embedded in an HTTP or HTTPS address. In `https://accounts.example@shop.test/`, the destination host is `shop.test`. Legitimate services can also use this syntax. For a trusted destination, allow the specific hostname or turn off this check. It also detects an official domain embedded in another hostname and lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton domains formed by replacing one or two Latin letters with selected Greek or Cyrillic characters. These hostname checks also cover direct address-bar visits. Ordinary internationalized names are supported. New phishing sites can use ordinary-looking URLs. To block domains reported by a threat feed, import the optional **HaGeZi Threat Intelligence mini** preset.
 - **Hide ad spaces** collapses recognizable AdSense, Google Publisher Tag, AMP and Ezoic placements, including ones inserted after the page loads. On IT-Connect, it removes empty Ezoic placements below the menu and inside articles. On supported video sites it hides recognized inline ads even after the original placeholder is replaced, and pauses their autoplay videos. An allowlist entry for the document host or turning off **Hide ad spaces** restores the original layout. Unmarked placeholders can still appear.
 
@@ -332,9 +336,9 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
-When you go back or forward to a cached page, NETwarden 0.2.8 retries the settings request once if it gets no reply. With visual filtering on, Balanced and Enhanced reclaim empty sidebar space in the last rows of the TV guide. The search invitation stays visible if the main search link is unavailable. On Firefox, the page can apply its settings before the toolbar counter finishes updating.
+When you go back or forward to a cached page, NETwarden 0.2.9 retries the settings request once if it gets no reply. With visual filtering on, Balanced and Enhanced reclaim empty sidebar space in the last rows of the TV guide. The search invitation stays visible if the main search link is unavailable. On Firefox, the page can apply its settings before the toolbar counter finishes updating.
 
-NETwarden 0.2.8 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
+NETwarden 0.2.9 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
 
 Updating to NETwarden 0.2.4 preserves the existing backup format and your choices. Custom HTTPS labels show the server origin and current list position. The number can change when lists are added or removed. Keep exported files private because they contain full subscription addresses. If an unfinished transfer expires after an hour, start the transfer again.
 
@@ -362,7 +366,7 @@ For a signed update, download the new CRX, change the file path and version in t
 
 The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, saved site pauses, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
-NETwarden 0.2.8 checks the browser's core filtering rules before completing a restore. If the browser stops before the new list catalog is saved, NETwarden attempts to restore your previous settings and lists at the next start. If the catalog was already saved, the backup becomes the saved configuration even if the confirmation did not appear. Check your manual blocks, pauses and lists before retrying. To retry, select the backup file again. Keep the original file until you have verified the result.
+NETwarden 0.2.9 checks the browser's core filtering rules before completing a restore. If the browser stops before the new list catalog is saved, NETwarden attempts to restore your previous settings and lists at the next start. If the catalog was already saved, the backup becomes the saved configuration even if the confirmation did not appear. Check your manual blocks, pauses and lists before retrying. To retry, select the backup file again. Keep the original file until you have verified the result.
 
 If Firefox loses the reply during a restore, the settings page clears the file selection and requests the active settings once. The file stays on your device. NETwarden does not repeat the import or reuse a subscription decision. If the page cannot confirm the result, reopen settings and check which rules and lists are active before selecting the file again.
 

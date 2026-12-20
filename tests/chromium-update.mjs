@@ -14,7 +14,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.7.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.8.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -27,19 +27,20 @@ function verifySignature(file, directory) {
     "Chromium rejected the CRX signature");
 }
 
-function packageVersion(file) {
-  return execFileSync("python3", ["-c",
-    `import json, sys, zipfile
+function packageJson(file, name) {
+  const contents = execFileSync("python3", ["-c",
+    `import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    manifest = archive.getinfo("manifest.json")
-    if manifest.file_size > 64 * 1024:
-        raise ValueError("Unexpected manifest size")
-    with archive.open(manifest) as stream:
+    entry = archive.getinfo(sys.argv[2])
+    if entry.file_size > 64 * 1024:
+        raise ValueError("Unexpected JSON entry size")
+    with archive.open(entry) as stream:
         raw = stream.read(64 * 1024 + 1)
-    if len(raw) != manifest.file_size:
-        raise ValueError("Invalid manifest size")
-    print(json.loads(raw)["version"])`,
-    file], {encoding: "utf8"}).trim();
+    if len(raw) != entry.file_size:
+        raise ValueError("Invalid JSON entry size")
+    sys.stdout.buffer.write(raw)`,
+    file, name], {encoding: "utf8"});
+  return JSON.parse(contents);
 }
 
 async function workerVersion(browser, extensionUrl) {
@@ -64,8 +65,8 @@ test("a signed Chromium update preserves filter modes, configured protection, im
   assert.equal(currentId, previousId, "The candidate must use the previous package identity");
   for (const file of [previousFile, currentFile]) verifySignature(file, join(temp, "validation"));
   const profile = join(temp, "profile");
-  const previous = packageVersion(previousFile);
-  const current = packageVersion(currentFile);
+  const previous = packageJson(previousFile, "manifest.json").version;
+  const current = packageJson(currentFile, "manifest.json").version;
   assert.ok(current.localeCompare(previous, "en", {numeric: true}) > 0, "The update must have a newer version");
   const rules = [
     {name: "first.txt", text: "deny-feed.test\n@@||safe.deny-feed.test^\nhttp://path-feed.test/block?i=1"},
@@ -194,6 +195,25 @@ test("a signed Chromium update preserves filter modes, configured protection, im
       protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
       restrictScriptSources: false, scriptProfiles: [], pausedSites: [], ...saved
     });
+    // The catalog can be unchanged while the native conversion rule needs
+    // replacement. Inspect the active backend before changing any setting.
+    const backend = await updated.options.evaluate(`(async () => {
+      const dnr = chrome.declarativeNetRequest;
+      const rulesetId = "legacy_ad_routes";
+      if ((await dnr.getEnabledRulesets()).includes(rulesetId)) {
+        return (await dnr.getDisabledRuleIds({rulesetId})).includes(60) ? null : "packaged";
+      }
+      return (await dnr.getDynamicRules({ruleIds: [60]})).find(rule => rule.id === 60);
+    })()`);
+    const packaged = packageJson(currentFile, "legacy-ad-rules.json").find(rule => rule.id === 60);
+    const conversion = backend === "packaged" ? packaged : backend;
+    assert.equal(conversion?.action.type, "block");
+    assert.equal(conversion.condition.regexFilter, packaged.condition.regexFilter);
+    assert.equal(conversion.condition.isUrlFilterCaseSensitive, true);
+    assert.ok(conversion.condition.requestDomains.includes("connect.facebook.net"));
+    const pattern = new RegExp(conversion.condition.regexFilter);
+    assert.ok(pattern.test("https://connect.facebook.net/en_US/fbevents.js"));
+    assert.ok(!pattern.test("https://connect.facebook.net/en_US/sdk.js"));
     const after = await updated.send({type: "getLists"});
     assert.deepEqual(after.lists, lists);
     if (categories) {

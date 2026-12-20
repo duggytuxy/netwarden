@@ -43,10 +43,12 @@ const localizedVideoHost = "fr." + videoDomain;
 const adRelay = "https://delivery.trafficjunky.net";
 const idnFixture = new URL("https://g\u043eogle.com").hostname;
 const doubleIdnFixture = new URL("https://g\u043e\u03bfgle.com").hostname;
+const metaHost = "connect.facebook.net";
 const conversionPixels = [
   ["px.ads.linkedin.com", "/collect/?pid=fixture", "/collection"],
   ["ct.pinterest.com", "/v3/?event=pagevisit", "/v30/"],
   ["s.pinimg.com", "/ct/core.js", "/media/photo.jpg"],
+  [metaHost, "/en_US/fbevents.js?sample=1", "/en_US/sdk.js"],
   ["pub.dv.tech", "/dvtag/sample/pub.js", "/dvtag-preview/example.js"]
 ];
 const fixture = `<!doctype html><meta charset="utf-8"><title>Local inbox fixture</title>
@@ -83,6 +85,11 @@ async function localServer(temp) {
   let stalledImage;
   const server = createServer({ key: await readFile(keyFile), cert }, (req, res) => {
     recordReceipt(hits, { host: req.headers.host, path: req.url, method: req.method });
+    if (req.headers.host === metaHost) {
+      res.writeHead(200, {"content-type": "text/javascript", "cache-control": "no-store"});
+      res.end("document.currentScript.dataset.ran = 'yes';");
+      return;
+    }
     if (req.headers.host === "safe.destination.test" && req.url === "/warning-follow-up") {
       followUp.promise.then(() => {
         res.writeHead(200, {"content-type": "text/html", "cache-control": "no-store"});
@@ -1408,11 +1415,36 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
             assert.equal(site.hits.some(hit => hit.host === host && hit.path === path), allowed, url);
           }
         }
-        await set({allowlist: [conversionPixels[0][0]]});
+        async function script(path, allowed) {
+          const hits = () => site.hits.filter(hit => hit.host === metaHost && hit.path === path).length;
+          const before = hits();
+          const observed = await tab.evaluate(`new Promise(resolve => {
+            const node = document.createElement('script');
+            node.onload = () => resolve(node.dataset.ran === 'yes');
+            node.onerror = () => resolve(false);
+            node.src = ${JSON.stringify("https://" + metaHost + path)};
+            document.head.append(node);
+          })`);
+          assert.equal(observed, allowed, path);
+          assert.equal(hits(), before + Number(allowed), path);
+        }
+        const pixel = "/fr_FR/fbevents.js?version=1";
+        await script(pixel, false);
+        await script("/fbevents.js", false);
+        await script("/en_US/sdk.js", true);
+        await script("/en_US/fbevents.js.map", true);
+        await set({allowlist: [metaHost]});
+        await script(pixel, true);
+        await set({blocklist: [metaHost]});
+        await script(pixel, false);
+        await set({blocklist: [], allowlist: [], blockResources: false});
+        await script(pixel, true);
+        await set({blockResources: true, allowlist: [conversionPixels[0][0]]});
+        await script(pixel, false);
         assert.ok(await tab.evaluate("fetch('https://px.ads.linkedin.com/collect/?exception', {mode:'no-cors'}).then(()=>true,()=>false)"));
       } finally {
         await tab.close();
-        await set({allowlist: []});
+        await set({allowlist: [], blocklist: [], blockResources: true});
       }
     });
 

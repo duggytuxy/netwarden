@@ -51,6 +51,10 @@ globalThis.NetwardenProtectionRules = (() => {
   const deliveryRoute = "([a-z0-9._-]+[.])?(" + videoSites.map(site => site.replace(".", "[.]")).join("|") +
     ")(:[0-9]+)?/_xa/(ads(_batch)?|deep-ssp)/?([?]|$)";
 
+  const trackerPattern = "^https?://[a-z]+[.](dv[.]tech/dvtag/|(ads[.][a-z]+[.][a-z0-9:]+/collect/?|" +
+    "[a-z]+(t[.][a-z0-9:]+/v3/?|g[.][a-z0-9:]+/ct/core[.]js)|" +
+    "facebook[.][a-z0-9:]+/([a-z]{2}_[A-Z]{2}/)?fbevents[.]js)([?]|$))";
+
   function build(settings) {
     const rules = [];
     if (!settings.enabled) return rules;
@@ -110,15 +114,16 @@ globalThis.NetwardenProtectionRules = (() => {
           regexFilter: "^https?://[^/]*(e[.][a-z0-9:]+/_[xz]/|y[.][a-z0-9:]+/(ads|deep-ssp)[?]" +
             "zone_id=[0-9]+&redirect=1&format=popunder(&|$)|r[.][a-z0-9:]+/(gtm[.]js|ns[.]html)[?]id=GTM-)" }
       }, {
-        // Match conversion pixels and ad measurements at endpoint boundaries.
-        // Only a port can follow these canonical hosts. The compact suffix
-        // keeps the expression within Chromium's compiled pattern budget.
+        // The domain list and anchored label count work together. Only
+        // LinkedIn has four labels. Among the three-label hosts, Pinterest
+        // and Pinimg end their middle label in t and g. The last label may
+        // include a port. Sharing this slot keeps Chromium's regex and list
+        // budgets intact. Check the cross-host tests before adding a host.
         id: 60, priority: 2, action: { type: "block" },
         condition: { requestDomains: ["px.ads.linkedin.com", "dc.ads.linkedin.com", "ct.pinterest.com", "s.pinimg.com",
-          "pub.dv.tech"],
+          "pub.dv.tech", "connect.facebook.net"],
           resourceTypes: ["sub_frame", ...imageTypes, ...pingTypes, "script", "xmlhttprequest"],
-          regexFilter: "^https?://(pub[.]dv[.]tech/dvtag/|((px|dc)[.]ads[.]linkedin[.]com[:0-9]*/collect/?|" +
-            "ct[.]pinterest[.]com[:0-9]*/v3/?|s[.]pinimg[.]com[:0-9]*/ct/core[.]js)([?]|$))",
+          regexFilter: trackerPattern,
           isUrlFilterCaseSensitive: true }
       }, {
         // Quality reports share a path with other player calls. Match the named streaming statistics event.
@@ -172,5 +177,5 @@ globalThis.NetwardenProtectionRules = (() => {
     return rules;
   }
 
-  return Object.freeze({ build, dedicatedHost, trackerHosts, resourceTypes: Object.freeze(resourceTypes) });
+  return Object.freeze({ build, dedicatedHost, trackerHosts, trackerPattern, resourceTypes: Object.freeze(resourceTypes) });
 })();
