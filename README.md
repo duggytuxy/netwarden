@@ -16,6 +16,12 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
   <a href="https://addons.mozilla.org/firefox/addon/netwarden/"><img src="branding/firefox-add-ons.png" alt="NETwarden on Firefox Add-ons" height="46"></a>
 </p>
 
+## What's new in [0.2.9](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.9)
+
+NETwarden reconnects eligible Chromium tabs after an update and restores filtering on LinkedIn feeds and profiles without reloading your drafts. The built-in filters now target the Meta Pixel loader while leaving the neighboring login SDK available. Existing settings and lists stay in place. No new browser permissions are required.
+
+Manual blocks still take precedence over a site pause. During replacement, a newly covered request can briefly pass or an older paused tab can temporarily block a resource. [Update behavior and limits](docs/user-guide.md)
+
 ## Features at a glance
 
 | Feature | What you can do with NETwarden |
@@ -37,7 +43,7 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
 | **Misleading links and phishing** | Detect embedded sign-in credentials, official domains disguised inside another hostname, and selected Greek or Cyrillic lookalikes of Apple, GitHub, Google, Microsoft, Outlook, PayPal and Proton. An optional threat feed adds domains reported for phishing or malware. |
 | **Navigation warnings** | Both editions can show an automatic warning for a deceptive link intercepted on a page. For an eligible network block in a regular Chromium tab, choose **Review block** from the toolbar to see the hostname and matching rules or lists. You can go back or, when available, accept the risk for one visit to the exact address. [How to read a warning](docs/user-guide.md#navigation-warnings) |
 | **Webmail reminder** | Open the extension controls from a dismissible reminder on recognized Gmail, Outlook, Yahoo Mail, AOL Mail, Proton Mail and Fastmail pages. Confirm activation inside NETwarden. Recognition uses the mailbox address locally. Enabling protection applies your rules across accessible sites. |
-| **Ad and tracker requests** | Block known ad delivery, analytics, tracking pixels and conversion requests before they load, plus recognized ad redirects and popunders on supported video sites. Built-in rules cover DoubleClick, Google Analytics, the Meta pixel and LinkedIn and Pinterest conversion tags. The same switch extends manual and imported rules to page resources. The built-in rules include 24 dedicated hosts for measurement, ad auctions and advertising ID matching. |
+| **Ad and tracker requests** | Block known ad delivery, analytics, tracking pixels and conversion requests before they load, plus recognized ad redirects and popunders on supported video sites. Built-in rules cover DoubleClick, Google Analytics, the Meta Pixel loader (`fbevents.js`) and tracking pixel, and LinkedIn and Pinterest conversion tags. The loader rule leaves Meta's login SDK available. The same switch extends manual and imported rules to page resources. The built-in rules include 24 dedicated hosts for measurement, ad auctions and advertising ID matching. |
 | **Cosmetic filtering** | **Hide ad spaces** collapses recognized ad slots and empty containers, including placements added after load. It recognizes AdSense, Google Publisher Tag, AMP, Ezoic, Revive, EthicalAds and other marked placements. It also checks for controls and embedded content before collapsing shared reservations. On Scribd, it hides identified bottom banners and promotions between pages while keeping reader controls visible. On supported video sites it also hides inline ads and pauses their autoplay. Allow the page host or turn off this switch to restore its layout. |
 | **LinkedIn profiles** | With **Hide ad spaces** on, recognized sponsored slots at the top and bottom of the right column collapse when you open or switch profiles. This includes Spotlight and Work With Us cards. The profile cards between the slots stay visible. Network filtering also blocks the sponsored click redirect. |
 | **YouTube player and tracking** | Remove recognized player ads and block dedicated ad delivery, impressions, streaming statistics and player event logging. The built-in rules allow playback and watch-time reports on the regular YouTube site so that YouTube can save progress when watch history is enabled. NETwarden blocks those reports on privacy-enhanced embed hosts. |
@@ -58,8 +64,8 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
 | **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
 | **Web filtering metrics** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
 | **Audit exports** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
-| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.8 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
-| **Updates with open tabs** | On installation or update, NETwarden restores its link guard without reloading accessible pages, so an unsent draft and its selection stay in place. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.9 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Updates with open tabs** | NETwarden 0.2.9 checks settings, registered scripts and browser rules after Chromium updates. It checks imported rules in the background and can reconnect missed pages without reloading a draft. Brief gaps remain possible during browser replacement. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
 | **Resource use** | Chromium applies network rules while the Manifest V3 background worker sleeps. In three paired runs with NETwarden 0.1.9 on Linux with Chromium 158, one tab and 224,076 domain entries, median extra browser memory (PSS) was **24.6 MiB at idle**. Loading ten local pages with ten images each added **17 ms of CPU time per page** and **60.7 MiB of PSS** just after the last load. |
@@ -69,7 +75,7 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
 
 ### Default lists
 
-On a fresh 0.2.8 installation in a regular window, **7 HTTPS lists with automatic updates** is checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
+On a fresh 0.2.9 installation in a regular window, **7 HTTPS lists with automatic updates** is checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
 
 | List | What it covers | Publisher or maintainer | HTTPS source |
 | --- | --- | --- | --- |
@@ -162,7 +168,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.8-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.9-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
@@ -174,7 +180,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.8.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.9.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -185,12 +191,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the official signed CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. For a disposable test key, use the ID printed by the signer. The example below uses the official 0.2.8 package.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the official signed CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and set both the file path and version to match your download. For a disposable test key, use the ID printed by the signer. The example below uses a local 0.2.9 build. Match the extension ID to your test key.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.8.crx",
-     "external_version": "0.2.8"
+     "external_crx": "/absolute/path/to/netwarden-0.2.9.crx",
+     "external_version": "0.2.9"
    }
    ```
 

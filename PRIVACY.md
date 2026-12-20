@@ -1,12 +1,12 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.2.8 for Chrome and Chromium and 0.1.18 through 0.2.8 for desktop Firefox. Coverage for Firefox on Android runs from NETwarden 0.1.20 through 0.2.8. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
+This policy covers NETwarden 0.1.9 through 0.2.9 for Chrome and Chromium and 0.1.18 through 0.2.9 for desktop Firefox. Coverage for Firefox on Android runs from NETwarden 0.1.20 through 0.2.9. NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
-During an update, NETwarden 0.2.8 can compare a limited number of stylesheets in the current document with its packaged rules. The comparison stays in memory. It sends no stylesheet, URL or page content to a server and creates no browsing history.
+During an update, NETwarden 0.2.9 can compare a limited number of stylesheets in the current document with its packaged rules. The comparison stays in memory. It sends no stylesheet, URL or page content to a server and creates no browsing history.
 
-The browser can register a temporary script to hide common advertising slots as a regular page starts. Its registration contains no saved domains, settings or history. Sites can observe layout changes and their timing. Private windows and embedded frames wait for the regular settings check.
+The browser can register a temporary script to hide common advertising slots and identified LinkedIn placements as a regular page starts. Its registration contains no saved domains, settings or history. Sites can observe layout changes and their timing. Private windows and embedded frames wait for the regular settings check.
 
-NETwarden 0.2.8 retries a missing settings response inside the browser. This retry sends no page data to a server and requires no browsing history.
+After a Chromium update, NETwarden keeps eligible tab IDs in memory for up to five seconds to reconnect missed pages. It checks registered scripts and compares locally stored filters with browser rules without fetching the lists again for this check. On LinkedIn it observes layout changes to restore removed styles. NETwarden 0.2.9 retries a missing settings response inside the browser. This retry sends no page data to a server and requires no browsing history.
 
 Since 0.2.4, the background context resolves site pauses before sending settings to isolated scripts. It omits the pause list and withholds manual rule lists from inactive documents. Custom HTTPS list labels omit the path and query in the options page. The full address remains in local subscription storage and in exported backups. Temporary transfers expire after one hour. This limit does not delete exported files.
 
@@ -18,7 +18,7 @@ Since 0.2.2, [Test a destination](docs/user-guide.md#test-a-destination) runs on
 
 ## Counting list domains
 
-In 0.2.8, **Count unique domains** runs only when you request it in a regular settings window. The browser reads the domain rules from your imported lists locally, one list at a time. The settings page receives totals for unique names and duplicates. The count makes no network requests and uses no browsing history, open tabs or visited URLs. It leaves the original lists separate.
+In 0.2.9, **Count unique domains** runs only when you request it in a regular settings window. The browser reads the domain rules from your imported lists locally, one list at a time. The settings page receives totals for unique names and duplicates. The count makes no network requests and uses no browsing history, open tabs or visited URLs. It leaves the original lists separate.
 
 ## Protection dashboard
 
@@ -69,13 +69,13 @@ The Firefox package uses the same permissions on desktop and Android. On both pl
 
 ## When your browser contacts another service
 
-On a fresh 0.2.8 installation in a regular window, **7 HTTPS lists with automatic updates** is checked before first activation. Opening the popup or settings does not subscribe you. Clear the box before activating protection to avoid these downloads. Leaving it checked when you activate protection queues requests to the providers of the [seven default lists](README.md#default-lists). An upgrade does not subscribe an existing profile.
+On a fresh 0.2.9 installation in a regular window, **7 HTTPS lists with automatic updates** is checked before first activation. Opening the popup or settings does not subscribe you. Clear the box before activating protection to avoid these downloads. Leaving it checked when you activate protection queues requests to the providers of the [seven default lists](README.md#default-lists). An upgrade does not subscribe an existing profile.
 
 **Add default lists** requests missing subscriptions. You can also import individual lists. **Remove** stops future checks for that list. Restarting or reactivating protection leaves it removed. The other five presets and all 18 categories remain optional. Each provider sees the requests for the files it serves. NETwarden sends providers no page content, visited addresses or browsing history.
 
 If you import a list from an HTTPS address, your browser requests that address on import and approximately hourly while the browser is running, including when filtering is off. The host receives your connection's IP address, the requested path and any query parameters. If a subscription URL contains an access token, the host receives that token. Updates can also send cache validators that the host supplied on an earlier download. Requests omit cookies and referrers and reject redirects.
 
-On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The named presets and local file imports work without this permission. On Firefox, manually entering the address of one of the seven presets still counts as a custom subscription. Version 0.2.8 adds no browser permissions.
+On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The named presets and local file imports work without this permission. On Firefox, manually entering the address of one of the seven presets still counts as a custom subscription. Version 0.2.9 adds no browser permissions.
 
 All 18 [category switches](README.md#category-subscriptions) are optional. Turning one on immediately requests its fixed HTTPS address. The server can infer the selected category from the path. The browser checks listed domains locally and sends no visited addresses or browsing history to classify a site. Opening the dashboard does not trigger a list download.
 
@@ -97,7 +97,7 @@ For a custom URL, the recipient is the host you choose. To stop further schedule
 
 ## Backups and removal
 
-In 0.2.8, format 8 records a public preset identifier and its HTTPS address only for subscriptions added as one of the seven presets. This lets a restore distinguish a named preset from a custom address and resume the five fixed downloads for **uBlock filters** when authorized. A change between a custom URL and a named preset requires review even if the address stays the same. Restored entries with no saved rules stay offline. Backups without those subscriptions use the earlier compatible format. Formats 1 through 7 remain readable.
+In 0.2.9, format 8 records a public preset identifier and its HTTPS address only for subscriptions added as one of the seven presets. This lets a restore distinguish a named preset from a custom address and resume the five fixed downloads for **uBlock filters** when authorized. A change between a custom URL and a named preset requires review even if the address stays the same. Restored entries with no saved rules stay offline. Backups without those subscriptions use the earlier compatible format. Formats 1 through 7 remain readable.
 
 When you select Export backup, NETwarden creates a file containing your preferences, saved site pauses, manual domains, imported rules and subscription addresses. These may include private URLs and tokens. Backups exclude warning records and one-time permissions, the automatic blocklist, tab counts and file permissions. From 0.1.16, previously subscribed addresses can resume checks after restoration. Since 0.2.1, Firefox also asks for review when the profile currently manages one of the 15 addresses added in that release through a category switch. A backup does not transfer control of the subscription to a switch. You can keep the saved rules offline without granting the optional permission. For new or changed subscriptions, the options page shows their server origins. You can keep the new sources offline or authorize hourly checks. The review omits URL paths and query strings. Linked files require fresh permission. You control any exported copies and can delete them like other files.
 

@@ -916,7 +916,59 @@ test("an older worker reply cannot undo an authenticated settings notification",
   assert.equal(p.payloads.filter(m => m.type === "getSettings").length, 2);
 });
 
-test("only a transient initial read failure retries once, without overriding newer choices", async () => {
+test("cold Chromium documents retry lost replies with a limit and never retry a refusal", async () => {
+  for (const scenario of ["late", "permanent", "refused", "paused", "gecko"]) {
+    const p = page({url: "https://www.linkedin.com/feed/", firefox: scenario === "gecko",
+      initialReply: Promise.resolve({ok: false, error: scenario === "refused" ? "notAllowed" : "storageError"})});
+    let attempts = 1;
+    p.chrome.runtime.sendMessage = async () => {
+      if (++attempts === 3 && scenario === "late") return {ok: true, settings: {enabled: true}};
+      throw new Error("Missing reply");
+    };
+    await settle();
+    p.tick(150);
+    await settle();
+    if (scenario === "paused") p.change({enabled: false});
+    for (const delay of [500, 1250, 5000]) {
+      p.tick(delay);
+      await settle();
+    }
+    assert.equal(attempts, {late: 3, permanent: 4, refused: 1, paused: 2, gecko: 2}[scenario]);
+    assert.equal(p.document.adoptedStyleSheets.length, Number(scenario === "late"));
+  }
+});
+
+test("an isolated replacement can reconnect an unanswered guard once without replaying stale settings", async () => {
+  for (const stale of [false, true]) {
+    const reply = Promise.withResolvers();
+    const p = page({initialReply: reply.promise, settings: {enabled: !stale}});
+    p.signalUpdate();
+    p.inject();
+    p.signalUpdate();
+    await settle();
+    reply.resolve({ok: true, settings: {enabled: stale}});
+    await settle();
+    assert.deepEqual(p.messages, ["getSettings", "getSettings"]);
+    assert.equal(p.document.adoptedStyleSheets.length, Number(!stale));
+  }
+});
+
+test("a uniform first mask covers confirmed LinkedIn reservations and expires without a reply", async () => {
+  for (const host of ["www.linkedin.com", "www.linkedin.com.example"]) {
+    const profile = page({url: "https://" + host + "/in/example/", marker: "before", initialReply: new Promise(() => {})});
+    const [mask] = profile.document.adoptedStyleSheets;
+    assert.equal(mask.css.includes("right-rail-ad-banner"), host === "www.linkedin.com");
+    assert.equal(mask.css.includes("promoted-badge"), host === "www.linkedin.com");
+    profile.tick(150);
+    assert.equal(profile.document.adoptedStyleSheets.length, 0);
+    const replaced = page({url: "https://" + host + "/feed/", update: true,
+      settings: {enabled: false}, sheets: [mask]});
+    await settle();
+    assert.equal(replaced.document.adoptedStyleSheets.length, 0);
+  }
+});
+
+test("only a transient initial read failure retries, without overriding newer choices", async () => {
   for (const error of ["notAllowed", "storageError"]) {
     const p = page({settings: {enabled: true, mode: "all"}, initialReply: Promise.resolve({ok: false, error})});
     await settle();

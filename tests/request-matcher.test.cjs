@@ -199,6 +199,47 @@ test("conversion pixels and their loader match only the published tracking paths
   }
 });
 
+test("the shared conversion rule keeps each path on its exact host in both engines", async () => {
+  const meta = "connect.facebook.net";
+  const routes = new Map([
+    ["px.ads.linkedin.com", "/collect/"], ["dc.ads.linkedin.com", "/collect/"],
+    ["ct.pinterest.com", "/v3/"], ["s.pinimg.com", "/ct/core.js"],
+    ["pub.dv.tech", "/dvtag/sample.js"], [meta, "/en_US/fbevents.js"]
+  ]);
+  for (const firefox of [false, true]) {
+    const {match, state, matcher, reads} = setup({}, firefox);
+    const rule = state.rules.find(rule => rule.id === 60);
+    assert.deepEqual(new Set(rule.condition.requestDomains), new Set(routes.keys()));
+    const script = {type: "script"};
+    const url = "https://" + meta + routes.get(meta);
+    assert.equal(await match(url, script), 60);
+    assert.equal(reads(), 0, "a native tracker match does not require the feed index");
+    for (const [host, own] of routes) {
+      for (const path of new Set(routes.values())) {
+        const url = "https://" + host + path + "?sample=1";
+        assert.equal(await match(url, script), path === own ? 60 : null, url);
+        assert.equal(await match("https://cdn." + host + path, script), null, url);
+      }
+    }
+    for (const path of ["/fr_FR/fbevents.js?sample=1", "/pt_BR/fbevents.js#view", "/fbevents.js"]) {
+      const url = "http://" + meta + ":8443" + path;
+      assert.equal(await match(url, script), 60);
+      assert.equal(await match(url, {type: "xmlhttprequest"}), 60);
+      assert.deepEqual([...matcher.directNavigation(new URL(url), state.rules)], []);
+    }
+    for (const prefs of [{blockResources: false}, {enabled: false}, {pausedSites: ["source.test"]}]) {
+      assert.equal(await setup(prefs, firefox).match(url, script), null);
+    }
+    for (const path of ["/en_US/sdk.js", "/en_US/sdk/xfbml.customerchat.js", "/en_US/fbevents.js.map",
+      "/en_US/fbevents.js/next", "/login?next=/en_US/fbevents.js", "/assets/fbevents.js",
+      "/en_US/fbeventsXjs", "/en_US/FBevents.js", "/en_US/sdk.js?name=fbevents.js"]) {
+      assert.equal(await match("https://" + meta + path, script), null, path);
+    }
+    assert.equal(await match("https://connect.facebook.net.example/en_US/fbevents.js", script), null);
+    assert.equal(await match(url, {type: "main_frame", initiator: undefined}), null);
+  }
+});
+
 test("reader telemetry is distinct from documents, identity, consent and billing", async () => {
   const {match} = setup();
   const off = setup({blockResources: false});

@@ -142,6 +142,13 @@
     const frameWithFeedback = "div:not(:has(> :not(iframe, dialog))) > " + blankFrame + ":has(~ " + adFeedback + ")";
     const rail = ":is(.ad-banner, .ad-banner-container, .right-rail-ad-banner, [data-ad-banner])";
     const ad = ":is(" + trackedLink + ", " + explicitFrame + ")";
+    // Neither a shared ad link nor a label alone identifies a paid post.
+    // Recycled cards, quoted posts and open editors must remain usable.
+    const post = ':is(div.feed-shared-update-v2, div[data-view-name="feed-full-update"])';
+    const editors = ':is(form, textarea, [contenteditable], [role="textbox"], dialog[open], [role="dialog"])';
+    const paidPost = ":is(" + post + ":has(" + badge + "):has(" + trackedLink + "), " +
+      'main li[data-is-sponsored="true"], main div[componentkey*="urn:li:sponsoredContentV2:"])' +
+      ":not(" + editors + ", " + editors + " *):not(:has(" + post + ", article, " + editors + "))";
     const spotlightCard = creative + ":has(" + card + ")";
     const markedFrame = "iframe:has(> " + frameMarker + ")";
     // Flatten only the reservation around an identified ad. Text siblings stay in flow.
@@ -162,9 +169,11 @@
       wrapper + ":has(" + path + explicitFrame + ":only-of-type, " + path + blankFrame + " ~ " + adFeedback + ")" +
       ":not(:has(" + path + ":not(iframe, dialog:not([open]))))"
     );
+    const paidRail = rail + ":has(> " + ad + ":only-child)";
     profileAds = {
-      workCard,
-      local: ad + ", " + rail + ":has(> " + ad + ":only-child)" + hide +
+      workCard, paidPost, placement: [paidRail, spotlightCard, explicitFrame].join(", "),
+      preview: [paidPost, paidRail, spotlightCard, explicitFrame, commonSlots].join(", "),
+      local: paidPost + ", " + ad + ", " + paidRail + hide +
         [spotlightCard, workCard, markedFrame, frameWithFeedback].join(", ") + collapseSlot +
         [shell, ...profileShells].join(", ") + " { display: contents !important; }",
       embedded: ":root:has(> head > " + spotlightMeta + ") " + spotlightCard + ", " + workCard + collapseSlot
@@ -289,14 +298,15 @@
     // Most open documents already have the current sheet. Parse older
     // templates only when a plausible alternative actually needs comparison.
     // Keep these caches local to this one recovery in this one document.
-    let match, previews, previous, prefixed;
+    let match, previews, previous, prefixed, priorProfile;
     function parse(text) {
       const template = new CSSStyleSheet();
       template.replaceSync(text);
       return template.cssRules;
     }
     function suffix() {
-      return activeCss.slice(css.length) + (enhanced ? enhancedRules() : "");
+      const tail = activeCss.slice(css.length);
+      return (profileAds ? tail.replace(profileAds.paidPost + ", ", "") : tail) + (enhanced ? enhancedRules() : "");
     }
     function legacy(full) {
       if (!globalThis.NetwardenFirefox) return [];
@@ -317,6 +327,10 @@
         return true;
       }
       if (expected && same(expected)) return true;
+      // Older LinkedIn sheets predate the guarded feed selector. Compare
+      // the entire old template before replacing one unique match.
+      if (expected && profileAds && rules.length === expected.length && activeCss.includes(profileAds.local) &&
+          same(priorProfile ??= parse(css + suffix()))) return true;
       // The preceding Firefox build used a different wrapper prefix.
       // Compare the entire private template, including any site rules.
       if (globalThis.NetwardenFirefox && expected && rules.length === expected.length && firstText.startsWith(":where(")) {
@@ -324,7 +338,9 @@
       }
       // All previews and older unprefixed wrappers start with :is().
       if (!firstText.startsWith(":is(")) return false;
-      if (rules.length === 1 && (previews ??= [parse(commonSlots), ...legacy(false)]).some(same)) return true;
+      if (rules.length === 1 && (previews ??= [parse(commonSlots), ...legacy(false),
+        ...(linkedInOrigin.test(globalThis.origin) && window.top === window ? [parse(linkedInAds(true, false).preview)] : [])
+      ]).some(same)) return true;
       return expected && rules.length === expected.length && (previous ??= legacy(true)).some(same);
     }
     try {
@@ -340,13 +356,14 @@
     return match;
   }
 
-  // Only common layout rules can run before the first settings reply.
+  // Only passive layout rules can run before the first settings reply.
   // Never start site observers, change event handling or trust a page marker.
   function preview() {
     if (!awaitingPolicy || updatePending || sheet || document.readyState !== "loading") return;
     try {
       sheet = new CSSStyleSheet();
-      activeCss = commonSlots;
+      activeCss = linkedInOrigin.test(globalThis.origin) && window.top === window ?
+        linkedInAds(true, false).preview : commonSlots;
       previewTimer = setTimeout(cancelPreview, 150);
       restoreSheet();
     } catch { cancelPreview(); }
@@ -393,6 +410,11 @@
     if (previous) document.adoptedStyleSheets = installed.filter(item => item !== previous);
   }
 
+  function sheetIntact() {
+    const rules = sheet.cssRules;
+    return !sheet.disabled && !sheet.media?.length && rules?.length === ruleCount && rules?.[0] === firstRule;
+  }
+
   function restoreSheet(force = false) {
     if (!sheet) return;
     const installed = document.adoptedStyleSheets;
@@ -406,11 +428,8 @@
     const missing = sheetIndex < 0;
     // A framework may reuse our sheet with a nonempty replacement. Check
     // identity and size without serializing any page-controlled CSS.
-    const rules = sheet.cssRules;
-    const media = sheet.media;
-    if (force || missing || sheet.disabled || media?.length ||
-        rules?.length !== ruleCount || rules?.[0] !== firstRule) {
-      if (media?.length) media.mediaText = "";
+    if (force || missing || !sheetIntact()) {
+      if (sheet.media?.length) sheet.media.mediaText = "";
       sheet.replaceSync(enhanced ? activeCss + enhancedRules() : activeCss);
       ruleCount = sheet.cssRules?.length;
       firstRule = sheet.cssRules?.[0];
@@ -1152,8 +1171,11 @@
   function watchSheetTransitions(isLive) {
     const controller = new AbortController();
     const options = {signal: controller.signal};
+    let settleRoute;
     function check(event) {
-      if (event.isTrusted && !document.hidden && isLive()) restoreSheet();
+      if (!event.isTrusted || document.hidden || !isLive()) return;
+      restoreSheet();
+      if (event.type === "navigatesuccess" || event.type === "popstate") settleRoute?.();
     }
     window.addEventListener("load", check, options);
     document.addEventListener("visibilitychange", check, options);
@@ -1161,7 +1183,67 @@
     document.addEventListener("scrollend", check, options);
     if (window.navigation) window.navigation.addEventListener("navigatesuccess", check, options);
     else window.addEventListener("popstate", check, options);
-    return () => controller.abort();
+    // A late LinkedIn theme swap can drop the sheet without any DOM event.
+    // Observe layout changes, including a known placement inside a fixed
+    // height feed. Never watch the entire subtree or poll the document.
+    let sizes, frame, pending, settled;
+    if (linkedInOrigin.test(globalThis.origin) && typeof ResizeObserver === "function") {
+      let repairedAt = -Infinity;
+      const live = () => !controller.signal.aborted && !document.hidden && sheet && isLive();
+      function schedule() {
+        pending = undefined;
+        if (!live()) return;
+        frame = requestAnimationFrame(now => {
+          frame = undefined;
+          if (!live()) return;
+          repairedAt = now;
+          restoreSheet();
+        });
+      }
+      sizes = new ResizeObserver(entries => {
+        for (const {target} of entries) if (!target.isConnected) sizes.unobserve(target);
+        if (pending !== undefined || frame !== undefined || !live()) return;
+        if (document.adoptedStyleSheets[sheetIndex] === sheet && sheetIntact()) return;
+        // A second theme replacement inside the cooldown still needs repair.
+        const wait = repairedAt + 250 - performance.now();
+        if (wait > 0) pending = setTimeout(schedule, wait);
+        else schedule();
+      });
+      function observe() {
+        sizes.disconnect();
+        if (document.documentElement) sizes.observe(document.documentElement);
+        const rail = Document.prototype.querySelector.call(document, profileAds.placement);
+        const card = Document.prototype.querySelector.call(document, profileAds.paidPost);
+        if (rail) sizes.observe(rail);
+        if (card) sizes.observe(card);
+      }
+      function settle() {
+        if (settled !== undefined) return;
+        // A fixed-height feed can recycle both placements during hydration.
+        // Rebind once, even if no layout change reached the observer.
+        settled = setTimeout(() => {
+          settled = undefined;
+          if (!live()) return;
+          observe();
+          restoreSheet();
+        }, 1000);
+      }
+      function start() {
+        observe();
+        settle();
+      }
+      settleRoute = settle;
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", start, {...options, once: true});
+      } else start();
+    }
+    return () => {
+      controller.abort();
+      sizes?.disconnect();
+      if (settled !== undefined) clearTimeout(settled);
+      if (pending !== undefined) clearTimeout(pending);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }
 
   function tvGuideAds() {

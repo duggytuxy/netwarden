@@ -159,7 +159,10 @@ export async function testSiteCosmetics(open, set) {
       for (const id of hidden) assert.equal(displayed[id], false, host + " should hide " + id);
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
       if (host === "fr.scribd.com") await testReader(page, set, host);
-      if (host === "www.linkedin.com") await testProfileFeedbackSlot(page, set);
+      if (host === "www.linkedin.com") {
+        await testProfileFeedbackSlot(page, set);
+        await testLinkedInFeed(page, set);
+      }
       if (host === "www.youtube.com") {
         await testYouTubeLayout(page, set);
         await testYouTubePanels(page, set);
@@ -684,6 +687,73 @@ async function testReader(page, set, host) {
   }
   await page.evaluate("document.getElementById('insert').innerHTML = '<button>Next page</button>'");
   assert.deepEqual(await layout(), [143, 0, true]);
+}
+
+async function testLinkedInFeed(page, set) {
+  const badge = '<span data-testid="promoted-badge">Promoted</span>';
+  const link = '<a href="/li/tscp/sct?campaign=local">Offer</a>';
+  const signals = badge + link;
+  const post = 'class="feed-shared-update-v2"';
+  const markup = `
+    <main style="height:420px;overflow:hidden">
+      <div id="label" ${post}>${badge}<a href="/li/tscp/sct-more">Other route</a></div>
+      <ul><li id="paid-item" data-is-sponsored="true">Placement</li></ul>
+      <div id="paid-post" data-view-name="feed-full-update">${signals}Paid post</div>
+      <div id="paid-card" ${post}>${signals}Paid card</div>
+      <div id="paid-component" componentkey="item:urn:li:sponsoredContentV2:123">Placement</div>
+      <ul><li id="organic" data-is-sponsored="false">Update</li></ul>
+      <div id="unpaid" componentkey="item:urn:li:sponsoredContentV2-other">Article</div>
+      <div id="shared" ${post}>${link}Shared link</div>
+      <div id="quoted" ${post}><article>${signals}Quoted article</article></div>
+      <div ${post}>${signals}<div id="reply" role="textbox">Draft reply</div></div>
+      <div id="draft" ${post} contenteditable="true">${signals}Draft post</div>
+      <div ${post}>${signals}<textarea id="input-draft">Draft</textarea></div>
+      <div role="dialog"><div id="preview" ${post}>${signals}Post preview</div></div>
+    </main>`;
+  const paid = ["paid-post", "paid-card", "paid-item", "paid-component"];
+  const controls = ["organic", "unpaid", "shared", "label", "quoted", "reply", "draft", "input-draft", "preview"];
+  const visible = () => visibleIds(page, [...paid, ...controls]);
+  // Start with the feed already mounted, as on replacement of an open tab.
+  await set({cosmeticFiltering: false});
+  await until("profile stylesheet removed", () => page.evaluate("!document.adoptedStyleSheets.length"));
+  await page.evaluate("document.body.innerHTML = " + JSON.stringify(markup));
+  assert.deepEqual(await visible(), [...paid, ...controls]);
+  await set({cosmeticFiltering: true});
+  await until("all paid posts collapse", async () => !(await visibleIds(page, paid)).length);
+  assert.deepEqual(await visible(), controls);
+
+  // Keep the viewport and root height constant. The post itself must signal
+  // both losses, without a scroll, a navigation or another settings message.
+  const repairs = await page.evaluate(`(async () => {
+    // Let the one-time hydration check finish so it cannot hide a missed repair.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const theme = new CSSStyleSheet();
+    theme.replaceSync('#shared { font-weight: 700 }');
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const paid = document.getElementById('paid-item');
+    const results = [];
+    for (let pass = 0; pass < 2; pass++) {
+      // Let the observer see the collapsed state before each theme swap.
+      await frame();
+      await frame();
+      document.adoptedStyleSheets = [theme];
+      const exposed = paid.getClientRects().length > 0;
+      const limit = performance.now() + 2000;
+      while (paid.getClientRects().length && performance.now() < limit) await frame();
+      results.push([exposed, !paid.getClientRects().length, document.adoptedStyleSheets.includes(theme),
+        document.adoptedStyleSheets.length, getComputedStyle(document.getElementById('shared')).fontWeight]);
+    }
+    return results;
+  })()`);
+  assert.deepEqual(repairs, [[true, true, true, 2, "700"], [true, true, true, 2, "700"]]);
+  assert.deepEqual(await visible(), controls);
+  await page.evaluate("document.querySelector('#paid-card a').href = '/jobs/view/1'");
+  assert.deepEqual(await visible(), ["paid-card", ...controls], "reusing a sponsored card restores ordinary content");
+  await set({cosmeticFiltering: false});
+  await until("the feed is restored with its original theme", () => page.evaluate(
+    "document.adoptedStyleSheets.length === 1 && getComputedStyle(document.getElementById('shared')).fontWeight === '700'"));
+  assert.deepEqual(await visible(), [...paid, ...controls]);
+  await set({cosmeticFiltering: true});
 }
 
 async function testProfileFeedbackSlot(page, set) {

@@ -67,6 +67,17 @@ test("automatic history keeps only confirmed hosts and drops credentials, paths,
   assert.doesNotMatch(JSON.stringify(data), /secret|password|login|banner|private|frag|https:/);
 });
 
+test("the Meta loader records tracker evidence without saving a URL or blocking the shared host", async () => {
+  const {record, api, data} = start();
+  const pixel = "https://connect.facebook.net/fr_FR/fbevents.js?token=private";
+  assert.equal(await record(60, pixel, "script", {incognito: true}), false);
+  assert.deepEqual(Array.from(await api.list(1)), []);
+  await record(60, pixel, "script");
+  assert.deepEqual(Array.from(await api.list(1), row => [row.host, row.kind]), [["connect.facebook.net", "tracker"]]);
+  assert.deepEqual(structuredClone((await api.projection(1)).hosts), []);
+  assert.doesNotMatch(JSON.stringify(data), /fr_FR|fbevents|token|private/);
+});
+
 test("video host telemetry and ad delivery keep separate categories without creating navigation blocks", async () => {
   const {api, record, data} = start();
   await record(50, "https://fresnel-events.vimeocdn.com/add/vimeo.play_video?session=private", "ping");

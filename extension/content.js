@@ -41,7 +41,14 @@
 
   // Overlap the first request with synchronous listener setup. The awaited
   // response can only apply after this script has installed its guards.
-  globalThis[installed] = true;
+  // Only an overlapping, isolated Chromium update can consume this one
+  // recovery opportunity. A settings notification or a refusal closes it.
+  globalThis[installed] = globalThis.NetwardenFirefox ? true : () => {
+    globalThis[installed] = true;
+    if (ready || revision !== 0 || !hasLiveContext()) return;
+    revision++;
+    void loadSettings();
+  };
   void loadSettings();
   if (lifetime.signal.aborted) return;
 
@@ -633,6 +640,7 @@
   }
 
   function applySettings(value) {
+    globalThis[installed] = true;
     const previous = settings;
     settings = policy.normalizeSettings(value);
     if (value?.filterLevel === "essential" || value?.filterLevel === "enhanced") settings.filterLevel = value.filterLevel;
@@ -656,7 +664,7 @@
     return {type: globalThis.origin === "null" ? "getOpaqueSettings" : "getSettings", ...options};
   }
 
-  async function loadSettings(retry = true) {
+  async function loadSettings(attempt = 0) {
     if (!hasLiveContext()) return;
     const before = revision;
     let response;
@@ -665,13 +673,17 @@
       if (response?.ok && revision === before && hasLiveContext()) applySettings(response.settings);
     } catch { /* The document or the extension context may have gone away. */ }
     if (!ready && revision === before) cosmetic.cancelPreview();
-    // A restored document can already be ready with an older policy. Retry
-    // once per revision, only for a lost reply or a transient storage error.
-    if (retry && revision === before && (!response || (!response.ok && response.error === "storageError"))) {
-      setTimeout(() => {
-        if (revision === before) void loadSettings(false);
-      }, 150);
+    if (revision !== before || response?.ok) return;
+    if (response && response.error !== "storageError") {
+      globalThis[installed] = true;
+      return;
     }
+    // A cold Chromium worker may outlast the first retry. Bound the extra
+    // attempts to initial registration. Never revive a superseded policy.
+    const delays = !ready && !globalThis.NetwardenFirefox ? [150, 500, 1250] : [150];
+    if (attempt < delays.length) setTimeout(() => {
+      if (revision === before) void loadSettings(attempt + 1);
+    }, delays[attempt]);
   }
 
   function finishKey(event) {

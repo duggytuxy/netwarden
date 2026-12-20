@@ -27,6 +27,7 @@ MISLEADING = "github.com.fixture.test"
 CHILD = "cdn." + BLOCKED
 READER = "fr.scribd.com"
 READER_EVENTS = "wa.scribd.com"
+META = "connect.facebook.net"
 TV_GUIDE = "www.programme-tv.net"
 TV_AD_SCRIPT = "/scds/advertising-core/5.240.0/core-ads.js"
 IP_CHECK = "whatsmyip.com"
@@ -107,10 +108,13 @@ class Fixture(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path.startswith("/source-check.js") or (host == TV_GUIDE and self.path == TV_AD_SCRIPT):
-            body = b"window.executed.push(new URL(document.currentScript.src).hostname)"
+        if host == META or self.path.startswith("/source-check.js") or (host == TV_GUIDE and self.path == TV_AD_SCRIPT):
+            body = (b"document.currentScript.dataset.ran = 'yes'" if host == META else
+                    b"window.executed.push(new URL(document.currentScript.src).hostname)")
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript")
+            if host == META:
+                self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -672,14 +676,36 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         browser.set_options(patch)
         browser.call("WebDriver:SwitchToWindow", {"handle": check_tab})
 
+    def meta_script(path, allowed):
+        before = seen[META, path]
+        ran = browser.promise("""new Promise(resolve => {
+          const node = document.createElement('script');
+          node.onload = () => resolve(node.dataset.ran === 'yes');
+          node.onerror = () => resolve(false);
+          node.src = arguments[0];
+          document.head.append(node);
+        })""", url(META, path))
+        assert ran == allowed and seen[META, path] == before + int(allowed), (path, ran, seen[META, path])
+
+    pixel = "/en_US/fbevents.js?sample=1"
+    assert not fetch(META, pixel) and not seen[META, pixel]
+    meta_script(pixel, False)
+    meta_script("/fr_FR/fbevents.js", False)
+    meta_script("/fbevents.js", False)
+    meta_script("/en_US/sdk.js", True)
+    meta_script("/en_US/fbevents.js.map", True)
     change_reader_options({"cosmeticFiltering": False})
     browser.wait("['bar','slot','provider'].every(id => document.getElementById(id)?.getBoundingClientRect().height > 0)",
                  "restored reader promotions")
     assert not fetch(READER_EVENTS, "/log/dd") and not seen[READER_EVENTS, "/log/dd"]
     change_reader_options({"cosmeticFiltering": True, "blockResources": False})
+    meta_script(pixel, True)
+    assert fetch(META, pixel) and seen[META, pixel] == 2
     browser.wait(ads_hidden, "reapplied reader cosmetics")
     assert fetch(READER_EVENTS, "/log/dd") and seen[READER_EVENTS, "/log/dd"] == 1
     change_reader_options({"blockResources": True})
+    meta_script(pixel, False)
+    print("Verified Meta loader blocking, SDK delivery and reversible resource filtering", flush=True)
     browser.call("WebDriver:Refresh")
     browser.wait(ads_hidden, "restored reader protection")
     assert browser.script("return " + reader_visible + " && !!document.querySelector('#declined') && !document.body.dataset.accepted")
@@ -1315,7 +1341,7 @@ def main():
         # Keep HSTS sites on a loopback TLS server without installing a CA.
         video_rule = next(rule for rule in static_rules if rule["id"] == 58)
         reader.video_host = "fr." + video_rule["condition"]["requestDomains"][0]
-        reader.fixture_hosts = (READER, READER_EVENTS, TV_GUIDE, IP_CHECK, reader.video_host, "www.googletagmanager.com")
+        reader.fixture_hosts = (READER, READER_EVENTS, META, TV_GUIDE, IP_CHECK, reader.video_host, "www.googletagmanager.com")
         server.fixture_hosts = tuple(host for host in HOSTS if host not in reader.fixture_hosts)
         local_domains = ",".join(server.fixture_hosts + reader.fixture_hosts)
         names = ",".join("DNS:" + host for host in reader.fixture_hosts)
