@@ -730,9 +730,16 @@ async function testLinkedInFeed(page, set) {
     const theme = new CSSStyleSheet();
     theme.replaceSync('#shared { font-weight: 700 }');
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-    const paid = document.getElementById('paid-item');
+    let paid = document.getElementById('paid-item');
     const results = [];
     for (let pass = 0; pass < 2; pass++) {
+      if (pass) {
+        // A virtualized feed recycles the whole list after hydration.
+        const list = paid.parentElement;
+        list.replaceWith(list.cloneNode(true));
+        paid = document.getElementById('paid-item');
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
       // Let the observer see the collapsed state before each theme swap.
       await frame();
       await frame();
@@ -747,8 +754,16 @@ async function testLinkedInFeed(page, set) {
   })()`);
   assert.deepEqual(repairs, [[true, true, true, 2, "700"], [true, true, true, 2, "700"]]);
   assert.deepEqual(await visible(), controls);
+  const overridden = await page.evaluate(`(() => {
+    const paid = document.getElementById('paid-card');
+    paid.style.setProperty('display', 'block', 'important');
+    const style = getComputedStyle(paid);
+    return [style.visibility, style.pointerEvents, paid.getBoundingClientRect().height];
+  })()`);
+  assert.deepEqual(overridden, ["hidden", "none", 0]);
   await page.evaluate("document.querySelector('#paid-card a').href = '/jobs/view/1'");
   assert.deepEqual(await visible(), ["paid-card", ...controls], "reusing a sponsored card restores ordinary content");
+  assert.equal(await page.evaluate("getComputedStyle(document.getElementById('paid-card')).visibility"), "visible");
   await set({cosmeticFiltering: false});
   await until("the feed is restored with its original theme", () => page.evaluate(
     "document.adoptedStyleSheets.length === 1 && getComputedStyle(document.getElementById('shared')).fontWeight === '700'"));
@@ -762,9 +777,9 @@ async function testProfileFeedbackSlot(page, set) {
     feedbackSlot("lower") + '</div></div>';
   const rail = '<style>#ad-shell, #ad-reservation, #lower-shell, #lower-reservation, #lower-slot, ' +
     '[componentkey] { min-height:250px; padding:4px; }</style>' +
-    '<aside><section id="profile">Profile language</section>' + top +
+    '<form id="rail"><input type="hidden" name="parentElement"><aside><section id="profile">Profile language</section>' + top +
     '<section id="suggestions">People you may know</section>' + bottom +
-    '<section id="following">Account settings</section></aside>' +
+    '<section id="following">Account settings</section></aside></form>' +
     '<iframe id="preview" title="Profile preview" src="about:blank" width="300" height="250" scrolling="no"></iframe>';
   await page.evaluate("document.body.innerHTML = " + JSON.stringify(rail));
   const layoutMatches = (showTop, showBottom) => page.evaluate(`(() => {
@@ -786,6 +801,18 @@ async function testProfileFeedbackSlot(page, set) {
     document.getElementById('suggestions').insertAdjacentHTML('beforebegin', ${JSON.stringify(top)});
     document.getElementById('following').insertAdjacentHTML('beforebegin', ${JSON.stringify(bottom)})`);
   await until("both replacement feedback slots collapse on another profile", collapsed);
+  await page.evaluate(`(async () => {
+    document.documentElement.style.height = '100vh';
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const rail = document.getElementById('rail');
+    rail.replaceWith(rail.cloneNode(true));
+    await new Promise(resolve => setTimeout(resolve, 350));
+    document.adoptedStyleSheets = [];
+  })()`);
+  await until("a recycled fixed-height profile recovers both placements without scrolling", collapsed);
+  await page.evaluate("document.getElementById('ad-frame').style.setProperty('display', 'block', 'important')");
+  await until("an inline display override cannot reopen the paid frame", collapsed);
+  await page.evaluate("document.getElementById('ad-frame').style.removeProperty('display')");
   await set({allowlist: ["www.linkedin.com"]});
   await until("allowlisting restores the profile feedback slot", restored);
   await set({allowlist: []});

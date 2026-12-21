@@ -37,6 +37,9 @@ let queue = Promise.resolve();
 let state;
 let freshInstallPending = false;
 let claimReplacement;
+// Compare revisions by identity. The bounded set can only narrow an
+// existing grant on failure, never authorize one from a notification.
+let settingsRevision = new Set();
 let playerMatches;
 const playerHosts = ["m.youtube.com", "www.youtube.com", "youtube.com"];
 const pendingPlayerTabs = new Map();
@@ -241,6 +244,11 @@ function manualRule(settings, {regexFilter, resourceTypes}) {
     condition: { requestDomains: siteDomains(settings, settings.blocklist), regexFilter, resourceTypes } };
 }
 
+function navigationPause(paused) {
+  return {id: 5, priority: 5, action: {type: "allowAllRequests"},
+    condition: {requestDomains: paused, regexFilter: "^https?://", resourceTypes: ["main_frame"]}};
+}
+
 function pauseRule(paused) {
   return {id: 9, priority: 5, action: {type: "allow"},
     condition: {topDomains: paused, excludedTabIds: [chrome.tabs.TAB_ID_NONE], regexFilter: "^https?://",
@@ -283,8 +291,7 @@ function rulesFor(settings, initiators, catalog, checkedManual) {
   const allowed = siteDomains(settings, settings.allowlist);
   navigation.addRules(rules, settings.mode, initiators, paused, allowed);
   if (paused.length) {
-    rules.push({id: 5, priority: 5, action: {type: "allowAllRequests"},
-      condition: {requestDomains: paused, regexFilter: "^https?://", resourceTypes: ["main_frame"]}});
+    rules.push(navigationPause(paused));
     // An extension update can discard a frame's allowAllRequests grant.
     // Keep the existing document paused without reloading unsaved work.
     // Session scope excludes tabless requests and cannot survive a downgrade.
@@ -409,10 +416,11 @@ const supportedPatterns = new Set();
 
 async function checkPattern(options) {
   try { return (await dnr.isRegexSupported(options))?.isSupported === true; }
-  catch { return false; }
+  catch { return undefined; }
 }
 
-async function preflightRules(current, desired, catalog = state?.catalog, batchSize = 8, trackerProbe) {
+async function preflightRules(current, desired, catalog = state?.catalog,
+  {batchSize = 8, trackerProbe, manualRevision} = {}) {
   // Older derivatives without this probe still validate atomic native updates.
   if (current === desired || !desired.length || typeof dnr.isRegexSupported !== "function") return;
   const pending = new Map();
@@ -443,19 +451,38 @@ async function preflightRules(current, desired, catalog = state?.catalog, batchS
     const batch = checks.slice(i, i + width);
     const results = await Promise.all(batch.map(([key, options]) =>
       key === trackerProbe?.key ? trackerProbe.result : checkPattern(options)));
-    if (!results.every(Boolean)) throw new Error("unsupportedRule");
+    // Retry an interrupted first manual repair or a speculative tracker
+    // check for a pending live pause. Never retry a refusal or a write.
+    const interrupted = results.indexOf(undefined);
+    if (interrupted >= 0 && results.every((ok, index) => ok === true || index === interrupted)) {
+      const [key, options] = batch[interrupted];
+      const revision = desired.length === 1 && desired[0].id === 3 ? manualRevision :
+        key === trackerProbe?.key ? trackerProbe.retryRevision : undefined;
+      if (revision) {
+        requireCurrentSettings(revision);
+        results[interrupted] = await checkPattern(options);
+        requireCurrentSettings(revision);
+      }
+    }
+    if (!results.every(ok => ok === true)) throw new Error("unsupportedRule");
     for (const [key] of batch) if (supportedPatterns.size < 32) supportedPatterns.add(key);
   }
 }
 
+// Another trusted context can invalidate a confirmed replacement while
+// native checks are pending. Let the existing bounded retry read it again.
+function requireCurrentSettings(revision) {
+  if (revision !== undefined && revision !== settingsRevision) throw new Error("settingsChanged");
+}
+
 // Callers check proposed changes before any side effects. Rollbacks must
 // always be able to reinstall the previous native rules without a new probe.
-async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [], catalog = state?.catalog, stage = false) {
+async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [], catalog = state?.catalog, stage = false, revision) {
   if (current === desired && !removeFeedIds.length && !addFeedRules.length) return;
   const cold = !state;
   const wasEnabled = staticAdsEnabled;
   const useStatic = (preferPackagedAds(catalog) || wasEnabled) && desired.some(rule => rule.id === 50);
-  if (!useStatic && !wasEnabled) return applyNativeRules(current, desired, removeFeedIds, addFeedRules, catalog, stage);
+  if (!useStatic && !wasEnabled) return applyNativeRules(current, desired, removeFeedIds, addFeedRules, catalog, stage, revision);
   const withoutAds = rules => rules.filter(rule => !legacyAdIds.has(rule.id));
   let duplicates = [];
   try {
@@ -470,6 +497,7 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
       const [sets, enableRuleIds] = await Promise.all([dnr.getEnabledRulesets(), missing()]);
       if (!sets.includes(legacyAds)) throw new Error("incompleteRules");
       if (enableRuleIds.length) {
+        requireCurrentSettings(revision);
         await dnr.updateStaticRules({rulesetId: legacyAds, enableRuleIds});
         if ((await missing()).length) throw new Error("incompleteRules");
       }
@@ -477,14 +505,17 @@ async function applyRules(current, desired, removeFeedIds = [], addFeedRules = [
     // Enable the equivalent static rules before freeing slots held by their
     // old dynamic copies. Reconcile interrupted transitions on a cold worker.
     if (cold || !wasEnabled) {
-      duplicates = await dnr.getDynamicRules({ruleIds: [...legacyAdIds]});
+      const found = await dnr.getDynamicRules({ruleIds: [...legacyAdIds]});
+      requireCurrentSettings(revision);
+      duplicates = found;
       if (duplicates.length) await dnr.updateDynamicRules({removeRuleIds: duplicates.map(rule => rule.id)});
     }
     if (!useStatic) {
+      requireCurrentSettings(revision);
       await dnr.updateEnabledRulesets({disableRulesetIds: [legacyAds]});
       staticAdsEnabled = false;
     }
-    await applyNativeRules(withoutAds(current), withoutAds(desired), removeFeedIds, addFeedRules);
+    await applyNativeRules(withoutAds(current), withoutAds(desired), removeFeedIds, addFeedRules, catalog, false, revision);
   } catch (error) {
     try {
       if (!wasEnabled && duplicates.length) {
@@ -511,7 +542,7 @@ async function clearHandoff() {
   throw new Error("incompleteRules");
 }
 
-async function applyNativeRules(current, desired, removeFeedIds = [], addFeedRules = [], _catalog, stage = false) {
+async function applyNativeRules(current, desired, removeFeedIds = [], addFeedRules = [], _catalog, stage = false, revision) {
   const isTransient = rule => sessionCoreIds.includes(rule.id);
   const oldSession = current.filter(isTransient);
   const newSession = desired.filter(isTransient);
@@ -533,6 +564,7 @@ async function applyNativeRules(current, desired, removeFeedIds = [], addFeedRul
   const paired = mirror && !oldSession.length && newSession.length === 1 && newSession[0].id === 9 &&
     desired.some(rule => rule.id === 5);
   const temporary = mirror && (!sessionChanged || paired) ? {...block, id: handoffId} : undefined;
+  requireCurrentSettings(revision);
   if (sessionChanged && !paired) await dnr.updateSessionRules(session);
   if (!durable.removeRuleIds.length && !durable.addRules.length) return;
   try {
@@ -547,12 +579,16 @@ async function applyNativeRules(current, desired, removeFeedIds = [], addFeedRul
     }
     try {
       // The catalog marker changes atomically with the corresponding feed rules.
+      requireCurrentSettings(revision);
       await dnr.updateDynamicRules(durable);
     } catch (error) {
       if (sessionChanged) {
         state = undefined;
         const installed = paired ? [...newSession, temporary] : newSession;
-        await dnr.updateSessionRules(ruleDelta(installed, oldSession.filter(rule => rule.id !== handoffId)));
+        // Do not restore an old pause after a newer decision arrived.
+        const rollback = oldSession.filter(rule => rule.id !== handoffId &&
+          (rule.id !== 9 || revision === undefined || revision === settingsRevision));
+        await dnr.updateSessionRules(ruleDelta(installed, rollback));
       }
       throw error;
     }
@@ -618,7 +654,7 @@ async function reconcileLivePause(settings, transient, missingManual) {
 
 // Check a configured manual rule once before the live pause and reuse its
 // signature comparison in the final policy. Keep journal writes together.
-async function restoreManual(settings, catalog, durable, transient, repair) {
+async function restoreManual(settings, catalog, durable, transient, repair, revision, manualRevision) {
   const rule = settings.enabled && settings.blocklist.length ? manualRule(settings, requestScope(settings)) : undefined;
   const index = durable.findIndex(item => item.id === 3);
   const signature = rule && ruleSignature(rule);
@@ -642,7 +678,8 @@ async function restoreManual(settings, catalog, durable, transient, repair) {
   if (!canRepair) return;
   // Replace a stale scope in the same native transaction. Never remove the
   // old block first, even if a different filter will fail validation later.
-  await preflightRules(durable, [rule], catalog);
+  await preflightRules(durable, [rule], catalog, {manualRevision});
+  requireCurrentSettings(manualRevision ?? revision);
   await dnr.updateDynamicRules({removeRuleIds: index < 0 ? [] : [3], addRules: [rule]});
   const installed = await dnr.getDynamicRules({ruleIds: [3]});
   if (installed.length !== 1 || ruleSignature(installed[0]) !== signature) throw new Error("incompleteRules");
@@ -655,6 +692,8 @@ async function restoreManual(settings, catalog, durable, transient, repair) {
 async function loadPolicy(recovery, pendingPolicy) {
   await trustedStorage;
   if (state) return state;
+  // The pending snapshot can predate our turn in the serialized queue.
+  const manualRevision = recovery && !recovery.retry ? recovery.announcedRevision : undefined;
   const snapshot = await (pendingPolicy || readStartupPolicy());
   const [local, session, durable, transient, catalog, enabledRulesets] = snapshot;
   // A counter or document may own the queue when Chromium announces an
@@ -663,7 +702,7 @@ async function loadPolicy(recovery, pendingPolicy) {
   staticAdsEnabled = enabledRulesets.includes(legacyAds);
   const rollingBack = !!catalog.rollback;
   let stored = catalog.rollback ?? local.settings;
-  let trackerProbe;
+  let trackerProbe, revision;
   // Confirm absence before adopting defaults, even if the native rules
   // are still being restored or a document woke us before install.
   if (!globalThis.NetwardenFirefox && !rollingBack && !freshInstallPending &&
@@ -677,6 +716,7 @@ async function loadPolicy(recovery, pendingPolicy) {
       durable.some(rule => rule.id === 60 && rule.action?.type === "block" &&
         typeof rule.condition?.regexFilter === "string" && rule.condition.regexFilter !== regex) &&
       !supportedPatterns.has("s" + regex);
+    if (recovery) revision = settingsRevision;
     const confirmation = localStore.get("settings");
     if (early) {
       trackerProbe = {key: "s" + regex, result: checkPattern({regex, isCaseSensitive: true, requireCapturing: false})};
@@ -692,6 +732,7 @@ async function loadPolicy(recovery, pendingPolicy) {
     if (confirmed === undefined && (stored !== undefined || await localStore.getBytesInUse?.("settings"))) {
       throw new Error("storageError");
     }
+    requireCurrentSettings(revision);
     stored = confirmed;
   }
   const pendingNotice = globalThis.NetwardenFirefox && local.restorePending === true;
@@ -703,6 +744,7 @@ async function loadPolicy(recovery, pendingPolicy) {
   // Gecko retries the complete batch. Never replay a previous write.
   const earlyManual = recovery && (recovery.manualPending || (liveSitePause && settings.pausedSites.length));
   const firstPause = liveSitePause && recovery && !recovery.retry && !transient.length && settings.pausedSites.length;
+  if (trackerProbe && firstPause) trackerProbe.retryRevision = revision;
   const originalManual = firstPause && settings.blocklist.length ? durable.find(rule => rule.id === 3) : undefined;
   let checkedManual;
   if (earlyManual || (liveSitePause && (settings.pausedSites.length || transient.some(rule => rule.id === 9)))) {
@@ -710,7 +752,7 @@ async function loadPolicy(recovery, pendingPolicy) {
       recovery.manualPending = false;
       recovery.hadManual = durable.some(rule => rule.id === 3);
     }
-    checkedManual = await restoreManual(settings, catalog, durable, transient, earlyManual);
+    checkedManual = await restoreManual(settings, catalog, durable, transient, earlyManual, revision, manualRevision);
   }
   const initiators = await navigation.restore(settings, session.navigationInitiators);
   let rules = rulesFor(settings, initiators, catalog, checkedManual);
@@ -719,7 +761,7 @@ async function loadPolicy(recovery, pendingPolicy) {
   if (!catalog.rollback) {
     try {
       // Check the 14 built-in routes in one bounded round on a Gecko upgrade.
-      await preflightRules(current, rules, catalog, recovery && globalThis.NetwardenFirefox ? 16 : 8, trackerProbe);
+      await preflightRules(current, rules, catalog, {batchSize: recovery && globalThis.NetwardenFirefox ? 16 : 8, trackerProbe});
     } catch (error) {
       // A refused move to static rules must not lock users out of a valid
       // dynamic installation. Reuse it only if the entire policy is identical.
@@ -729,7 +771,7 @@ async function loadPolicy(recovery, pendingPolicy) {
       // on its own. Never repeat a refused replacement of an existing rule.
       if (recovery && !earlyManual && settings.enabled && settings.blocklist.length &&
           (!recovery.hadManual || !durable.some(rule => rule.id === 3))) {
-        try { await restoreManual(settings, catalog, durable, transient, true); }
+        try { await restoreManual(settings, catalog, durable, transient, true, revision); }
         catch { rejectPolicy(error, settings, catalog); }
       }
       if (!preferPackagedAds(catalog) || staticAdsEnabled) rejectPolicy(error, settings, catalog);
@@ -785,14 +827,16 @@ async function loadPolicy(recovery, pendingPolicy) {
   // A journal rollback, legacy migration or cold read can reach this point
   // without the upgrade's early manual check. Never expose a new session
   // exception while its higher-priority durable block is still missing.
+  requireCurrentSettings(revision);
   const deferred = liveSitePause && (catalog.rollback || (!checkedManual && settings.blocklist.length)) &&
     !transient.some(rule => rule.id === 9) && rules.find(rule => rule.id === 9);
   try {
     if (deferred) {
-      await install(current, rules.filter(rule => rule.id !== 9), oldIds, additions, catalog);
+      await install(current, rules.filter(rule => rule.id !== 9), oldIds, additions, catalog, false, revision);
       const installed = await dnr.getDynamicRules({ruleIds: [3, 5]});
       const delta = ruleDelta(installed, rules.filter(rule => rule.id === 3 || rule.id === 5));
       if (delta.removeRuleIds.length || delta.addRules.length) throw new Error("incompleteRules");
+      requireCurrentSettings(revision);
       await dnr.updateSessionRules({addRules: [deferred]});
     } else {
       // Recompiling a large durable catalog can outlast the session write.
@@ -803,11 +847,12 @@ async function loadPolicy(recovery, pendingPolicy) {
           (originalManual && ruleSignature(originalManual) === ruleSignature(checkedManual))))) &&
         !transient.length && !oldIds.length && !additions.length &&
         catalog.entries.some(entry => entry.summary?.blocked >= NetwardenImportRules.chunkSize);
-      await install(current, rules, oldIds, additions, catalog, stage);
+      await install(current, rules, oldIds, additions, catalog, stage, revision);
     }
     // Do not announce a successful retry until the native core agrees.
     if (recovery || refreshAfterRefusal || catalog.rollback || pendingNotice || transient.some(rule => rule.id === handoffId)) {
       await verifyNativeUpdate(rules, transient, Boolean(catalog.rollback || pendingNotice));
+      requireCurrentSettings(revision);
     }
   } catch (error) {
     rejectPolicy(error, settings, catalog);
@@ -1784,6 +1829,27 @@ const pendingObservations = new Map();
 let drainingObservations = false;
 let activeObservation;
 
+// A counter can precede the update announcement while startup permits
+// are still being cleared. Only this first reader can accept an upgrade
+// snapshot. An ordinary wake never starts an extra read.
+let waitingObservation;
+function loadForObservation() {
+  if (queue !== startupQueue || freshInstallPending || globalThis.NetwardenFirefox) return serialized(load);
+  const slot = {};
+  waitingObservation = slot;
+  return serialized(async () => {
+    waitingObservation = undefined;
+    if (!slot.pending) return load();
+    const snapshot = await slot.pending;
+    if (!snapshot || !claimReplacement || slot.revision !== settingsRevision || freshInstallPending) return load();
+    const [, , , transient, catalog] = snapshot;
+    // The sweep may have removed the handoff or missed a retained copy.
+    // Read it again in order. Never speculate across a restore journal.
+    if (catalog.rollback || transient.some(rule => rule.id === handoffId)) return load();
+    return claimReplacement(snapshot);
+  });
+}
+
 async function drainObservations() {
   if (drainingObservations) return;
   drainingObservations = true;
@@ -1794,7 +1860,7 @@ async function drainObservations() {
       const {request, count} = item;
       activeObservation = item;
       try {
-        const current = state || await serialized(load);
+        const current = state || await loadForObservation();
         const {settings, catalog} = current;
         if (!settings.enabled || (item.settings && item.settings !== settings) ||
             (item.catalog && item.catalog !== catalog)) continue;
@@ -2515,6 +2581,45 @@ function scheduleReplacementCheck() {
   }, 100);
 }
 
+// A retained grant or a lost native response can outlive a revocation.
+// Re-read both scopes on failure. Only intersect an exact native rule with
+// the latest decision, without adding domains or trusting a cached copy.
+async function narrowPausedSites() {
+  async function narrow(session, verify) {
+    const ruleIds = [session ? 9 : 5];
+    const make = session ? pauseRule : navigationPause;
+    const [rule] = await (session ? dnr.getSessionRules({ruleIds}) : dnr.getDynamicRules({ruleIds}));
+    if (!rule) return false;
+    const domains = session ? rule.condition?.topDomains : rule.condition?.requestDomains;
+    const valid = Array.isArray(domains) && ruleSignature(rule) === ruleSignature(make(domains));
+    const keep = valid ? domains.filter(host => settingsRevision.has(host)) : [];
+    if (keep.length && keep.length === domains.length) return false;
+    if (verify) return true;
+    const patch = {removeRuleIds: ruleIds, addRules: keep.length ? [make(keep)] : []};
+    if (session) await dnr.updateSessionRules(patch);
+    else await dnr.updateDynamicRules(patch);
+    return true;
+  }
+  // Wait for both scopes, even on rejection. Reserve one extra attempt
+  // only if a newer decision raced the repair. Always finish with a read.
+  let remaining = 2;
+  let extra = true;
+  while (remaining >= 0) {
+    const revision = settingsRevision;
+    const verify = remaining === 0;
+    const checks = [narrow(false, verify)];
+    if (liveSitePause) checks.push(narrow(true, verify));
+    const results = await Promise.allSettled(checks);
+    if (revision === settingsRevision && results.every(r => r.status === "fulfilled" && !r.value)) return;
+    if (!verify) remaining--;
+    if (extra && revision !== settingsRevision) {
+      extra = false;
+      remaining++;
+    } else if (verify) break;
+  }
+  throw new Error("incompleteRules");
+}
+
 function reconcile({upgrade = false, onNativeReady} = {}) {
   // On replacement, start the core reads before toolbar IPC. The
   // resume path also runs after a failed install, exactly once.
@@ -2523,6 +2628,7 @@ function reconcile({upgrade = false, onNativeReady} = {}) {
   // Only an upgrade at the head of the queue may overlap startup cleanup.
   // Only the disposable handoff slot overlaps. It can only be removed.
   // Read after storage isolation and keep all writes serialized.
+  const announcedRevision = settingsRevision;
   const pending = upgrade && queue === startupQueue ?
     (globalThis.NetwardenPrivateStorage ? readStartupPolicy() : Promise.resolve(trustedStorage).then(readStartupPolicy)) :
     undefined;
@@ -2537,14 +2643,27 @@ function reconcile({upgrade = false, onNativeReady} = {}) {
       restore();
     }
   };
-  const recovery = upgrade ? {manualPending: true, resume} : undefined;
+  const recovery = upgrade ? {manualPending: true, announcedRevision, resume} : undefined;
   const chromiumUpdate = upgrade && !globalThis.NetwardenFirefox;
+  async function attempt(snapshot, revision = settingsRevision) {
+    try {
+      await loadPolicy(recovery, snapshot);
+    } catch (error) {
+      // A retained pause or a lost native response can outlive a revocation.
+      // Clean up even if the next storage read fails, including on retry.
+      if (chromiumUpdate && !nativeReady && revision !== settingsRevision) {
+        recovery.manualPending = true;
+        await narrowPausedSites();
+      }
+      throw error;
+    }
+  }
   async function restore(snapshot) {
     const served = state?.settings;
     if (chromiumUpdate) playerMatches = previewRegistered = undefined;
     state = undefined;
     try {
-      await loadPolicy(recovery, snapshot);
+      await attempt(snapshot, announcedRevision);
     } catch (error) {
       // Retry an interrupted native upgrade once, using a fresh snapshot.
       // Never replay stale settings or repeat a completed native commit.
@@ -2553,7 +2672,8 @@ function reconcile({upgrade = false, onNativeReady} = {}) {
       // Gecko retries the complete batch, including the manual block.
       recovery.retry = true;
       if (globalThis.NetwardenFirefox) recovery.manualPending = false;
-      await loadPolicy(recovery);
+      else if (error?.message === "settingsChanged") recovery.manualPending = true;
+      await attempt();
     } finally {
       // Even a failed native restore must not strand open documents.
       resume();
@@ -2573,7 +2693,13 @@ function reconcile({upgrade = false, onNativeReady} = {}) {
     if (chromiumUpdate) claimReplacement = undefined;
     return restoring ??= restore(snapshot);
   }
-  if (chromiumUpdate && !pending && !state && !freshInstallPending) claimReplacement = start;
+  if (chromiumUpdate && !pending && !state && !freshInstallPending) {
+    claimReplacement = start;
+    if (waitingObservation) {
+      waitingObservation.revision = announcedRevision;
+      waitingObservation.pending = trustedStorage.then(readStartupPolicy).catch(() => undefined);
+    }
+  }
   serialized(async () => {
     await start();
     if (!await chrome.alarms.get(cacheAlarm)) {
@@ -2614,7 +2740,7 @@ async function restoreOpenDocuments(updating) {
   let tabs;
   try { tabs = await discover(); }
   catch (error) {
-    if (!updating || globalThis.NetwardenFirefox) throw error;
+    if (!updating) throw error;
     tabs = await discover();
   }
   const eligible = tabs.filter(tab => Number.isInteger(tab.id) && tab.id >= 0);
@@ -2692,17 +2818,27 @@ if (!globalThis.NetwardenFirefox) {
 // the timer from its catalog without downloading anything on a page event.
 void chrome.alarms.get(NetwardenFeedRefresh.alarmName).then(async alarm => {
   if (alarm) return;
-  // Let a Chromium replacement start its core reads during permit cleanup.
+  // Let a replacement start its core reads during permit cleanup.
   // Queue alarm repair afterwards, even if the native upgrade fails.
-  if (!globalThis.NetwardenFirefox) await startupQueue;
+  await trustedStorage;
+  await startupQueue;
+  // An idle alarm lookup must not occupy the policy queue while opening
+  // IndexedDB. Discard its result if any other operation took the queue.
+  let initial;
+  if (queue === startupQueue) {
+    try { initial = await store.snapshot(); } catch { /* Retry in order below. */ }
+    if (queue !== startupQueue) initial = undefined;
+  }
   // Schedule from one ordered metadata snapshot. Calling schedule without
   // entries would load the policy again, even after a failed upgrade retry.
   return serialized(async () => {
-    const {entries} = await store.snapshot();
+    const {entries} = initial ?? await store.snapshot();
     if (!entries.length) return;
     // Project the same due dates as a normal load. Only loadPolicy commits
     // migrations, and the alarm reads the committed catalog before fetching.
     NetwardenFeedRefresh.migrateCatalog(entries);
+    // The alarm is already absent and local snapshots have no due time.
+    if (initial && entries.every(entry => entry.source?.type === "snapshot")) return;
     await feedRefresh.schedule(entries);
   });
 }).catch(() => {});
@@ -2729,7 +2865,10 @@ function notifyDocuments(settings) {
 
 storageChanges.addListener((changes, area) => {
   if (area !== "local" || !changes.settings) return;
-  notifyDocuments(policy.normalizeSettings(changes.settings.newValue));
+  const settings = policy.normalizeSettings(changes.settings.newValue);
+  // Gecko needs only a fresh identity to invalidate a pending manual check.
+  settingsRevision = new Set(!globalThis.NetwardenFirefox && settings.enabled ? settings.pausedSites : []);
+  notifyDocuments(settings);
   // Includes preferences changed in another extension context, such as split incognito.
   serialized(async () => {
     const { settings } = await localStore.get("settings");
