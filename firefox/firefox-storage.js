@@ -9,16 +9,24 @@
 
   function open() {
     if (!connection) {
-      connection = new Promise((resolve, reject) => {
+      const pending = new Promise((resolve, reject) => {
         const request = indexedDB.open("netwarden-private-settings", 1);
         request.onupgradeneeded = () => request.result.createObjectStore("records");
         request.onsuccess = () => {
           const db = request.result;
-          db.onversionchange = () => { db.close(); connection = undefined; };
+          db.onversionchange = () => { discard(); db.close(); };
+          db.onclose = discard;
           resolve(db);
         };
-        request.onerror = () => { connection = undefined; reject(request.error); };
+        request.onerror = () => reject(request.error);
       });
+      // A synchronous open failure also rejects this promise. Free only its own
+      // slot for a later caller. Never retry a transaction or mask its error.
+      function discard() {
+        if (connection === pending) connection = undefined;
+      }
+      connection = pending;
+      void pending.catch(discard);
     }
     return connection;
   }

@@ -2,8 +2,10 @@ import { checkReceipts, recordReceipt } from "./helpers/fixture-receipts.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +16,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.8.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.9.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -90,7 +92,20 @@ test("a signed Chromium update preserves filter modes, configured protection, im
   const hosts = [...Object.values(sites), "update-page.test", "deny-feed.test", "safe.deny-feed.test", "allow.deny-feed.test",
     "second-feed.test", "safe.second-feed.test", "manual.test", "path-feed.test", "ads.doubleclick.net"];
   const hits = [];
+  const expectedHits = new Map();
   t.after(() => checkReceipts(hits));
+  // Pin only this disposable loopback certificate in the temporary browser.
+  const keyFile = join(temp, "fixture.key"), certFile = join(temp, "fixture.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    "-subj", "/CN=localhost", "-keyout", keyFile, "-out", certFile], {stdio: "ignore", timeout: 15000});
+  const cert = await readFile(certFile);
+  const der = new X509Certificate(cert).publicKey.export({type: "spki", format: "der"});
+  const spki = createHash("sha256").update(der).digest("base64");
+  const secure = createHttpsServer({cert, key: await readFile(keyFile)}, (request, response) => {
+    recordReceipt(hits, "https://" + request.headers.host + request.url);
+    response.writeHead(200, {"content-type": "application/javascript", "cache-control": "no-store"});
+    response.end("/* Local update fixture */");
+  });
   let browser;
   const server = createServer((request, response) => {
     recordReceipt(hits, "http://" + request.headers.host + request.url);
@@ -106,13 +121,15 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     const {targetId} = await browser.send("Target.createTarget", {url});
     return browser.page(targetId);
   }
-  async function launch(profile, file, version, updating = false) {
+  async function launch(profile, file, version, updating = false, beforeAttach) {
     const id = await registerPackage(profile, file, version);
     const origin = "chrome-extension://" + id;
     const maps = hosts.map(host => "MAP " + host + " 127.0.0.1:" + server.address().port);
+    maps.push("MAP connect.facebook.net 127.0.0.1:" + secure.address().port);
     const start = () => launchChromium(["--headless=new", "--remote-debugging-pipe", "--no-first-run",
       "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync",
-      "--no-proxy-server", "--user-data-dir=" + profile, "--host-resolver-rules=" + [...maps, "MAP * ~NOTFOUND"].join(","), "about:blank"]);
+      "--no-proxy-server", "--user-data-dir=" + profile, "--ignore-certificate-errors-spki-list=" + spki,
+      "--host-resolver-rules=" + [...maps, "MAP * ~NOTFOUND"].join(","), "about:blank"]);
     browser = start();
     if (updating) {
       // The Linux provider can stage an update while the old worker is awake.
@@ -126,6 +143,13 @@ test("a signed Chromium update preserves filter modes, configured protection, im
       if (status === "pending") {
         await browser.close();
         browser = start();
+      }
+      if (beforeAttach) {
+        await until("active signed package before network probes", async () => {
+          const prefs = JSON.parse(await readFile(join(profile, "Default/Preferences"), "utf8"));
+          return prefs.extensions?.settings?.[id]?.manifest?.version === version;
+        }, 40000);
+        await beforeAttach();
       }
     }
     await until("signed worker version " + version, async () => (await workerVersion(browser, origin)) === version, 40000);
@@ -154,7 +178,52 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     assert.equal(result, shouldLoad, url);
     assert.equal(hits.filter(hit => hit === url).length - before, Number(shouldLoad), url);
   }
+  // Keep the worker detached. A network error alone is not evidence that DNR blocked a request.
+  async function probeSites(stage) {
+    await Promise.all(["balanced", "pause"].map(async level => {
+      const tab = await open("about:blank");
+      const site = "http://" + sites[level] + "/site-levels";
+      const endpoints = [
+        ["https://connect.facebook.net/fr_FR/fbevents.js", level === "pause"],
+        ["https://connect.facebook.net/fr_FR/sdk.js", true],
+        ["http://manual.test/blocked", false],
+        ["http://update-page.test/editorial", true]
+      ].map(([path, allowed]) => [path + "?stage=" + stage + "&level=" + level, allowed]);
+      const urls = endpoints.map(([url]) => url);
+      const requests = new Map(), failures = new Map();
+      const offRequest = tab.on("Network.requestWillBeSent", ({requestId, request}) => {
+        if (urls.includes(request.url)) requests.set(requestId, request.url);
+      });
+      const offFailure = tab.on("Network.loadingFailed", ({requestId, errorText}) => {
+        if (requests.has(requestId)) failures.set(requests.get(requestId), errorText);
+      });
+      try {
+        await tab.call("Network.enable");
+        await tab.call("Page.navigate", {url: site});
+        await until("network fixture on " + level, () => tab.evaluate(
+          "location.href === " + JSON.stringify(site) + " && !!document.querySelector('#article')"));
+        const observed = await tab.evaluate(`Promise.all(${JSON.stringify(urls)}.map(url =>
+          fetch(url, {mode: "no-cors", credentials: "omit", cache: "no-store",
+            signal: AbortSignal.timeout(4000)}).then(() => "loaded", error => error.name)))`);
+        for (const [i, [url, allowed]] of endpoints.entries()) {
+          const receipts = hits.filter(hit => hit === url).length;
+          assert.equal(observed[i], allowed ? "loaded" : "TypeError",
+            url + " (" + (failures.get(url) || "no refusal") + ", receipts " + receipts + ")");
+          if (!allowed) await until("browser refusal for " + url, () => failures.has(url));
+          assert.equal(failures.get(url), allowed ? undefined : "net::ERR_BLOCKED_BY_CLIENT", url);
+          assert.equal(receipts, Number(allowed), url);
+          expectedHits.set(url, Number(allowed));
+        }
+      } finally {
+        offFailure();
+        offRequest();
+        await tab.close();
+      }
+    }));
+  }
   try {
+    secure.listen(0, "127.0.0.1");
+    await once(secure, "listening");
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const old = await launch(profile, previousFile, previous);
@@ -298,9 +367,13 @@ test("a signed Chromium update preserves filter modes, configured protection, im
         const before = await checkSites(original, true);
         assert.deepEqual(before.siteLevels, [sites.enhanced + " enhanced", sites.essential + " essential"]);
         assert.deepEqual(before.pausedSites, [sites.pause]);
+        const inherited = previous.localeCompare("0.2.9", "en", {numeric: true}) >= 0;
+        if (inherited) await probeSites("original");
         await closeProfile(original);
-        const upgraded = await launch(siteProfile, currentFile, current, true);
+        const upgraded = await launch(siteProfile, currentFile, current, true,
+          inherited ? () => probeSites("early") : undefined);
         assert.deepEqual(await checkSites(upgraded, false), before);
+        await probeSites("ready");
         // A signed same-version reload can omit onInstalled. Check the original
         // documents before opening another extension page or sending a message.
         if (await upgraded.options.evaluate("!!chrome.runtime.onExtensionLoaded")) {
@@ -379,7 +452,10 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     }
   } finally {
     await browser?.close();
-    server.closeAllConnections();
-    if (server.listening) await new Promise(resolve => server.close(resolve));
+    for (const fixture of [secure, server]) {
+      fixture.closeAllConnections();
+      if (fixture.listening) await new Promise(resolve => fixture.close(resolve));
+    }
+    for (const [url, count] of expectedHits) assert.equal(hits.filter(hit => hit === url).length, count, url);
   }
 });

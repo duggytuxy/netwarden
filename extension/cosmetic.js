@@ -170,12 +170,17 @@
       ":not(:has(" + path + ":not(iframe, dialog:not([open]))))"
     );
     const paidRail = rail + ":has(> " + ad + ":only-child)";
+    const placements = [spotlightCard, workCard, markedFrame, frameWithFeedback];
+    const reservations = [shell, ...profileShells].join(", ") + " { display: contents !important; }";
     profileAds = {
-      workCard, paidPost, placement: [paidRail, spotlightCard, explicitFrame].join(", "),
+      workCard, paidPost, placement: [paidRail, explicitFrame, ...placements].join(", "),
       preview: [paidPost, paidRail, spotlightCard, explicitFrame, commonSlots].join(", "),
-      local: paidPost + ", " + ad + ", " + paidRail + hide +
-        [spotlightCard, workCard, markedFrame, frameWithFeedback].join(", ") + collapseSlot +
-        [shell, ...profileShells].join(", ") + " { display: contents !important; }",
+      // An inline display declaration can win the cascade. Collapse only
+      // confirmed placements, keeping standalone links on the lighter rule.
+      local: trackedLink + hide + [paidPost, paidRail, explicitFrame, ...placements].join(", ") +
+        collapseSlot + reservations,
+      legacy: feed => (feed ? paidPost + ", " : "") + ad + ", " + paidRail + hide +
+        placements.join(", ") + collapseSlot + reservations,
       embedded: ":root:has(> head > " + spotlightMeta + ") " + spotlightCard + ", " + workCard + collapseSlot
     };
     return profileAds;
@@ -304,9 +309,10 @@
       template.replaceSync(text);
       return template.cssRules;
     }
-    function suffix() {
+    function suffix(feed = false) {
       const tail = activeCss.slice(css.length);
-      return (profileAds ? tail.replace(profileAds.paidPost + ", ", "") : tail) + (enhanced ? enhancedRules() : "");
+      return (profileAds ? tail.replace(profileAds.local, () => profileAds.legacy(feed)) : tail) +
+        (enhanced ? enhancedRules() : "");
     }
     function legacy(full) {
       if (!globalThis.NetwardenFirefox) return [];
@@ -327,10 +333,10 @@
         return true;
       }
       if (expected && same(expected)) return true;
-      // Older LinkedIn sheets predate the guarded feed selector. Compare
-      // the entire old template before replacing one unique match.
+      // Both older LinkedIn templates use the display-only rule. Only the
+      // newer one contains the guarded feed selector.
       if (expected && profileAds && rules.length === expected.length && activeCss.includes(profileAds.local) &&
-          same(priorProfile ??= parse(css + suffix()))) return true;
+          (priorProfile ??= [parse(css + suffix(true)), parse(css + suffix())]).some(same)) return true;
       // The preceding Firefox build used a different wrapper prefix.
       // Compare the entire private template, including any site rules.
       if (globalThis.NetwardenFirefox && expected && rules.length === expected.length && firstText.startsWith(":where(")) {
@@ -1175,7 +1181,9 @@
     function check(event) {
       if (!event.isTrusted || document.hidden || !isLive()) return;
       restoreSheet();
-      if (event.type === "navigatesuccess" || event.type === "popstate") settleRoute?.();
+      if (event.type === "navigatesuccess" || event.type === "popstate" || event.type === "visibilitychange") {
+        settleRoute?.();
+      }
     }
     window.addEventListener("load", check, options);
     document.addEventListener("visibilitychange", check, options);
@@ -1186,9 +1194,12 @@
     // A late LinkedIn theme swap can drop the sheet without any DOM event.
     // Observe layout changes, including a known placement inside a fixed
     // height feed. Never watch the entire subtree or poll the document.
-    let sizes, frame, pending, settled;
+    let sizes, parents, frame, pending, settled;
     if (linkedInOrigin.test(globalThis.origin) && typeof ResizeObserver === "function") {
       let repairedAt = -Infinity;
+      let tracked = [], rebind = false;
+      // Form controls may be named after DOM properties.
+      const parentOf = Object.getOwnPropertyDescriptor(Node.prototype, "parentElement").get;
       const live = () => !controller.signal.aborted && !document.hidden && sheet && isLive();
       function schedule() {
         pending = undefined;
@@ -1197,25 +1208,48 @@
           frame = undefined;
           if (!live()) return;
           repairedAt = now;
+          if (rebind) observe();
           restoreSheet();
         });
       }
-      sizes = new ResizeObserver(entries => {
-        for (const {target} of entries) if (!target.isConnected) sizes.unobserve(target);
+      function queueRepair() {
         if (pending !== undefined || frame !== undefined || !live()) return;
-        if (document.adoptedStyleSheets[sheetIndex] === sheet && sheetIntact()) return;
+        if (!rebind && document.adoptedStyleSheets[sheetIndex] === sheet && sheetIntact()) return;
         // A second theme replacement inside the cooldown still needs repair.
         const wait = repairedAt + 250 - performance.now();
         if (wait > 0) pending = setTimeout(schedule, wait);
         else schedule();
+      }
+      sizes = new ResizeObserver(queueRepair);
+      // A collapsed target can be detached without changing its size.
+      // Watch direct child changes on two bounded ancestor paths only.
+      parents = new MutationObserver(() => {
+        if (!tracked.some(node => !Node.prototype.contains.call(document, node))) return;
+        // A hidden tab may stay suspended for hours. Release a detached
+        // feed immediately and let visibilitychange rebind it on return.
+        tracked = [];
+        parents.disconnect();
+        sizes.disconnect();
+        rebind = true;
+        if (!live()) return;
+        queueRepair();
+        settle();
       });
       function observe() {
+        rebind = false;
         sizes.disconnect();
+        parents.disconnect();
         if (document.documentElement) sizes.observe(document.documentElement);
         const rail = Document.prototype.querySelector.call(document, profileAds.placement);
         const card = Document.prototype.querySelector.call(document, profileAds.paidPost);
-        if (rail) sizes.observe(rail);
-        if (card) sizes.observe(card);
+        tracked = [rail, card].filter(Boolean);
+        for (const target of tracked) {
+          sizes.observe(target);
+          let parent = parentOf.call(target);
+          for (let depth = 0; parent && depth < 12; depth++, parent = parentOf.call(parent)) {
+            parents.observe(parent, {childList: true});
+          }
+        }
       }
       function settle() {
         if (settled !== undefined) return;
@@ -1240,6 +1274,7 @@
     return () => {
       controller.abort();
       sizes?.disconnect();
+      parents?.disconnect();
       if (settled !== undefined) clearTimeout(settled);
       if (pending !== undefined) clearTimeout(pending);
       if (frame !== undefined) cancelAnimationFrame(frame);

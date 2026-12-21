@@ -319,6 +319,18 @@ def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_acti
                 const wrapper = document.createElement('span');
                 wrapper.className = 'ad-slot';
                 document.body.append(wrapper);
+                const hidden = () => getComputedStyle(wrapper).display === 'none';
+                const emptyStates = [hidden()];
+                wrapper.textContent = 'Local headline';
+                const text = document.createRange();
+                text.selectNodeContents(wrapper);
+                emptyStates.push(text.getBoundingClientRect().width > 0);
+                const button = document.createElement('button');
+                button.textContent = 'Local action';
+                wrapper.replaceChildren(button);
+                emptyStates.push(button.getBoundingClientRect().width > 0);
+                wrapper.replaceChildren();
+                emptyStates.push(hidden());
                 wrapper.append(recycled);
                 const flattened = () => getComputedStyle(wrapper).display === 'contents';
                 const wrapperStates = [flattened(), present()];
@@ -360,12 +372,13 @@ def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_acti
                 search.setAttribute('aria-disabled', 'true');
                 const fallback = shown('lemrock-edito-launcher-bubble');
                 search.removeAttribute('aria-disabled');
-                return {scripts, ran:window.executed, layout, gap, cycles, bubble, fallback, recycledStates, wrapperStates,
+                return {scripts, ran:window.executed, layout, gap, cycles, bubble, fallback, recycledStates, wrapperStates, emptyStates,
                   controls:['player','choice','show','story','search','lemrock-chat'].map(shown)};
               }
             }).then(([frame]) => frame.result)""", tab, TV_AD_SCRIPT, visible)
             assert result["layout"] == [visible] * 4 and all(result["controls"]), (level, result)
             assert result["recycledStates"] == [visible, True] + [True, visible] * 4, (level, result)
+            assert result["emptyStates"] == [not visible, True, True, not visible], (level, result)
             assert result["wrapperStates"] == [not visible, visible, False, True, True,
                                                not visible, visible, False, True], (level, result)
             assert result["bubble"] == visible and result["fallback"], (level, result)
