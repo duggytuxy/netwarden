@@ -100,7 +100,7 @@ jobs:
       - name: Check the integration revision
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check workflow security with Plumber
-        uses: getplumber/plumber@35d38449efa72a2192dc82fb9ff1fff9b169fd17 # v0.7.37
+        uses: getplumber/plumber@09facb2dc36d715eaa31dc0a4a97008cde99cf5e # v0.7.39
         with:
           verify-attestation: true
           min-points: 100
