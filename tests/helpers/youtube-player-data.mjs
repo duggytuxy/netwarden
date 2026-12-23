@@ -102,14 +102,24 @@ export async function testYouTubePlayerData(open, set, site) {
     assert.equal(text.substring(0, 5), ")]}'\n");
     assert.deepEqual(JSON.parse(text.slice(5)), cleaned);
     assert.deepEqual(await page.evaluate("fetch('/ordinary-player-data').then(r => r.json())"), player);
+    // Saving a policy does not wait for injections into open or suspended tabs.
+    // Wait for this document to switch, then check the first response exactly once.
+    await page.evaluate("window.fixtureFilteredFetch = window.fetch; true");
     await set({allowlist: ["youtube.com"]});
+    await until("open player releases its filter", () => page.evaluate(
+      "typeof window.fixtureFilteredFetch === 'function' && window.fetch !== window.fixtureFilteredFetch"), 1000);
     assert.deepEqual(await readPlayer(), player);
     await page.call("Page.navigate", {url: "https://www.youtube.com" + fixturePath});
     await until("allowlisted player fetches the synthetic preroll", () => preRolls() > before);
     assert.equal(await page.evaluate("initialAdCount"), 1);
+    await page.evaluate("window.fixtureOriginalFetch = window.fetch; true");
     await set({allowlist: []});
+    await until("open player applies its filter", () => page.evaluate(
+      "typeof window.fixtureOriginalFetch === 'function' && window.fetch !== window.fixtureOriginalFetch"), 1000);
     assert.deepEqual(await readPlayer(), cleaned);
     await set({blockResources: false, cosmeticFiltering: true});
+    await until("open player restores its original fetch", () => page.evaluate(
+      "typeof window.fixtureOriginalFetch === 'function' && window.fetch === window.fixtureOriginalFetch"), 1000);
     assert.deepEqual(await readPlayer(), player);
     await set({blockResources: true, enabled: false});
     assert.deepEqual(await readPlayer(), player);
