@@ -1583,6 +1583,58 @@ test("Firefox skips obsolete templates on an exact update but checks every alter
   assert.deepEqual([...many.document.adoptedStyleSheets], decoys);
 });
 
+test("profile rule assembly preserves both feedback checks and the theme across policy changes", async () => {
+  const reason = value => 'input[type="radio"][name="reason"][value="MemberDisinterestReason_' + value + '"]';
+  const pair = ":has(~ dialog " + reason("ANNOYING_OR_NOT_INTERESTING") + ")" +
+    ":has(~ dialog " + reason("SEEN_TOO_OFTEN") + ")";
+  for (const firefox of [false, true]) {
+    const theme = {cssRules: [{type: 1, cssText: "body { color: green; }"}]};
+    const p = page({url: "https://www.linkedin.com/in/example/", firefox, sheets: [theme]});
+    await settle();
+    const original = p.document.adoptedStyleSheets[1].css;
+    assert.ok(original.includes(pair));
+    for (const filterLevel of ["enhanced", "balanced"]) {
+      p.change({filterLevel: "essential"});
+      assert.deepEqual([...p.document.adoptedStyleSheets], [theme]);
+      p.change({filterLevel});
+      assert.equal(p.document.adoptedStyleSheets.length, 2);
+      const [first, restored] = p.document.adoptedStyleSheets;
+      assert.equal(first, theme);
+      assert.ok(restored.css.startsWith(original));
+      assert.equal(restored.css.length > original.length, filterLevel === "enhanced");
+    }
+  }
+});
+
+test("Firefox retires only an exact 0.2.11 profile sheet when the rail guard changes", async () => {
+  const conflict = ":is(dialog[open], iframe:not(:nth-child(1 of :where(:not(dialog))):where(:nth-last-child(1 of :not(dialog)))))";
+  const old = ":not(iframe, dialog:not([open]))";
+  const sheet = cssText => ({cssRules: [{type: 1, cssText}]});
+  for (const filterLevel of ["balanced", "enhanced"]) {
+    const config = {url: "https://www.linkedin.com/in/example/", firefox: true, settings: {enabled: true, filterLevel}};
+    const active = page(config);
+    await settle();
+    const css = active.document.adoptedStyleSheets[0].css;
+    assert.equal(css.split(conflict).length, 5);
+    const previous = css.replaceAll(conflict, old);
+    const theme = sheet("body { color: green; }");
+    const edited = sheet(previous + " body { color: red; }");
+    const prior = sheet(previous);
+    const ambiguous = [prior, sheet(previous)];
+    for (const [sheets, keep, index] of [[[theme, prior, edited], [theme, edited], 1], [ambiguous, ambiguous, 2]]) {
+      const updated = page({...config, update: true, sheets});
+      await settle();
+      const installed = [...updated.document.adoptedStyleSheets];
+      // Replacement preserves cascade order. Ambiguous sheets stay in place.
+      assert.equal(installed.splice(index, 1)[0].css, css);
+      assert.deepEqual(installed, keep);
+      updated.change({enabled: false});
+      await settle();
+      assert.deepEqual([...updated.document.adoptedStyleSheets], keep);
+    }
+  }
+});
+
 test("Firefox recognizes prior slot and wrapper guards without removing a page theme or ambiguous matches", async () => {
   for (const filterLevel of ["balanced", "enhanced"]) {
     const settings = {enabled: true, filterLevel};

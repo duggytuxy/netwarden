@@ -155,8 +155,9 @@
     const labeledWebFrame = explicitFrame + webSource + ":not([srcdoc], [sandbox]):only-of-type:has(~ " + adFeedback + ")";
     const webBase = "iframe:first-child:only-of-type:nth-last-child(-n+3)" + webSource + ":not([srcdoc], [sandbox])";
     const webFrame = webBase + ":not([title], [aria-label], [aria-labelledby])";
-    const [first, second] = ["ANNOYING_OR_NOT_INTERESTING", "SEEN_TOO_OFTEN"].map(value =>
-      'input[type="radio"][name="reason"][value="MemberDisinterestReason_' + value + '"]');
+    const reason = 'input[type="radio"][name="reason"][value="MemberDisinterestReason_';
+    const first = reason + 'ANNOYING_OR_NOT_INTERESTING"]';
+    const second = reason + 'SEEN_TOO_OFTEN"]';
     // Keep sibling checks on the iframe. A separate set of relational
     // rules on every div makes unrelated edits in a busy feed expensive.
     const both = ":has(~ dialog " + first + "):has(~ dialog " + second + ")";
@@ -195,34 +196,53 @@
     // feedback prefix. A web reservation also needs the exact first option.
     const feedbackPath = ":is(" + blankFrame + ", " + webFrame + "[" + webHint +
       "]) ~ dialog :is(" + blankFrame + " ~ " + adFeedback + ", " + first + ")";
-    const profileShells = web => paths.map(([wrapper, path]) =>
-      wrapper + ":has(" + path + explicitFrame + ":only-of-type, " + path +
-      (web ? feedbackPath : blankFrame + " ~ " + adFeedback) + ")" +
-      ":not(:has(" + path + ":not(iframe, dialog:not([open]))))"
-    );
     const paidRail = rail + ":has(> " + ad + ":only-child)";
     const placements = spotlightCard + ", " + workCard + ", " + markedFrame + ", " + frameWithFeedback;
-    function reservations(web, grouped = false) {
-      const wrappers = profileShells(web);
-      if (!grouped) return wrappers.reduce((result, rule) => result + ", " + rule, shell(""));
+    function reservations(web, grouped = false, previous = false) {
+      // On Gecko the frame must be the first and last non-dialog element.
+      // Test [open] directly so opening feedback always triggers a restyle.
+      // Keep other elements in flow even if a foreign tag is named iframe.
+      const conflict = grouped && !previous ?
+        ":is(dialog[open], iframe:not(:nth-child(1 of :where(:not(dialog))):where(:nth-last-child(1 of :not(dialog)))))" :
+        ":not(iframe, dialog:not([open]))";
+      // Build directly in cascade order without an intermediate array of rules.
+      const feedback = web ? feedbackPath : blankFrame + " ~ " + adFeedback;
+      let wrappers = "";
+      for (const [wrapper, path] of paths) {
+        if (wrappers) wrappers += ", ";
+        wrappers += wrapper + ":has(" + path + explicitFrame + ":only-of-type, " + path +
+          feedback + "):not(:has(" + path + conflict + "))";
+      }
+      if (!grouped) return shell("") + ", " + wrappers;
       // On Gecko, rule out unrelated feed edits before testing the four
       // reservation paths. Each guard is implied by every branch it gates.
       const guard = ":where(:has(> :only-child:is(iframe,[data-creative],main)))";
-      return shell(guard) + ", :where(:has(iframe)):is(" + wrappers.join(", ") + ")";
+      return shell(guard) + ", :where(:has(iframe)):is(" + wrappers + ")";
     }
     const flatten = " { display: contents !important; }";
     const current = trackedLink + hide + paidPost + ", " + paidRail + ", " + explicitFrame + ", " + placements;
     let componentCss;
+    function webShadow() {
+      if (!componentCss) {
+        // Keep the repeated selector fragments shared across the four paths.
+        let text = componentSlot + collapseSlot, separator = "";
+        for (const [wrapper, path] of paths) {
+          text += separator + wrapper + ":has(" + path + componentFrame + " ~ dialog " + first + "):has(" + path + "dialog " + second +
+            "):not(:has(" + path + ":not(iframe, dialog:not([open]))))";
+          separator = ", ";
+        }
+        componentCss = text + flatten;
+      }
+      return componentCss;
+    }
     profileAds = {
       workCard, paidPost, placement: paidRail + ", " + explicitFrame + ", " + placements + ", " + webSlot,
       webSlot, candidate,
       componentSlot, componentLabel,
       // Only a confirmed component gets these rules. Do not rely on an
       // attribute or the frame's contents to release a web reservation.
-      webShadow: () => componentCss ??= componentSlot + collapseSlot + paths.map(([wrapper, path]) =>
-        wrapper + ":has(" + path + componentFrame + " ~ dialog " + first + "):has(" + path + "dialog " + second +
-        "):not(:has(" + path + ":not(iframe, dialog:not([open]))))"
-      ).join(", ") + flatten,
+      webShadow,
+      get hasComponentRules() { return componentCss !== undefined; },
       monitoredFrame: explicitFrame + ", " + webSlot, pairedFrame, feedbackFrame,
       nestedFrame: pairedFrame + ", " + labeledWebFrame + ", " + webSlot,
       shadow: () => pairedFrame + collapseSlot +
@@ -234,7 +254,8 @@
       // An inline display declaration can win the cascade. Collapse only
       // confirmed placements, keeping standalone links on the lighter rule.
       local: current + ", " + webSlot + collapseSlot + reservations(true, globalThis.NetwardenFirefox) + flatten,
-      legacy: version => version === "ungrouped" ? current + ", " + webSlot + collapseSlot + reservations(true) + flatten :
+      legacy: version => version === "ungrouped" || version === "0.2.11" ?
+        current + ", " + webSlot + collapseSlot + reservations(true, version === "0.2.11", true) + flatten :
         ((version === "0.2.10" ? current :
         (version === "feed" ? paidPost + ", " : "") + ad + ", " + paidRail + hide +
         placements) + collapseSlot + reservations(false) + flatten)
@@ -277,10 +298,13 @@
 
   function watchComponent(frame, root, owner, selector, rules, candidate, currentSlot, label) {
     let local, sizes, pending, stopped = false, repairedAt = -Infinity;
+    let waiting, observedBox, home;
+    function current() {
+      return !stopped && currentSlot() && Node.prototype.getRootNode.call(frame) === root;
+    }
     function install() {
       pending = undefined;
-      if (stopped || !currentSlot() || Node.prototype.getRootNode.call(frame) !== root ||
-          !Element.prototype.matches.call(frame, selector)) return false;
+      if (!current() || !Element.prototype.matches.call(frame, selector)) return false;
       try {
         // A constructed sheet must belong to the root's document. Never
         // reuse a removed sheet or copy an unbounded page-controlled list.
@@ -309,42 +333,68 @@
         install();
       }, Math.max(0, repairedAt + 250 - performance.now()));
     }
-    let waiting, observedBox;
-    let previewBox;
     function releaseBox() {
       waiting?.disconnect();
       observedBox = undefined;
     }
-    function waitForEvidence() {
+    function followFrame(box) {
       waiting ??= new MutationObserver(activate);
-      // Reparenting a visible frame must not retain its previous boxes.
+      releaseBox();
+      if (box) {
+        // A navigation or a move back to the slot need not change its size.
+        waiting.observe(frame, {attributeFilter: ["title", "aria-label", "aria-labelledby",
+          "src", "srcdoc", "sandbox", "componentkey"]});
+        waiting.observe(box, {childList: true});
+      } else {
+        waiting.observe(frame, {attributeFilter: ["title", "aria-label", "aria-labelledby"]});
+      }
+    }
+    function waitForEvidence() {
+      const box = frame.parentElement;
+      if (!current()) return false;
+      if (!box) {
+        // A same-origin frame can be a direct child of the shadow root.
+        // Check the frame itself without observing the whole component.
+        followFrame(root);
+        return Element.prototype.matches.call(frame, selector);
+      }
+      if (home.deref() !== box) {
+        // A state-preserving move may keep both the document and its size.
+        // Never subscribe to the subtree of an unrelated destination.
+        if (!Element.prototype.matches.call(frame, candidate) && !Element.prototype.matches.call(frame, selector)) {
+          followFrame(box);
+          return false;
+        }
+        home = new WeakRef(box);
+      }
+      if (box === observedBox) return true;
+      waiting ??= new MutationObserver(activate);
       waiting.disconnect();
-      observedBox = frame.parentElement;
+      observedBox = box;
       waiting.observe(observedBox, {subtree: true, childList: true, attributes: true,
         attributeFilter: ["type", "name", "value", "title", "componentkey", "aria-label", "aria-labelledby",
           "src", "srcdoc", "sandbox", "open"]});
+      return true;
     }
     function activate() {
-      if (previewBox) {
-        if (stopped || !Element.prototype.matches.call(frame, label) || !currentSlot() ||
-            Node.prototype.getRootNode.call(frame) !== root) return;
-        // Never expand observation to an unrelated parent after a move.
-        if (previewBox.deref() !== frame.parentElement && !Element.prototype.matches.call(frame, candidate)) return;
-        previewBox = undefined;
-        waitForEvidence();
+      if (stopped) return;
+      if (!local && label && !Element.prototype.matches.call(frame, label)) {
+        // A pending frame can move again while it is still a preview.
+        // Drop the former box even when there is no resize or load event.
+        followFrame();
+        return;
       }
-      // A state-preserving move inside a component need not load or resize
-      // the frame. Follow only the same candidate in its original root.
-      if (observedBox && frame.parentElement !== observedBox) {
+      if (!observedBox || observedBox !== frame.parentElement) {
         releaseBox();
-        if (stopped || !currentSlot() || Node.prototype.getRootNode.call(frame) !== root ||
-            !Element.prototype.matches.call(frame, candidate)) return;
-        waitForEvidence();
+        if (!waitForEvidence()) return;
       }
       if (local) return repair();
-      if (install() === false) return false;
-      releaseBox();
-      if (!local) return;
+      if (install() !== false) {
+        releaseBox();
+        if (local) watchSize();
+      }
+    }
+    function watchSize() {
       // Theme changes can also replace a component's adopted sheets. Only
       // wake when this exact slot reappears. Stay out of the resize loop.
       sizes = new owner.ResizeObserver(([entry]) => {
@@ -355,22 +405,21 @@
         }
         // A theme swap during a visible preview need not resize it. Watch
         // that box only while visible, then retire the observer on collapse.
-        if (frame.parentElement && Node.prototype.getRootNode.call(frame) === root) waitForEvidence();
-        repair();
+        if (waitForEvidence()) repair();
       });
       sizes.observe(frame);
     }
-    if (label && !Element.prototype.matches.call(frame, label)) {
-      // A label alone can disqualify an ordinary preview. Follow its frame
-      // through moves and inspect the current box only if the label changes.
+    // A label alone can disqualify an ordinary preview. Follow its frame
+    // through moves and inspect the current box only if the label changes.
+    const preview = label && !Element.prototype.matches.call(frame, label);
+    if (preview || install() === false) {
       if (!Element.prototype.matches.call(frame, candidate)) return;
-      previewBox = new WeakRef(frame.parentElement);
-      waiting = new MutationObserver(activate);
-      waiting.observe(frame, {attributeFilter: ["title", "aria-label", "aria-labelledby"]});
-    } else if (activate() === false) {
-      if (!Element.prototype.matches.call(frame, candidate)) return;
-      // Feedback sometimes arrives after the child has finished loading.
-      waitForEvidence();
+      home = new WeakRef(frame.parentNode);
+      if (preview) followFrame();
+      else waitForEvidence();
+    } else if (local) {
+      home = new WeakRef(frame.parentNode);
+      watchSize();
     }
     return () => {
       stopped = true;
@@ -418,11 +467,15 @@
       // With a single HTML frame there is no sibling to rank. The watcher
       // checks its eligibility before observing or applying any styles.
       if (small && frames.length === 1 && frames[0] instanceof HTMLIFrameElement) return frames[0];
+      if (small && !frames.length) return;
+      return rankFrames(root, frames, previous);
+    }
+    function rankFrames(root, frames, previous) {
       if (previous && Element.prototype.matches.call(previous.frame, ads.componentSlot)) return previous.frame;
-      const nodes = !small && Document.prototype.createTreeWalker.call(document, root, NodeFilter.SHOW_ELEMENT);
+      const nodes = !frames && Document.prototype.createTreeWalker.call(document, root, NodeFilter.SHOW_ELEMENT);
       let frame, pending;
       for (let i = 0; i < 64; i++) {
-        const node = small ? frames[i] : nodes.nextNode();
+        const node = frames ? frames[i] : nodes.nextNode();
         if (!node) break;
         if (!(node instanceof HTMLIFrameElement) || !Element.prototype.matches.call(node, ads.candidate)) continue;
         // A preview can precede a paid placement in the same component.
@@ -675,7 +728,8 @@
       // Recognize the exact 0.2.10 layout and both earlier display-only
       // templates so that updates cannot leave a stale filter on a paused site.
       if (expected && profileAds && rules.length === expected.length && activeCss.includes(profileAds.local) &&
-          (priorProfile ??= [parse(css + suffix("ungrouped")), parse(css + suffix("0.2.10")), parse(css + suffix("feed")),
+          (priorProfile ??= [...(globalThis.NetwardenFirefox ? [parse(css + suffix("0.2.11"))] : []),
+            parse(css + suffix("ungrouped")), parse(css + suffix("0.2.10")), parse(css + suffix("feed")),
             parse(css + suffix())]).some(same)) return true;
       // The preceding Firefox build used a different wrapper prefix.
       // Compare the entire private template, including any site rules.
@@ -729,6 +783,7 @@
     sheet = undefined;
     firstRule = undefined;
     activeCss = undefined;
+    profileAds = undefined;
     summaryIndex = undefined;
   }
 
@@ -1918,7 +1973,10 @@
     const active = settings.enabled && settings.cosmeticFiltering && settings.filterLevel !== "essential" &&
       policy.evaluate(settings, sourceURL, sourceURL.href ?? sourceURL, hostRules).reason !== "allowlist";
     if (!active && updatePending && !updateChecked) recoverUpdate();
-    if (!active && !sheet) return;
+    if (!active && !sheet) {
+      profileAds = undefined;
+      return;
+    }
     if (active) {
       // Only browser-supplied origins can select LinkedIn's rules, including in srcdoc.
       const linkedIn = linkedInOrigin.test(globalThis.origin);
@@ -1980,6 +2038,9 @@
       firstRule = undefined;
       activeCss = undefined;
       summaryIndex = undefined;
+      // Reuse only extension-authored selectors in a Chromium document that
+      // already styled a paid component. Never cache a sheet, frame or observer.
+      if (globalThis.NetwardenFirefox || replaced || !profileAds?.hasComponentRules) profileAds = undefined;
       enhanced = false;
     }
   }

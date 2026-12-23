@@ -1,6 +1,6 @@
 # NETwarden threat model
 
-This model covers NETwarden 0.2.11 against [v0.2.10](https://github.com/duggytuxy/netwarden/tree/v0.2.10) at revision `26e670503b02ded18367056fcdd1edb2269f3c0d799f6beb9f42130ff0b0e2f3`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
+This model covers NETwarden 0.2.12 against [v0.2.11](https://github.com/duggytuxy/netwarden/tree/v0.2.11) at revision `a1c50d21c6ba107fed7ce87354e95fba6659c97400976bcf6a2c1d2dd4eaffe1`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
 
 ## What must remain true
 
@@ -23,6 +23,16 @@ This model covers NETwarden 0.2.11 against [v0.2.10](https://github.com/duggytux
 | Source, lockfile, CI, signing environment | ZIP, CRX, store distribution | Extension identity, package bytes and publisher privileges | Review pinned actions, build from known inputs, compare archive bytes, protect private keys and verify release signatures. Store accounts and the build host are separate trust roots. |
 
 Assume a supported, uncompromised browser and operating system. A malicious page, a compromised list publisher, an untrusted file sender, an accidental operator change or a compromised build dependency can influence different inputs. An administrator, malware with profile access, a compromised signing key or another privileged extension can defeat these assumptions. NETwarden cannot enforce a gateway policy on other applications or prevent local removal.
+
+## 0.2.12 sidebar changes
+
+After constructing a component rule, Chromium can keep one set of extension-authored selectors in the isolated document across a pause. It contains no node, stylesheet, frame URL, settings or page input. A pause still releases observers and removes the active styles. The preview timeout, replacement during teardown and inactive path without a sheet discard the cache. Firefox discards it on every pause. Never share the cache across documents or use it as evidence that filtering is enabled.
+
+Firefox requires the frame to be the only non-dialog element before releasing the reservation. An open dialog must keep the box in flow. Test the open attribute directly because a browser may update selector matches without refreshing the rendered style when the attribute appears only inside a positional filter. Preserve mixed content even when a foreign element has the local name iframe.
+
+A page can move an iframe between containers without reloading it. A pending named preview must release its old container observer. A confirmed frame moving into a mixed box can watch its own attributes and direct child changes without subscribing to the new subtree. Before a broader subscription, verify the original root and either the weakly held box identity or the placement selectors. A direct shadow child has no parent element. Limit its watch to frame attributes and direct changes on its root.
+
+A theme can remove a constructed stylesheet at any point. Keep the two feedback checks for a third-party web frame, leave shared controls and ordinary previews visible, and retire filters when the user pauses the site. The third-party lookup matches the HTTP or HTTPS prefix and checks placement evidence on the embedding page. It does not open the child document or retain the address. A root outside the bounded search can still go unobserved. Test both browsers with moves, a direct child, a theme swap, pause and resume. [Layout and pause tests](development.md#linkedin-layout-and-pause-recovery-checks)
 
 ## Scope of the 0.2.11 update
 
@@ -115,7 +125,7 @@ On Firefox, the page can receive its policy after registration while the toolbar
 
 The seven initial subscriptions are optional. A fresh profile can activate offline. Existing profiles keep their current choices. Adding a group increases the number of providers contacted. Opening settings or checking a domain count does not start the group download. Only a predefined subscription identifier with its expected address can select the fixed component files. A backup can contain private subscription URLs.
 
-A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-0210).
+A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-0212).
 
 The packaged site filters distinguish advertising slots from the surrounding schedule, search controls, editorial links and consent prompts. Browser tests use local fixtures with late placements and legitimate content. Remote layouts can change and unsupported conditional exceptions can cause false positives.
 
