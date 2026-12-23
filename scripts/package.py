@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ("LICENSE", "extension", "branding/watchcat", "SECURITY.md")
 FIREFOX_SCRIPTS = ("firefox-api.js", "firefox-storage.js")
+FIREFOX_UPDATE = "firefox-update.js"
 WINDOWS_DEVICES = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.I)
 
 
@@ -126,7 +127,7 @@ def firefox_archive(files, entries, manifest):
         raise SystemExit("Both browser API adapters must be tracked")
     files[adapter] = firefox_adapter
 
-    for name in FIREFOX_SCRIPTS:
+    for name in (*FIREFOX_SCRIPTS, FIREFOX_UPDATE):
         path = f"firefox/{name}"
         if path not in entries or name in files:
             raise SystemExit(f"Expected a unique tracked Firefox script: {path}")
@@ -141,7 +142,7 @@ def firefox_archive(files, entries, manifest):
     modules = json.loads("[" + imports[0] + "]")
     if not all(name in files for name in modules):
         raise SystemExit("The background script list contains a missing module.")
-    manifest["background"] = {"scripts": [*FIREFOX_SCRIPTS, *modules, worker]}
+    manifest["background"] = {"scripts": [*FIREFOX_SCRIPTS, *modules, worker, FIREFOX_UPDATE]}
     del manifest["minimum_chrome_version"]
     # Both Firefox targets use document IDs to bind actions to the original page.
     minimum_gecko = "153.0"

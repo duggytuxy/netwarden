@@ -1608,6 +1608,27 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       try {
         await until("saved imported sources", () =>
           reopened.evaluate("document.querySelectorAll('#imported-lists li').length === " + presetIds.length));
+        // Dates and long source names must wrap before the localized remove action.
+        for (const width of [1280, 481, 360]) {
+          await reopened.call("Emulation.setDeviceMetricsOverride", {width, height: 900, deviceScaleFactor: 1, mobile: false});
+          const failures = await reopened.evaluate(`(() => {
+            const failed = [];
+            for (const language of Object.keys(NetwardenPageMessages)) {
+              NetwardenListsPanel.localize(language);
+              const buttons = document.querySelectorAll('#imported-lists button[aria-label]');
+              const clipped = [...buttons].some(button => {
+                const text = document.createRange();
+                text.selectNodeContents(button);
+                return text.getClientRects().length !== 1 || button.scrollWidth > button.clientWidth;
+              });
+              if (buttons.length !== ${presetIds.length} || clipped || document.documentElement.scrollWidth > innerWidth) {
+                failed.push(language);
+              }
+            }
+            return failed;
+          })()`);
+          assert.deepEqual(failures, [], "Subscription actions must fit at width " + width);
+        }
       } finally { await reopened.close(); }
     });
 

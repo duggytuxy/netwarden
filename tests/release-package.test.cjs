@@ -42,7 +42,7 @@ function fixture(t, {firefox = false, mainWorld = false} = {}) {
   manifest.version = "1.2.3";
   if (firefox) {
     if (mainWorld) manifest.content_scripts.push({world: "MAIN", matches: ["https://publisher.test/*"], js: ["player.js"]});
-    for (const name of ["firefox-api.js", "firefox-storage.js"]) write("firefox/" + name, "// Firefox fixture\n");
+    for (const name of ["firefox-api.js", "firefox-storage.js", "firefox-update.js"]) write("firefox/" + name, "// Firefox fixture\n");
     write("firefox/browser-api.js", "// Firefox adapter fixture\n");
     write("extension/browser-api.js", "// Chromium adapter fixture\n");
     for (const name of ["first.js", "second.js", "player.js"]) write("extension/" + name, "// Module fixture\n");
@@ -96,7 +96,7 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.deepEqual(fs.readdirSync(path.join(f.root, "dist")), [path.basename(archive)]);
   const manifest = JSON.parse(read("manifest.json"));
   const api = "firefox-api.js", storage = "firefox-storage.js";
-  assert.deepEqual(manifest.background, {scripts: [api, storage, "browser-api.js", "second.js", "first.js", "background.js"]});
+  assert.deepEqual(manifest.background, {scripts: [api, storage, "browser-api.js", "second.js", "first.js", "background.js", "firefox-update.js"]});
   assert.equal(read("browser-api.js"), "// Firefox adapter fixture\n");
   assert.equal(manifest.minimum_chrome_version, undefined);
   assert.equal(manifest.browser_specific_settings.gecko.id, "netwarden@data-shield.eu");
@@ -108,7 +108,7 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.deepEqual(manifest.host_permissions, f.manifest.host_permissions);
   assert.deepEqual(manifest.content_scripts[0].js, [api, ...f.manifest.content_scripts[0].js]);
   assert.deepEqual(manifest.content_scripts[1], f.manifest.content_scripts[1]);
-  assert.ok(manifest.content_scripts.every(group => !group.js.includes(storage)));
+  assert.ok(manifest.content_scripts.every(group => !group.js.includes(storage) && !group.js.includes("firefox-update.js")));
   assert.match(f.verify(["--firefox"], 1).stderr, /isolated world/);
   for (const page of ["options.html", "popup.html", "warning.html"]) {
     const scripts = [...read(page).matchAll(/<script defer src="([^"]+)"/g)].map(match => match[1]);
@@ -128,7 +128,7 @@ test("Firefox packages preserve script order, content isolation and supported ne
   f.build();
   assert.equal(read("browser-api.js", "dist/netwarden-1.2.3.zip"), "// Chromium adapter fixture\n");
   assert.deepEqual(JSON.parse(read("manifest.json", "dist/netwarden-1.2.3.zip")), f.manifest);
-  f.python(["-c", "import zipfile; assert 'firefox-api.js' not in zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist()"]);
+  f.python(["-c", "import zipfile; assert {'firefox-api.js', 'firefox-update.js'}.isdisjoint(zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist())"]);
 });
 
 test("Firefox verification rejects the Chromium load event even in an unused script", t => {

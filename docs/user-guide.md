@@ -2,15 +2,17 @@
 
 ## Use the extension
 
-To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To try a local build of NETwarden 0.2.10, open `chrome://extensions` in a separate test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
+To install in desktop Chrome, open the official listing, select **Add to Chrome** and pin NETwarden from the Extensions menu. The popup shows the installed version. To try a local build of NETwarden 0.2.11, open `chrome://extensions` in a separate test profile, enable **Developer mode**, select **Load unpacked** and choose the checkout's `extension/` directory. [NETwarden on the Chrome Web Store](https://chromewebstore.google.com/detail/netwarden/epdidllhepjmfdcknneibamkhafmigjm)
 
 On a fresh installation, protection starts **off** and **Blocklist only** is selected. Open the extension popup on a web page. On a recognized webmail page, the reminder opens the same controls in a separate tab. Controls opened in a separate tab apply globally.
 
 ### Updating with pages open
 
-Firefox on desktop and Android now uses a package without the Chromium load event. You do not need to change your settings or reimport your lists.
+Once NETwarden 0.2.11 is installed, Firefox on desktop and Android can briefly wait for a quiet moment before applying a later extension update. It looks for three seconds without observed activity. After a burst of requests it waits up to one more second to see if traffic resumes. This extra interval varies between updates to reduce repeated overlap with periodic traffic. After 18 seconds it looks for a shorter pause. NETwarden checks loading tabs, pending settings changes, backup decoding and list downloads before applying an update early. It normally requests installation within 20 seconds. During sustained traffic, NETwarden looks for a half-second pause for up to 9.9 more seconds. This leaves 100 ms of the 30-second budget for Firefox. Further activity cannot extend the delay. The browser may take longer to wake or finish the installation. You can keep your pages open.
 
-When you update to NETwarden 0.2.10, the extension asks the browser to restore filtering on eligible tabs without reloading them or discarding a draft. Open the popup to check the installed version and the site's protection level. Updating does not turn protection on if you had it off.
+This applies when Firefox announces an available update to the installed extension. Updating from 0.2.10, reloading manually or replacing a temporary add-on can skip the wait. Continuous traffic can outlast the wait. A quiet interval cannot guarantee that every request has finished. No new permission, history access or settings change is required.
+
+When you update to NETwarden 0.2.11, the extension asks the browser to restore filtering on eligible tabs without reloading them or discarding a draft. Open the popup to check the installed version and the site's protection level. Updating does not turn protection on if you had it off.
 
 On Chromium, the extension checks saved settings and browser rules after an update. It checks imported lists against their local copies separately. On LinkedIn it can restore visual filtering after a theme change or a replacement of the feed or profile sidebar. If you change a pause while Chromium is restoring protection, the extension checks the latest settings before applying it. A brief empty space can remain while a frame is being identified. Keep the cache intact. If a placement persists, note the version, site level and whether the issue affects the feed or sidebar. Avoid sharing personal browsing data.
 
@@ -34,7 +36,7 @@ With cosmetic filtering enabled, Balanced and Enhanced can hide common advertisi
 
 On a large list, Chromium can restore a saved site pause and start blocking the updated tracker rule in one operation. Manual blocks still apply to the paused site. During the browser's replacement step, a newly covered request may pass or an older paused tab may briefly lose access to a resource. Check the popup before retrying an action. If you sent a form, check its status first.
 
-### First activation in 0.2.10
+### First activation in 0.2.11
 
 1. In a regular window, review **7 HTTPS lists with automatic updates** in the popup or settings. The box starts checked on a new profile with no imported lists. [Review the seven sources and download addresses](../README.md#default-lists).
 2. Clear the box to start without subscriptions, or leave it checked to have your browser contact the providers. Select **Turn on globally** or **Enable** in the separate tab. Changing the checkbox alone starts no downloads.
@@ -93,7 +95,7 @@ NETwarden reloads the selected web page after saving. Save unfinished work first
 
 Under **Allowed domains**, **Allowed sites on pause** appears when you have saved a pause. Remove a hostname, wait for confirmation and reload the site to resume. This list holds up to 256 entries. A paused site can load a tracker that remains blocked elsewhere. Adding the tracker itself to the ordinary destination allowlist would allow requests to it from other sites too. Backups with site pauses require 0.1.20 or later. Older backups restore with no pauses.
 
-![NETwarden 0.2.10 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
+![NETwarden 0.2.11 first activation with seven optional HTTPS lists](../branding/watchcat/interface-preview.png)
 
 ![A saved site pause below Allowed domains in the domain settings](paused-sites.png)
 
@@ -137,11 +139,11 @@ Import local text files as snapshots. To refresh one, select the updated file ag
 
 ## Firefox for Android
 
-NETwarden 0.2.10 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
+NETwarden 0.2.11 supports Firefox for Android 153 or later. Open the [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) in Firefox on your device to check availability and install the Mozilla-signed version. Developers can [test the Firefox ZIP with web-ext](development.md#test-firefox-for-android).
 
 1. Open a regular web page in Firefox. Save any unfinished work before switching protection.
 2. Open the Firefox menu, tap **Extensions** and select **NETwarden**.
-3. On a fresh installation, review the [first activation choice](#first-activation-in-0210) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
+3. On a fresh installation, review the [first activation choice](#first-activation-in-0211) and tap **Turn on globally** to start with **Blocklist only**. You can do this without signing in.
 
 Check the hostname in the popup before using the [site controls](#pause-one-site). Pause also affects subdomains. Essential and Enhanced apply to the exact hostname. **Turn off everywhere** affects all sites.
 
@@ -234,6 +236,12 @@ NETwarden 0.1.21 introduced three independent settings. They default to off. Wai
 For other protections, if a legitimate widget stops loading, check the hostname serving the blocked resource. Allowing the page's own hostname still leaves requests to other destinations subject to their rules.
 
 ## LinkedIn profiles
+
+In Balanced and Enhanced, NETwarden 0.2.11 can release space reserved for a labeled ad inside an open or closed web component when the frame shares the profile page's origin and has matching feedback controls. A dedicated outer frame returns to view when LinkedIn adds ordinary content or opens a dialog there.
+
+For a third-party frame, NETwarden looks for two specific ad feedback options together on LinkedIn. This also works inside a closed sidebar component. Opening the feedback dialog or switching the frame to a named preview brings the slot back. Pausing NETwarden on LinkedIn restores the original layout.
+
+This visual check does not read the embedded document or stop its download. Missing feedback options, unfamiliar layouts or deeply nested components can still leave a gap.
 
 Enable the firewall and turn on **Hide ad spaces** to collapse recognized sponsored slots at the top and bottom of the right column. Version 0.1.12 also recognizes an ad frame labeled in French or identified by the ad feedback controls beside it. The frame and the space reserved for it collapse even when LinkedIn replaces them as you switch profiles. This works alongside the existing Spotlight and Work With Us filters. Profile links, suggestions between the slots and ordinary embedded previews stay visible.
 
@@ -336,9 +344,9 @@ Chromium applies imported rules on the first visit and on repeat visits. Pages r
 
 ## Updates and configuration transfer
 
-When you go back or forward to a cached page, NETwarden 0.2.10 retries the settings request once if it gets no reply. With visual filtering on, Balanced and Enhanced reclaim empty sidebar space in the last rows of the TV guide. The search invitation stays visible if the main search link is unavailable. On Firefox, the page can apply its settings before the toolbar counter finishes updating.
+When you go back or forward to a cached page, NETwarden 0.2.11 retries the settings request once if it gets no reply. With visual filtering on, Balanced and Enhanced reclaim empty sidebar space in the last rows of the TV guide. The search invitation stays visible if the main search link is unavailable. On Firefox, the page can apply its settings before the toolbar counter finishes updating.
 
-NETwarden 0.2.10 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
+NETwarden 0.2.11 adds no browser permissions and keeps existing subscriptions unchanged on upgrade. It can restore backup formats 1 through 8. With visual filtering on, Balanced and Enhanced collapse recognized TV guide ad placements and leftover ad labels on WhatsMyIP. Essential keeps the original layout. Network filtering remains a separate setting.
 
 Updating to NETwarden 0.2.4 preserves the existing backup format and your choices. Custom HTTPS labels show the server origin and current list position. The number can change when lists are added or removed. Keep exported files private because they contain full subscription addresses. If an unfinished transfer expires after an hour, start the transfer again.
 
@@ -366,7 +374,7 @@ For a signed update, download the new CRX, change the file path and version in t
 
 The Chrome Web Store installation, the GitHub release CRX and an unpacked copy normally have different extension IDs and separate storage. When switching between them, export your configuration from the original installation, then restore the file in the new one. If the original unpacked copy predates configuration export, update it in its existing folder first. The export includes preferences, manual rules, saved site pauses, imported filters and their HTTPS subscription addresses. Keep it private, as it can contain domains, exact URLs and query tokens. Reconnect linked local files after restoring to grant the new installation read access.
 
-NETwarden 0.2.10 checks the browser's core filtering rules before completing a restore. If the browser stops before the new list catalog is saved, NETwarden attempts to restore your previous settings and lists at the next start. If the catalog was already saved, the backup becomes the saved configuration even if the confirmation did not appear. Check your manual blocks, pauses and lists before retrying. To retry, select the backup file again. Keep the original file until you have verified the result.
+NETwarden 0.2.11 checks the browser's core filtering rules before completing a restore. If the browser stops before the new list catalog is saved, NETwarden attempts to restore your previous settings and lists at the next start. If the catalog was already saved, the backup becomes the saved configuration even if the confirmation did not appear. Check your manual blocks, pauses and lists before retrying. To retry, select the backup file again. Keep the original file until you have verified the result.
 
 If Firefox loses the reply during a restore, the settings page clears the file selection and requests the active settings once. The file stays on your device. NETwarden does not repeat the import or reuse a subscription decision. If the page cannot confirm the result, reopen settings and check which rules and lists are active before selecting the file again.
 

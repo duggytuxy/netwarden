@@ -2,6 +2,8 @@
 
 globalThis.NetwardenBrowser = Object.freeze({
   shadowRoot(host) {
+    // Chromium rejects SVG and MathML elements during password form discovery.
+    if (!(host instanceof HTMLElement)) return null;
     return chrome.dom?.openOrClosedShadowRoot?.(host);
   },
   extensionLoadedEvent() {

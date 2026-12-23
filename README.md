@@ -16,11 +16,14 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
   <a href="https://addons.mozilla.org/firefox/addon/netwarden/"><img src="branding/firefox-add-ons.png" alt="NETwarden on Firefox Add-ons" height="46"></a>
 </p>
 
-## What's new in [0.2.10](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.10)
+## What's new in [0.2.11](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.11)
 
-- The toolbar popup, settings, dashboard and warning page share a new light and dark palette.
-- On LinkedIn, NETwarden can restore visual filtering when the feed or profile sidebar replaces a sponsored card without changing its size.
-- After an update, Chromium checks for settings changes before restoring a pause. A failed storage connection can be reopened on the next operation, including in Firefox private settings.
+- On Chromium, SVG icons and MathML no longer interrupt cosmetic filtering or password form discovery. This fixes LinkedIn ads that could remain visible after a normal reload even though their links were blocked.
+- On LinkedIn, NETwarden can restore visual filtering when a theme change exposes a late-loading sidebar ad. The page keeps its own theme and you can stay on the page without clearing the cache.
+- On LinkedIn, NETwarden can remove the gap left by a sponsored embed even when a closed sidebar component contains a third-party frame. It checks [two ad feedback options](docs/user-guide.md#linkedin-profiles) on the profile page without reading the embedded document.
+- Once 0.2.11 is installed, Firefox can wait for a quiet moment before applying the next update. NETwarden checks for three quiet seconds and briefly confirms the lull after a burst. The usual limit is 20 seconds. During sustained traffic NETwarden can wait up to 29.9 seconds in total to find a lull. Firefox may wake later. Filtering can still pause briefly during replacement. [Update behavior and limits](docs/user-guide.md#updating-with-pages-open)
+- For a labeled sidebar preview, NETwarden watches its label before checking the surrounding controls. Shared filter text reduces memory use in Chromium.
+- Subscription details wrap before the action labels. Long status messages no longer squeeze the last letter of the removal button onto a separate line.
 
 Your settings, subscriptions and browser permissions stay the same. Manual blocks still apply on paused sites. A request can still pass or a pause can be interrupted while the browser replaces the extension. [Update behavior and limits](docs/user-guide.md#updating-with-pages-open)
 
@@ -66,7 +69,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 | **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
 | **Web filtering metrics** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
 | **Audit exports** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
-| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.10 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.11 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | NETwarden checks settings, registered scripts and browser rules after Chromium updates. It checks imported rules in the background and can reconnect missed pages without reloading a draft. Brief gaps remain possible during browser replacement. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
@@ -77,7 +80,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 
 ### Default lists
 
-On a fresh installation of 0.2.10, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
+On a fresh installation of 0.2.11, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
 
 | List | What it covers | Publisher or maintainer | HTTPS source |
 | --- | --- | --- | --- |
@@ -170,7 +173,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.10-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.11-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
@@ -182,7 +185,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.10.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.11.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -193,12 +196,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.10 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json`, set `external_crx` to the absolute path of your download and set `external_version` to `0.2.10`.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.11 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. The example below uses a local `netwarden-0.2.11.crx` with its own test extension ID. Use a disposable profile for that build.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.10.crx",
-     "external_version": "0.2.10"
+     "external_crx": "/absolute/path/to/netwarden-0.2.11.crx",
+     "external_version": "0.2.11"
    }
    ```
 
