@@ -31,6 +31,8 @@ META = "connect.facebook.net"
 TV_GUIDE = "www.programme-tv.net"
 TV_AD_SCRIPT = "/scds/advertising-core/5.240.0/core-ads.js"
 IP_CHECK = "whatsmyip.com"
+PROFILE = "www.linkedin.com"
+PROFILE_CHILD = "destination.test"
 EXCEPTION = "safe." + BLOCKED
 HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS, BLOCKED + ".", CONTROL + ".",
          EXCEPTION, EXCEPTION + ".", CHILD + ".")
@@ -69,6 +71,18 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(204)
             self.send_header("Set-Cookie", "fixture_declined=1; Path=/; Secure; HttpOnly; SameSite=Lax")
             self.end_headers()
+            return
+        if host == PROFILE_CHILD and self.path in ("/local-spotlight-frame", "/local-preview-frame"):
+            body = (b'<!doctype html><meta name="adType" content="spotlight-right-rail">'
+                    b'<div id="ads-container" data-creative="urn:li:sponsoredCreative:42">'
+                    b'<section class="da-card-creative"><a href="/li/tscp/sct">Offer</a></section></div>'
+                    if self.path == "/local-spotlight-frame" else b'<!doctype html><a href="/settings/">Settings</a>')
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if host == READER and self.path == "/document/fixture":
             # Expose only the presence of the synthetic choice in this disposable profile.
@@ -1118,6 +1132,30 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
         assert result is expected, (tab_id, result)
 
     check_tv_guide(browser, url(TV_GUIDE, "/guide"), seen, new_tab, loaded_document, toggle_action)
+    address = url(PROFILE, "/in/example/")
+    tab = new_tab(address, True)
+    try:
+        loaded_document(tab, address)
+        probe = (Path(__file__).parent / "helpers" / "late-profile.js").read_text(encoding="utf-8")
+        result = browser.promise("""browser.scripting.executeScript({
+          target:{tabId:arguments[0]}, world:'MAIN', func:PROBE
+        }).then(([frame]) => frame.result)""".replace("PROBE", probe), tab)
+        assert result is True, "Late profile slot did not recover after theme replacement"
+        print("Verified late profile recovery and theme preservation on Firefox", flush=True)
+        containers = (Path(__file__).parent / "helpers" / "profile-containers.js").read_text(encoding="utf-8")
+        for patch, state in [(None, "exercise"), ({"cosmeticFiltering": False}, "shown"),
+                             ({"cosmeticFiltering": True}, "hidden"), ({"allowlist": [PROFILE]}, "shown"),
+                             ({"allowlist": []}, "hidden")]:
+            if patch:
+                browser.set_options(patch)
+            result = browser.promise("""browser.scripting.executeScript({
+              target:{tabId:arguments[0]}, world:'MAIN', func:PROBE, args:[arguments[1]]
+            }).then(([frame]) => frame.result)""".replace("PROBE", containers), tab, state)
+            assert result is True, ("Profile container check failed", state)
+        assert all(seen[PROFILE_CHILD, path] for path in ("/local-spotlight-frame", "/local-preview-frame"))
+        print("Verified open and closed components, nested and cross-origin frames on Firefox", flush=True)
+    finally:
+        browser.promise("browser.tabs.remove(arguments[0])", tab)
     active_url, inactive_url = url(SOURCE, "/toolbar"), url(SECOND, "/inactive")
     inactive = new_tab(inactive_url, False)
     tab = new_tab(active_url, True)
@@ -1354,7 +1392,8 @@ def main():
         # Keep HSTS sites on a loopback TLS server without installing a CA.
         video_rule = next(rule for rule in static_rules if rule["id"] == 58)
         reader.video_host = "fr." + video_rule["condition"]["requestDomains"][0]
-        reader.fixture_hosts = (READER, READER_EVENTS, META, TV_GUIDE, IP_CHECK, reader.video_host, "www.googletagmanager.com")
+        reader.fixture_hosts = (READER, READER_EVENTS, META, TV_GUIDE, IP_CHECK, PROFILE, PROFILE_CHILD,
+                                reader.video_host, "www.googletagmanager.com")
         server.fixture_hosts = tuple(host for host in HOSTS if host not in reader.fixture_hosts)
         local_domains = ",".join(server.fixture_hosts + reader.fixture_hosts)
         names = ",".join("DNS:" + host for host in reader.fixture_hosts)

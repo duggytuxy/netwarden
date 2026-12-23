@@ -37,6 +37,7 @@ export const foreignProfileAds = new Map(profileAds.map(ad => [ad.path, ad.docum
     }
   });
 </script>`]));
+foreignProfileAds.set("/local-preview-frame", '<!doctype html><a href="/settings/">Account settings</a>');
 const notice = '<div id="adblock_tooltip"><div class="warning_block" id="notice">' +
   '<div id="adblock_detected_message"><div class="detected-message-header">Ad blocker detected</div>' +
   '<a href="/offer?type=AdBlock">Offer</a></div><div id="adblock_close_button"><i>Close</i></div></div></div>';
@@ -160,6 +161,18 @@ export async function testSiteCosmetics(open, set) {
       for (const id of visible) assert.equal(displayed[id], true, host + " should preserve " + id);
       if (host === "fr.scribd.com") await testReader(page, set, host);
       if (host === "www.linkedin.com") {
+        const probe = await readFile(new URL("./late-profile.js", import.meta.url), "utf8");
+        assert.equal(await page.evaluate("(" + probe + ")()"), true);
+        const containers = await readFile(new URL("./profile-containers.js", import.meta.url), "utf8");
+        const check = state => page.evaluate("(" + containers + ")(" + JSON.stringify(state) + ")");
+        assert.equal(await check("exercise"), true);
+        for (const [patch, state] of [
+          [{cosmeticFiltering: false}, "shown"], [{cosmeticFiltering: true}, "hidden"],
+          [{allowlist: [host]}, "shown"], [{allowlist: []}, "hidden"]
+        ]) {
+          await set(patch);
+          assert.equal(await check(state), true);
+        }
         await testProfileFeedbackSlot(page, set);
         await testLinkedInFeed(page, set);
       }

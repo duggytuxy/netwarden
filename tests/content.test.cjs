@@ -1103,6 +1103,22 @@ test("the password guard attaches to a newly announced form root before ordinary
   assert.equal(submit().defaultPrevented, true);
 });
 
+test("Chromium shadow lookup only receives HTML elements", () => {
+  class HTMLElement extends Element {}
+  const host = new HTMLElement("div");
+  const root = host.attachShadow({mode: "closed"});
+  const calls = [];
+  const context = vm.createContext({HTMLElement, chrome: {dom: {
+    openOrClosedShadowRoot(node) { calls.push(node); return node.root; }
+  }}});
+  vm.runInContext(files[0], context);
+  for (const tag of ["svg", "path", "math"]) {
+    assert.equal(context.NetwardenBrowser.shadowRoot(new Element(tag)), null);
+  }
+  assert.equal(context.NetwardenBrowser.shadowRoot(host), root);
+  assert.deepEqual(calls, [host]);
+});
+
 test("leaf additions keep closed shadow guards without subtree queries or duplicate observation", async () => {
   const p = page({settings: {enabled: true, mode: "listed", blockUnsafePasswords: true}, watchRoots: true});
   await settle();

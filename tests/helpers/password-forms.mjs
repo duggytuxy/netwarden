@@ -20,10 +20,33 @@ export async function testPasswordForms(open, set, site, settings) {
   const https = "https://first-load.example";
   let tab;
   try {
-    await set({ enabled: true, mode: "listed", blockUnsafePasswords: true, allowlist: [], blocklist: [],
+    await set({ enabled: true, mode: "listed", blockUnsafePasswords: false, cosmeticFiltering: false, allowlist: [], blocklist: [],
       guardPasswordDestination: false, protectDomains: false });
     tab = await open(http + "/password-fixture");
     await until("local password form document", () => tab.evaluate("document.title === 'Local form fixture'"));
+    // Existing SVG and MathML nodes must not interrupt discovery of a later
+    // HTML host or prevent the cosmetic rules from being installed.
+    await tab.evaluate(`(() => {
+      document.body.innerHTML = '<math><mi>x</mi></math><svg><path/><foreignObject><div id="host"></div></foreignObject></svg>' +
+        '<ins class="adsbygoogle" id="ad">Ad</ins><a id="regular" href="/settings">Settings</a>';
+      const root = document.getElementById("host").attachShadow({mode: "closed"});
+      root.innerHTML = '<form method="post"><input type="password" name="sample"></form>';
+      const form = root.querySelector("form");
+      window.checkForm = url => {
+        let blocked;
+        form.action = url;
+        form.addEventListener("submit", event => {
+          blocked = event.defaultPrevented;
+          event.preventDefault();
+        }, {once: true});
+        form.requestSubmit();
+        return blocked;
+      };
+    })()`);
+    await set({blockUnsafePasswords: true, cosmeticFiltering: true});
+    await until("cosmetic rules after password form discovery", () => tab.evaluate(
+      "!document.getElementById('ad').getClientRects().length && document.getElementById('regular').getClientRects().length"));
+    assert.deepEqual(await tab.evaluate(`[checkForm('/empty-probe'), checkForm('${https}/empty-probe')]`), [true, false]);
     await tab.evaluate(`(() => {
       document.body.innerHTML = '<iframe name="receipt" hidden></iframe>' +
         '<form id="login" target="receipt"><input name="elements" type="hidden">' +
@@ -190,6 +213,7 @@ export async function testPasswordForms(open, set, site, settings) {
     await new Promise(resolve => server.close(resolve));
     checkReceipts(httpHits);
     await set({ enabled: before.enabled, mode: before.mode, blockUnsafePasswords: before.blockUnsafePasswords,
+      cosmeticFiltering: before.cosmeticFiltering,
       guardPasswordDestination: before.guardPasswordDestination, protectDomains: before.protectDomains,
       protectedDomains: before.protectedDomains, allowlist: before.allowlist, blocklist: before.blocklist });
   }
