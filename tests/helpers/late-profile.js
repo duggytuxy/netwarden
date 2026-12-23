@@ -43,6 +43,40 @@ async function checkLateProfile() {
       throw new Error("Theme or neighboring content changed during recovery");
     }
   }
+  // A fixed-height, frame-free route can still have a sponsored post.
+  // After hydration only that post changes size when the site drops our sheet.
+  document.body.innerHTML = '<style>html, body { height: 100vh; margin: 0; overflow: hidden }</style>' +
+    '<main><div class="feed-shared-update-v2" id="sponsor"><span data-testid="promoted-badge">Paid</span>' +
+    '<a href="/li/tscp/sct">Details</a></div><button id="keep">Settings</button></main>';
+  location.hash = "post-only";
+  await wait(1400);
+  if (rect("sponsor").height || !rect("keep").height) throw new Error("Initial post filtering failed");
+  document.adoptedStyleSheets = [theme];
+  if (!rect("sponsor").height) throw new Error("Missing frame-free removal control");
+  for (let i = 0; i < 60 && rect("sponsor").height; i++) await wait(25);
+  if (rect("sponsor").height || !rect("keep").height || document.adoptedStyleSheets[0] !== theme) {
+    throw new Error("Frame-free post or theme did not recover");
+  }
+  // Reusing a promoted card for an article, reply or nested post must
+  // restore the content immediately, including after a dialog opens.
+  const sponsor = document.getElementById("sponsor");
+  const box = document.createElement("section");
+  sponsor.append(box);
+  for (const html of ['<article>Story</article>', '<div class="feed-shared-update-v2">Reply</div>',
+    '<div data-view-name="feed-full-update">Reply</div>', '<form></form>', '<textarea></textarea>',
+    '<div contenteditable></div>', '<div role="textbox"></div>', '<div role="dialog"></div>', '<dialog open></dialog>']) {
+    box.innerHTML = html;
+    if (!rect("sponsor").height || !rect("keep").height) throw new Error("Recycled content was hidden");
+    box.replaceChildren();
+    if (rect("sponsor").height) throw new Error("Recycled promotion stayed visible");
+  }
+  const dialog = document.createElement("dialog");
+  box.append(dialog);
+  if (rect("sponsor").height) throw new Error("Closed feedback exposed a promotion");
+  dialog.open = true;
+  if (!rect("sponsor").height) throw new Error("Open feedback was hidden");
+  dialog.open = false;
+  if (rect("sponsor").height) throw new Error("Closing feedback did not restore filtering");
   document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== theme);
   return true;
 }

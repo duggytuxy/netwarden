@@ -16,14 +16,20 @@ async function checkProfileContainers(state = "exercise") {
     document.body.innerHTML = '<style>body{margin:0} #nested{min-height:315px}</style>' +
       '<section id="profile">Profile</section><div id="host"></div><section id="settings">Settings</section>' +
       '<div id="nested"><iframe id="wrapper" src="about:blank" height="315"></iframe></div>' +
-      '<section id="after">Suggestions</section>';
+      '<section id="after">Suggestions</section><div id="direct"></div>';
     const root = byId("host").attachShadow({mode: "open"});
     const theme = new CSSStyleSheet();
     theme.replaceSync("div { min-height:250px } #control { font-weight:700; position:fixed; top:0 }");
     root.adoptedStyleSheets = [theme];
     root.innerHTML = slot + '<a href="/jobs/" id="control">Jobs</a>';
+    // A shadow root can own the frame directly. In this case parentElement
+    // is null even though the same-origin frame has loaded and is connected.
+    const direct = byId("direct").attachShadow({mode: "open"});
+    direct.innerHTML = '<iframe title="Advertisement" src="about:blank" height="250"></iframe>' +
+      '<dialog><input type="radio" name="reason" value="MemberDisinterestReason_SEEN_TOO_OFTEN"></dialog>';
     byId("wrapper").contentDocument.body.innerHTML = slot;
-    for (const frame of [root.querySelector("iframe"), byId("wrapper").contentDocument.querySelector("iframe")]) {
+    for (const frame of [root.querySelector("iframe"), direct.querySelector("iframe"),
+      byId("wrapper").contentDocument.querySelector("iframe")]) {
       const child = frame.contentDocument;
       child.open();
       child.write('<!doctype html><button>Sponsored offer</button>');
@@ -44,7 +50,17 @@ async function checkProfileContainers(state = "exercise") {
   const shown = () => layout().every(size => size >= 250);
   await check("Unexpected frame or reservation size", state === "shown" ? shown : hidden);
   if (state === "shown" && root.adoptedStyleSheets.length !== 1) throw new Error("Shadow sheet left behind");
+  const direct = byId("direct").shadowRoot;
+  const directFrame = direct.querySelector("iframe");
+  const directHidden = () => !rect(directFrame).height && direct.adoptedStyleSheets.length === 1;
+  const directShown = () => rect(directFrame).height >= 250 && !direct.adoptedStyleSheets.length;
+  await check("Direct shadow child has the wrong protection state", state === "shown" ? directShown : directHidden);
   if (state === "exercise") {
+    const detached = direct.adoptedStyleSheets[0];
+    direct.adoptedStyleSheets = [];
+    if (!directShown()) throw new Error("Missing direct shadow replacement control");
+    await check("Restore a direct child after a theme change", directHidden);
+    if (!detached.disabled) throw new Error("Detached direct child filter is still active");
     const theme = root.adoptedStyleSheets[0];
     for (let i = 0; i < 2; i++) {
       const previous = root.adoptedStyleSheets[1];
@@ -169,6 +185,37 @@ async function checkProfileContainers(state = "exercise") {
     throw new Error("Origin isolation or legitimate preview changed");
   }
   if (closed) {
+    // Test all four reservation paths while the same frame and its neighbors
+    // change. An open dialog or a control on either side keeps the box in flow.
+    const rail = document.createElement("div");
+    rail.innerHTML = '<div componentkey="auto-component-local"><div><div>' +
+      '<dialog></dialog><iframe title="Advertisement"></iframe><dialog></dialog></div></div></div>';
+    document.body.append(rail);
+    const placement = rail.querySelector("iframe");
+    const container = placement.parentElement;
+    const boxes = [container, container.parentElement, rail.firstElementChild, rail];
+    const released = () => boxes.every(box => getComputedStyle(box).display === "contents");
+    const reserved = () => boxes.every(box => getComputedStyle(box).display === "block");
+    try {
+      await check("Closed dialogs should release all reservations", released);
+      for (const neighbor of [placement.previousElementSibling, placement.nextElementSibling]) {
+        neighbor.open = true;
+        await check("An open dialog must keep its reservation", reserved);
+        neighbor.open = false;
+        await check("Closing feedback must release its reservation", released);
+      }
+      const action = document.createElement("button");
+      for (const before of [true, false]) {
+        container.insertBefore(action, before ? placement : null);
+        await check("A neighboring button must keep its reservation", reserved);
+        action.remove();
+        await check("Removing the button must release the reservation", released);
+      }
+      placement.title = "Article";
+      await check("An ordinary preview must keep its reservation", reserved);
+    } finally {
+      rail.remove();
+    }
     const reused = byId("ordinary");
     const marker = document.createElement("template");
     marker.setAttribute("data-netwarden-profile-ad", "web");
@@ -311,6 +358,49 @@ async function checkProfileContainers(state = "exercise") {
     await check("Closed web placement must recover after a theme change", clean, combined);
     if (paid.root.adoptedStyleSheets[0] !== paid.theme || !rect(preview.frame).height) {
       throw new Error("Closed component theme or preview changed");
+    }
+    // At the limit, leave the site's list in place. A later resize with
+    // one available slot must preserve duplicate sheets in cascade order.
+    const themes = [paid.theme, ...Array.from({length: 5}, () => new CSSStyleSheet()), paid.theme];
+    const full = [...themes, new CSSStyleSheet()];
+    const previousSheet = paid.root.adoptedStyleSheets[1];
+    paid.root.adoptedStyleSheets = full;
+    await wait(350);
+    if (!visible() || full.some((sheet, i) => paid.root.adoptedStyleSheets[i] !== sheet) ||
+        paid.root.adoptedStyleSheets.length !== 8) throw new Error("Full theme list changed");
+    paid.root.adoptedStyleSheets = themes;
+    paid.frame.style.height = "260px";
+    await check("Remaining component sheet slot was not used", clean, combined);
+    const repaired = paid.root.adoptedStyleSheets;
+    if (!previousSheet.disabled || repaired.length !== 8 || themes.some((sheet, i) => repaired[i] !== sheet) ||
+        repaired[7] === previousSheet) throw new Error("Component theme order changed during restoration");
+    paid.frame.style.removeProperty("height");
+    paid.root.adoptedStyleSheets = [paid.theme, repaired[7]];
+    if (typeof paid.box.moveBefore === "function") {
+      // Move the existing frame while labeled, then lose the sheet while it
+      // shares a box with a control. Returning can be silent at document level.
+      paid.frame.title = "Article";
+      await check("Named frame must be visible before a move", visible, combined);
+      await wait(100);
+      const mixed = document.createElement("div");
+      const settings = document.createElement("button");
+      settings.textContent = "Settings";
+      const children = [...paid.box.children];
+      paid.box.before(mixed);
+      for (const child of children) mixed.moveBefore(child, null);
+      mixed.append(settings);
+      paid.box.remove();
+      await wait(100);
+      paid.root.adoptedStyleSheets = [paid.theme];
+      paid.frame.removeAttribute("title");
+      await wait(100);
+      if (!rect(settings).height || !rect(paid.frame).height || !rect(preview.frame).height) {
+        throw new Error("Mixed destination lost a control or preview");
+      }
+      mixed.before(paid.box);
+      for (const child of children) paid.box.moveBefore(child, null);
+      mixed.remove();
+      await check("Moving back must restore filtering without reloading", clean, combined);
     }
     // Force both bounded fallback paths on the subsequent pause and resume.
     for (let i = 0; i < 64; i++) byId("paid-card").parentElement.append(document.createElement("i"));
