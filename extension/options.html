@@ -235,7 +235,8 @@
       <form id="preview-form" autocomplete="off">
         <label class="field-label" for="preview-address" data-i18n="previewLabel">Domain or HTTP(S) address</label>
         <div class="preview-actions">
-          <input id="preview-address" type="text" inputmode="url" dir="ltr" maxlength="2048" required
+          <!-- Leave room for one full surrogate pair beyond the 2048-unit validation limit. -->
+          <input id="preview-address" type="text" inputmode="url" dir="ltr" maxlength="2050" required
             spellcheck="false" autocapitalize="none" autocorrect="off" autocomplete="off" placeholder="example.org" aria-describedby="preview-help">
           <button type="submit" class="button" id="preview-run" data-i18n="previewRun">Test locally</button>
         </div>

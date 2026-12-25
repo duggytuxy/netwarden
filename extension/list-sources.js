@@ -118,6 +118,29 @@ globalThis.NetwardenListSources = (() => {
     } catch { return null; }
   }
 
+  // Inspect one explicit cross-host URL, without rewriting the original query.
+  // A null result means the parameter could not be interpreted unambiguously.
+  function includedAddress(url) {
+    if (!url.search) return;
+    let target;
+    for (const field of url.search.slice(1).split("&")) {
+      const start = field.indexOf("=");
+      let name;
+      try {
+        name = decodeURIComponent(start < 0 ? field : field.slice(0, start));
+      } catch { continue; }
+      if (!/^(?:url|target|dest|destination|redirect|redirect_url|redirect_uri|next|continue|return_url|return_to)$/i.test(name)) continue;
+      if (target || start < 0) return null;
+      try {
+        const value = decodeURIComponent(field.slice(start + 1).replace(/\+/g, " "));
+        if (!/^https?:\/\//i.test(value)) return null;
+        target = previewAddress(value);
+        if (!target) return null;
+      } catch { return null; }
+    }
+    if (target && target.hostname !== url.hostname) return target;
+  }
+
   function normalizeUrl(input, limit = 16384) {
     // URL can silently repair missing slashes, controls and backslashes.
     // A recurring download must keep the address the user actually selected.
@@ -228,6 +251,6 @@ globalThis.NetwardenListSources = (() => {
     return readText(file.stream(), file.size, signal);
   }
 
-  return Object.freeze({ defaults, isDefault, ublockParts, presets, categories, catalog, categoryFor, previewAddress,
+  return Object.freeze({ defaults, isDefault, ublockParts, presets, categories, catalog, categoryFor, previewAddress, includedAddress,
     normalizeUrl, needsDataConsent, requestDataConsent, fetchUpdate, readUrl, readFile });
 })();

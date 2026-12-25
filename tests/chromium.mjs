@@ -687,7 +687,26 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
           const result = await options.evaluate("document.getElementById('preview-result').textContent");
           assert.ok(result.includes(host));
           assert.doesNotMatch(result, /preview-fixture|private-value/);
+          const other = decision === "blocked" ? "first-load.example" : "destination.test";
+          const embedded = "https://" + other + "/preview-fixture-inner?token=private-value";
+          await selectValue("#preview-address", "https://" + host + "/preview-fixture?next=" + encodeURIComponent(embedded));
+          await options.click("#preview-run");
+          await until("separate local destination checks", () => options.evaluate(
+            "!!document.querySelector('#preview-result:not([hidden]) .preview-included[data-decision]')"));
+          const pair = await options.evaluate(`(() => {
+            const box = document.getElementById("preview-result");
+            return [box.dataset.decision, box.querySelector(".preview-included").dataset.decision,
+              ...Array.from(box.querySelectorAll("bdi"), item => item.textContent), !!box.querySelector("a"), box.textContent];
+          })()`);
+          assert.doesNotMatch(pair.pop(), /preview-fixture|private-value/);
+          assert.deepEqual(pair, [decision, decision === "blocked" ? "unmatched" : "blocked", host, other, false]);
         }
+        await options.evaluate("document.getElementById('preview-address').select()");
+        await options.call("Input.insertText", {text: "https://first-load.example/".padEnd(2048, "a") + "\u{1f512}tail"});
+        assert.ok(await options.evaluate("document.getElementById('preview-address').value.length > 2048"));
+        await options.click("#preview-run");
+        assert.equal(await options.evaluate("document.getElementById('preview-result').dataset.decision"), "error");
+        await selectValue("#preview-address", "");
         assert.deepEqual((await settings()).settings, before);
         assert.equal(site.hits.some(hit => hit.path.startsWith("/preview-fixture")), false);
       } finally {
@@ -967,7 +986,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await set({ cosmeticFiltering: true, blockResources: true });
     });
 
-    await t.test("the toolbar counts this tab's blocks through 1000, then displays 1000+", async () => {
+    await t.test("the toolbar counts this tab's blocks through 9999, then displays 9999+", async () => {
       await set({ enabled: true, mode: "listed", blocklist: ["destination.test"], blockResources: true });
       const cache = type => options.evaluate("chrome.runtime.sendMessage({type:" + JSON.stringify(type) + "})");
       assert.deepEqual((await cache("clearAutoBlocks")).entries, []);
@@ -994,34 +1013,42 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       await n("999");
       await block(1);
       await n("1000");
-      await block(2);
-      await n("¹⁰⁰⁰⁺");
+      await block(1);
+      await n("1001");
+      // Exercise the existing batch path to avoid thousands of redundant network requests.
+      const target = (await targets()).find(t => t.url === extensionUrl + "/background.js");
+      const worker = await browser.page(target.targetId);
+      await worker.evaluate(`serialized(() => NetwardenBlockCount.increment(${tabId}, serialized, 8997))`);
+      await n("9998");
+      await block(1);
+      await n("9999");
+      await until("exact four-digit popup total", () => popup.evaluate("document.querySelector('#block-count')?.textContent === '9999'"));
+      await block(1);
+      await n("⁹⁹⁹⁹⁺");
       const r = await cache("getAutoBlocks");
       assert.equal(r.available, true);
       assert.deepEqual(r.entries.map(e => [e.host,e.kind]).sort(), [
         ["ads.doubleclick.net","ad"], ["script.hotjar.com","tracker"]
       ]);
-      await until("popup total follows the same tab", () => popup.evaluate("document.querySelector('#block-count')?.textContent === '1000+'"));
+      await until("popup total follows the same tab", () => popup.evaluate("document.querySelector('#block-count')?.textContent === '9999+'"));
       const title = () => popup.evaluate("chrome.action.getTitle({tabId:" + tabId + "})");
       for (const [language, displayed] of [["it", "it"], ["auto", "fr"]]) {
         await set({ language });
         const label = await popup.evaluate("NetwardenPageMessages." + displayed + ".blockedTab");
         await until("localized toolbar title in " + displayed, async () => {
           const current = await title();
-          return current.includes(label) && current.includes("1000+");
+          return current.includes(label) && current.includes("9999+");
         });
       }
       await tab.call("Page.reload");
       await until("reloaded counted page", () => tab.evaluate("!!document.querySelector('#nested')"));
-      await n("¹⁰⁰⁰⁺");
+      await n("⁹⁹⁹⁹⁺");
       await tab.call("Page.navigate", {url: "https://first-load.example/loading-badge"});
       try {
         await until("committed document with a stalled subresource", () =>
           site.hits.some(hit => hit.path === "/stalled-image") && tab.evaluate("document.readyState === 'interactive'"));
-        await n("¹⁰⁰⁰⁺");
+        await n("⁹⁹⁹⁹⁺");
         assert.equal(await popup.evaluate("chrome.tabs.get(" + tabId + ").then(t => t.status)"), "loading");
-        const target = (await targets()).find(t => t.url === extensionUrl + "/background.js");
-        const worker = await browser.page(target.targetId);
         await worker.evaluate(`(() => {
           let paints = 0;
           const methods = ["setBadgeText", "setTitle"].map(name => {
@@ -1040,7 +1067,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         })()`);
         await tab.click("#unchanged");
         assert.equal(await tab.evaluate("document.querySelector('#unchanged').dataset.clicked"), "1");
-        await n("¹⁰⁰⁰⁺");
+        await n("⁹⁹⁹⁹⁺");
         assert.equal(await worker.evaluate("stopPaintCount()"), 0, "an allowed in-page action repainted the toolbar");
       } finally {
         site.finishImage();

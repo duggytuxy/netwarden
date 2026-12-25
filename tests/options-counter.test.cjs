@@ -99,7 +99,7 @@ test("popup counter follows the current tab and window, including delayed replie
   onActivated.fire({ tabId: 9, windowId: 7 });
   assert.equal(pending.length, 1);
   assert.equal(label.textContent, "3");
-  for (const [count, text] of [[1000, "1000"], [1001, "1000+"]]) {
+  for (const [count, text] of [[1000, "1000"], [1001, "1001"], [9999, "9999"], [10000, "9999+"], [10001, "9999+"]]) {
     onChanged.fire({ "badge.8": { newValue: count } }, "session");
     assert.equal(label.textContent, text);
   }
@@ -112,6 +112,101 @@ test("popup counter follows the current tab and window, including delayed replie
   assert.equal(label.textContent, "");
   onChanged.fire({ "badge.12": { newValue: 4 } }, "session");
   assert.equal(row.hidden, true);
+});
+
+test("the popup fences old replies, late batches and a reset before the first session write", async () => {
+  const document = elements();
+  const onActivated = event(), onChanged = event();
+  const pending = [];
+  const chrome = {
+    tabs: {query: async () => [{id: 8, windowId: 2}], onActivated}, storage: {onChanged},
+    runtime: {sendMessage: m => new Promise(done => pending.push({m, done}))}
+  };
+  const ctx = vm.createContext({document, chrome});
+  const change = newValue => onChanged.fire({"badge.8": {newValue}}, "session");
+  const label = document.getElementById("block-count");
+  load(ctx, "popup-count.js");
+  await turn();
+  change(3);
+  pending[0].done({ok:true, count:7});
+  await turn();
+  assert.equal(label.textContent, "7");
+  change(6);
+  assert.equal(label.textContent, "7");
+  ctx.NetwardenPopupCount.setEnabled(true);
+  assert.equal(pending.length, 1);
+  change(undefined);
+  ctx.NetwardenPopupCount.setEnabled(false);
+  pending[1].done({ok:true, count:9});
+  change(8);
+  await turn();
+  assert.equal(label.textContent, "0");
+  ctx.NetwardenPopupCount.setEnabled(true);
+  pending[2].done({ok:true, count:1});
+  await turn();
+  assert.equal(label.textContent, "1");
+  ctx.NetwardenPopupCount.setEnabled(false);
+  assert.equal(label.textContent, "0");
+  ctx.NetwardenPopupCount.setEnabled(true);
+  pending[3].done({ok:true, count:4});
+  await turn();
+  change(0);
+  pending[4].done({ok:true, count:0});
+  await turn();
+  assert.equal(label.textContent, "0");
+  change(1);
+  assert.equal(label.textContent, "1");
+});
+
+test("the popup retries a lost reply once and reconciles decreasing batches with the current worker", async () => {
+  for (const fault of ["lost", "permanent", "denied"]) {
+    const document = elements(), onChanged = event();
+    let calls = 0;
+    const chrome = {
+      tabs: {query: async () => [{id:8, windowId:2}], onActivated:event()}, storage: {onChanged},
+      runtime: {async sendMessage() {
+        calls++;
+        if (fault === "denied") return {ok:false};
+        if (fault === "permanent" || calls === 1) throw new Error("Transport failure");
+        return {ok:true, count:calls === 2 ? 1 : 2};
+      }}
+    };
+    load(vm.createContext({document, chrome}), "popup-count.js");
+    await turn();
+    assert.equal(calls, fault === "denied" ? 1 : 2);
+    if (fault !== "lost") {
+      assert.equal(document.getElementById("block-count-row").hidden, true);
+      continue;
+    }
+    assert.equal(document.getElementById("block-count").textContent, "1");
+    for (const newValue of [45, 2]) onChanged.fire({"badge.8": {newValue}}, "session");
+    await turn();
+    assert.equal(calls, 3);
+    assert.equal(document.getElementById("block-count").textContent, "2");
+  }
+});
+
+test("an activation during the initial popup query uses the current tab in the same window", async () => {
+  const document = elements(), onActivated = event();
+  const first = Promise.withResolvers();
+  let queries = 0;
+  const calls = [];
+  const chrome = {
+    tabs: {query: async filter => {
+      if (!queries++) return first.promise;
+      assert.equal(filter.windowId, 2);
+      return [{id: 11, windowId: 2}];
+    }, onActivated},
+    storage: {onChanged:event()},
+    runtime: {async sendMessage(m) { calls.push(m.tabId); return {ok:true, count:2}; }}
+  };
+  load(vm.createContext({document, chrome}), "popup-count.js");
+  onActivated.fire({tabId:11, windowId:2});
+  onActivated.fire({tabId:13, windowId:4});
+  first.resolve([{id:8, windowId:2}]);
+  await turn();
+  assert.deepEqual(calls, [11]);
+  assert.equal(queries, 2);
 });
 
 test("automatic blocklist renders only live domains, throttles visible refreshes and clears on command", async () => {

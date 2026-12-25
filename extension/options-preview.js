@@ -62,7 +62,7 @@ globalThis.NetwardenOptionsPreview = (() => {
     }
   }
 
-  function render(reply, host) {
+  function decisionDetails(reply, host) {
     const {decision, evidence} = reply;
     if (reply.ok !== true || reply.host !== host || typeof decision !== "string" || !Object.hasOwn(titles, decision) ||
         !Array.isArray(evidence) || evidence.length > 8) throw new Error("Invalid preview");
@@ -81,7 +81,37 @@ globalThis.NetwardenOptionsPreview = (() => {
       details.push(list);
     }
     if (reply.truncated) details.push(t("previewLimited"));
-    show(decision, titles[decision], ...details);
+    return details;
+  }
+
+  function render(reply, url) {
+    const details = decisionDetails(reply, url.hostname);
+    const included = NetwardenListSources.includedAddress(url);
+    if (included !== undefined) {
+      const section = document.createElement("section");
+      section.className = "preview-included";
+      const heading = document.createElement("h4");
+      heading.textContent = t("previewIncluded");
+      section.append(heading);
+      if (included) {
+        try {
+          const extra = decisionDetails(reply.included, included.hostname);
+          const verdict = document.createElement("strong");
+          verdict.textContent = t(titles[reply.included.decision]);
+          section.dataset.decision = reply.included.decision;
+          section.append(verdict, ...extra);
+        } catch {
+          section.append(t("previewFailed"));
+        }
+      } else {
+        section.append(t("previewAmbiguous"));
+      }
+      const note = document.createElement("p");
+      note.textContent = t("previewNoRedirect");
+      section.append(note);
+      details.push(section);
+    }
+    show(reply.decision, titles[reply.decision], ...details);
   }
 
   function start(waitForWrites) {
@@ -110,7 +140,7 @@ globalThis.NetwardenOptionsPreview = (() => {
         if (current !== revision) return;
         waitingForWrites = false;
         const reply = await chrome.runtime.sendMessage({type: "previewNavigation", address: url.href});
-        if (current === revision) render(reply, url.hostname);
+        if (current === revision) render(reply, url);
       } catch {
         if (current === revision) show("error", "previewFailed");
       } finally {

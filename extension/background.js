@@ -2343,7 +2343,14 @@ async function previewDecision(url, {settings, catalog, rules}) {
 async function previewNavigation(url) {
   // Retain identities, since the normal update path mutates the state object.
   const current = await serialized(() => state && {settings: state.settings, catalog: state.catalog, rules: state.rules});
-  const result = await previewDecision(url, current || await coldPreviewSnapshot());
+  const snapshot = current || await coldPreviewSnapshot();
+  const result = await previewDecision(url, snapshot);
+  const included = NetwardenListSources.includedAddress(url);
+  if (included) {
+    // Both checks must use the same policy. A list read for the second host
+    // can fail even when the first decision needed only a manual rule.
+    result.included = await previewDecision(included, snapshot).catch(() => ({ok: false}));
+  }
   const valid = await serialized(() => state?.settings === current?.settings && state?.catalog === current?.catalog);
   return valid ? result : {ok: false, error: "unavailable"};
 }

@@ -108,6 +108,57 @@ test("preview reasons display public list names and rule numbers without disclos
   assert.doesNotMatch(text, /secret|token|https:/);
 });
 
+test("the local preview recognizes only one strict web address from an explicit query field", () => {
+  const {includedAddress} = setup(null).context.NetwardenListSources;
+  const inspect = suffix => includedAddress(new URL("https://shop.example/" + suffix));
+  for (const suffix of ["", "#?next=https://other.test", "?comment=https://other.test",
+    "?url=https://shop.example/home", "?path=https://other.test/?next=https://third.test"]) {
+    assert.equal(inspect(suffix), undefined);
+  }
+  for (const suffix of ["?url", "?url=", "?url=token", "?url=%2F%2Fother.test", "?url=javascript:alert(1)",
+    "?url=https://other.test&url=https://other.test", "?next=/&URL=https://other.test", "?url=https%253A%252F%252Fother.test",
+    "?target=https://user:pass@other.test", "?next=https://other.test/%zz", "?url=https://other.test/%FF",
+    "?url=https://other.test/a+b", "?next=https://127.1", "?dest=https://other.test/%5C", "?url=https://other.test/%0A"]) {
+    assert.equal(inspect(suffix), null, suffix);
+  }
+  for (const key of ["url", "%75rl", "target", "dest", "destination", "Redirect", "redirect_url", "redirect_uri",
+    "next", "continue", "return_url", "return_to"]) {
+    const inner = "https://other.test:8080/Path?x=a%2Bb&n=1#section";
+    assert.equal(inspect("?" + key + "=" + encodeURIComponent(inner)).href, inner);
+  }
+});
+
+test("included verdicts never echo paths, secrets or unexpected hosts and disappear on edit", async () => {
+  const secondary = {...result("blocked", [{kind:"manual", domain:"deny.test", ruleId:3}]), host:"deny.test"};
+  const view = setup(() => ({...result("allowed"), included:secondary}));
+  const address = "https://shop.example/?next=" + encodeURIComponent("https://deny.test/private?token=secret");
+  view.edit(address);
+  await view.submit();
+  assert.deepEqual(view.calls, [{type:"previewNavigation", address}]);
+  assert.equal(view.output.dataset.decision, "allowed");
+  const box = view.output.children.at(-1);
+  assert.equal(box.dataset.decision, "blocked");
+  assert.match(box.textContent, /deny\.test.*Rule 3.*No redirect was followed/);
+  assert.equal(box.children.find(node => node.tag === "bdi").dir, "ltr");
+  assert.doesNotMatch(view.output.textContent, /https:|token|secret|private/);
+  view.edit(address);
+  assert.equal(view.output.children.length, 0);
+  secondary.host = "unexpected.test";
+  await view.submit();
+  assert.equal(view.output.dataset.decision, "allowed");
+  assert.match(view.output.textContent, /could not finish/);
+  assert.doesNotMatch(view.output.textContent, /unexpected|deny.test/);
+  view.edit(address + "&next=https://another.test");
+  await view.submit();
+  assert.match(view.output.textContent, /Only the original link/);
+  assert.doesNotMatch(view.output.textContent, /another|unexpected|deny.test/);
+  view.edit("https://shop.example/" + "a".repeat(2049));
+  await view.submit();
+  assert.equal(view.calls.length, 3);
+  assert.equal(view.output.dataset.decision, "error");
+  assert.match(read("options.html"), /id="preview-address"[^>]+maxlength="2050"/);
+});
+
 test("manual and paused rule explanations use the current interface language", async () => {
   for (const [decision, kind, ruleId] of [["blocked", "manual", 3], ["allowed", "allowed", 2], ["paused", "paused", 5]]) {
     const view = setup(() => result(decision, [{kind, domain: "shop.example", ruleId}]));

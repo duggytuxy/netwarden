@@ -16,11 +16,11 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
   <a href="https://addons.mozilla.org/firefox/addon/netwarden/"><img src="branding/firefox-add-ons.png" alt="NETwarden on Firefox Add-ons" height="46"></a>
 </p>
 
-## What's new in [0.2.12](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.12)
+## What's new in [0.2.13](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.13)
 
-- On LinkedIn, a sponsored frame can move when the sidebar changes. In Balanced and Enhanced, NETwarden can restore the filter when the frame returns to a dedicated slot, even after a theme change. [How NETwarden identifies a placement](docs/user-guide.md#linkedin-profiles)
-- Firefox keeps a sidebar box open when it contains a feedback dialog or another control. Named previews stay visible.
-- Chromium reuses the filter selectors in the same document when you resume protection. Pausing the site still removes the active styles and stops the observers.
+- **Check a link before opening it.** A link to an allowed site can contain a second address that your rules block. [Test a destination](docs/user-guide.md#test-a-destination) now shows both decisions and the matching rules when it finds one explicit web address on another host. It checks locally without visiting either site or following redirects.
+- **Read larger counts.** The badge and popup show counts up to 9,999, then `9999+`. NETwarden groups updates during bursts and recovers from temporary counter failures.
+- **Match your display.** The popup, settings and dashboard use white and black backgrounds in light and dark modes. System mode follows your browser.
 
 Your settings, subscriptions and browser permissions stay the same. Manual blocks still apply on paused sites. A request can still pass or a pause can be interrupted while the browser replaces the extension. [Update behavior and limits](docs/user-guide.md#updating-with-pages-open)
 
@@ -31,7 +31,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 | **Browser and platform support** | Use Chrome or Chromium 119 or later on desktop, or Firefox 153 or later on desktop or Android. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
 | **WatchCat popup** | See the current hostname, filter mode, tab block count and installed version. Open settings or use **Turn off everywhere** for a global pause. Protection starts off. |
 | **Automatic saving** | NETwarden saves mode, switch and preference changes immediately. To save a valid domain list or script profile, leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Imports, backups and exports still have separate controls. |
-| **Test a destination** | In a regular window, enter a domain or HTTP(S) address to see how the saved rules would handle a direct visit. The test runs locally on request. It skips redirects and click modes. A lack of matching blocks does not establish safety. |
+| **[Test a destination](docs/user-guide.md#test-a-destination)** | Check a link without opening it. In 0.2.13, if a recognized parameter contains a single HTTP(S) address on another host, compare both direct visits against the same saved rules. The test runs locally in regular windows and never follows redirects. No matching block does not guarantee safety. |
 | **Site protection** | Pause a site, use Essential to keep network rules without ad hiding, use Balanced for the usual behavior or use Enhanced for additional marked placements. The three link modes stay independent. |
 | **Tab diagnostics** | Separate blocked interactions from estimated hidden placements. On Chromium, inspect HTTP(S) observations by reason, rule ID and recognized public source. A request counts once even when several lists match. Firefox omits ambiguous network counts. [Coverage of the nine protections and 18 categories](docs/user-guide.md#tab-diagnostics) |
 | **Site pauses** | Select **Pause** on an accessible web page to pause that hostname and its subdomains. Only the selected tab reloads. Other sites stay protected and manual blocks still apply. Choose a filtering level to resume or manage up to 256 entries under **Allowed sites on pause**. |
@@ -59,14 +59,14 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 | **Filter formats and capacity** | Import hostnames, hosts-file entries, supported Adblock-style domain rules, source-specific exceptions and exact HTTP(S) URLs with paths and queries. The parser honors whole-rule `$badfilter` cancellations. Each import accepts up to 32 MiB and one million entries, within the browser's available rule budget. Unsupported rules are counted as skipped. |
 | **List updates and status** | NETwarden checks subscriptions about hourly, even with filtering off. Chromium also checks linked files. On Firefox, reselect a local file to refresh it. Manual and scheduled reimports that yield no effective rules keep the last working list. When a different local file has the same name, choose whether to keep both lists or replace the original. Inspect rule counts, last check, last update and errors. Reconnect a file or remove a source. Private windows support one-time file imports and removal of ordinary lists. Manage category switches in a regular window. |
 | **Unique domains** | With at least two lists containing domains, select **Count unique domains** in a regular settings window. The count compares exact stored names locally and reports repeated entries separately. It stops above one million entries or 32 MiB of ASCII hostname data. [How to read the count](docs/user-guide.md#count-unique-domains) |
-| **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. Counts survive page reloads, show **1000+** above 1,000 and reset when the tab closes, the browser restarts or protection is turned off globally. |
+| **Per-tab block counter** | The badge and popup count blocked page interactions. Chromium also counts observable network blocks that match the active rules. The display shows exact totals through **9999**, then **9999+**. Counts survive page reloads and reset when the tab closes, the browser restarts or protection is turned off globally. |
 | **Automatic blocklist** | On Chromium, inspect up to 5,000 automatically blocked hostnames with the reason and expiry. Entries expire 24 hours after their first block. Browse or clear the cache in settings. Private browsing is excluded from this history. |
 | **Domain imitations** | Block selected visual imitations and embedded protected names on links and forms. A simple spelling similarity is advisory. Add up to 32 protected domains. |
 | **Password destinations** | Check for a changed form recipient after password focus, including changes between HTTPS origins, without reading field values. |
 | **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
 | **Web filtering metrics** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
 | **Audit exports** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
-| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.12 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.13 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | NETwarden checks settings, registered scripts and browser rules after Chromium updates. It checks imported rules in the background and can reconnect missed pages without reloading a draft. Brief gaps remain possible during browser replacement. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
@@ -77,7 +77,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 
 ### Default lists
 
-On a fresh installation of 0.2.12, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
+On a fresh installation of 0.2.13, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
 
 | List | What it covers | Publisher or maintainer | HTTPS source |
 | --- | --- | --- | --- |
@@ -170,7 +170,7 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.12-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.13-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
@@ -182,7 +182,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.12.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.13.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -193,12 +193,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.12 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. The example below uses a local `netwarden-0.2.12.crx` with its own test extension ID. Use a disposable profile for that build.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.13 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. The example below uses a local `netwarden-0.2.13.crx` with its own test extension ID. Use a disposable profile for that build.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.12.crx",
-     "external_version": "0.2.12"
+     "external_crx": "/absolute/path/to/netwarden-0.2.13.crx",
+     "external_version": "0.2.13"
    }
    ```
 

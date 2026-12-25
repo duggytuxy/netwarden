@@ -37,6 +37,7 @@
     controls.dataset.recovery = "false";
     openRecovery.hidden = true;
     current = settings;
+    NetwardenPopupCount.setEnabled(settings.enabled);
     offer.hidden = offerDefaultLists !== true || !regular || settings.enabled || !!chrome.extension?.inIncognitoContext;
     useDefaults.disabled = offer.hidden;
     const site = settings.enabled && target;

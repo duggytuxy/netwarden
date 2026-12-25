@@ -618,6 +618,22 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
                      "local preview " + decision)
         result = browser.script("return document.querySelector('#preview-result').textContent")
         assert host in result and "preview-fixture" not in result and "private-value" not in result
+        other = CONTROL if host == BLOCKED else BLOCKED
+        browser.script("""
+          const field = document.getElementById('preview-address');
+          field.value = arguments[0] + encodeURIComponent(arguments[1]);
+          field.dispatchEvent(new Event('input', {bubbles:true}));""",
+                       url(host, "/preview-fixture?next="), url(other, path))
+        browser.click("#preview-run")
+        browser.wait("!!document.querySelector('#preview-result:not([hidden]) .preview-included[data-decision]')",
+                     "independent check for the embedded address")
+        pair = browser.script("""
+          const box = document.getElementById('preview-result');
+          return [box.dataset.decision, box.querySelector('.preview-included').dataset.decision,
+            ...Array.from(box.querySelectorAll('bdi'), el => el.textContent), !!box.querySelector('a'), box.textContent];""")
+        text = pair.pop()
+        assert pair == [decision, "unmatched" if host == BLOCKED else "blocked", host, other, False], pair
+        assert "preview-fixture" not in text and "private-value" not in text
     assert browser.message({"type": "getSettings"})["settings"] == before
     assert not any(route.startswith("/preview-fixture") for _, route in seen)
     print("Verified automatic saves and local previews without destination requests")
