@@ -1,6 +1,6 @@
 # NETwarden threat model
 
-This model covers NETwarden 0.2.12 against [v0.2.11](https://github.com/duggytuxy/netwarden/tree/v0.2.11) at revision `a1c50d21c6ba107fed7ce87354e95fba6659c97400976bcf6a2c1d2dd4eaffe1`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
+This model covers NETwarden 0.2.13 against [v0.2.12](https://github.com/duggytuxy/netwarden/tree/v0.2.12) at revision `c3c197f21dabc0b15f9bb848a9f8bb975368c20c34c39edbd5bec4149c4e8487`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
 
 ## What must remain true
 
@@ -9,6 +9,12 @@ This model covers NETwarden 0.2.12 against [v0.2.11](https://github.com/duggytux
 3. Keep browsing and subscription data in their intended context. The dashboard needs configuration totals only. Private tabs must not populate regular diagnostic history. No browser history query is needed.
 4. Only reviewed, packaged code runs with extension privileges. Lists and backups supply data. A signed update must preserve the intended identity, permissions and privacy declarations.
 5. Legitimate navigation, forms, media, consent choices and the user's ability to turn protection off must remain usable. A diagnostic failure must not change the network decision.
+
+## 0.2.13 local link checks
+
+Treat a pasted link as untrusted. A parameter can name a different host without causing a redirect. A site can also redirect without advertising a destination. To reduce [misleading results](https://cwe.mitre.org/data/definitions/451.html), show the two direct decisions separately. Never issue a request to discover the next hop. The regular options page uses its existing authenticated message and the worker validates the primary address before parsing a single query layer. Reject ambiguous fields, credentials and oversized addresses. Use the same rule snapshot and invalidate both results on a policy change. If only the second check fails, keep the direct result and indicate the missing decision.
+
+The options page recomputes the expected host and renders names as inert, direction-isolated text. Keep paths, query strings, fragments, file names and private subscription addresses out of the results. Limit each decision to eight pieces of evidence. A link can still carry misleading parameters or confidential data in the host itself. See [OWASP redirect guidance](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) and [local test cases](development.md).
 
 ## Trust boundaries and data flows
 
@@ -125,7 +131,7 @@ On Firefox, the page can receive its policy after registration while the toolbar
 
 The seven initial subscriptions are optional. A fresh profile can activate offline. Existing profiles keep their current choices. Adding a group increases the number of providers contacted. Opening settings or checking a domain count does not start the group download. Only a predefined subscription identifier with its expected address can select the fixed component files. A backup can contain private subscription URLs.
 
-A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-0212).
+A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-0213).
 
 The packaged site filters distinguish advertising slots from the surrounding schedule, search controls, editorial links and consent prompts. Browser tests use local fixtures with late placements and legitimate content. Remote layouts can change and unsupported conditional exceptions can cause false positives.
 

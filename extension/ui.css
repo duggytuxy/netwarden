@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --canvas: #fcfaf3;
+  --canvas: #fff;
   --paper: #fffefa;
   --ink: #103d37;
   --muted: #415d57;
@@ -30,7 +30,7 @@
 /* Dark surfaces use the same status cues with brighter foreground accents. */
 :root[data-appearance="dark"] {
   color-scheme: dark;
-  --canvas: #0d2521;
+  --canvas: #000;
   --paper: #0e2421;
   --ink: #f2f8ee;
   --muted: #bad2c8;
@@ -456,6 +456,12 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 .preview-result ul { margin: 8px 0 0; padding-inline-start: 20px; }
 .preview-result li + li { margin-top: 6px; }
 .preview-result bdi { font-family: ui-monospace, monospace; font-size: 14px; }
+.preview-included { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.preview-included h4 { margin: 0 0 4px; font-size: 14px; }
+.preview-included strong { display: block; }
+.preview-included[data-decision="blocked"] { border-color: var(--danger); background: var(--deny-bg); }
+.preview-included[data-decision="blocked"] strong { color: var(--danger); }
+.preview-included p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 #inspect-status:not(:empty) { margin-top: 10px; }
 #inspect-status[data-error="true"] { color: var(--danger); }
 #inspect-suggestion { background: var(--canvas); margin-top: 8px; }

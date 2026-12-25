@@ -169,7 +169,7 @@ function worker(data = { local: {}, session: {}, rules: [] }, realBuiltins = fal
       updateDynamicRules: change => writeRules("rules", change)
     }
   };
-  const context = vm.createContext({ chrome, URL, AbortController, crypto: webcrypto, TextEncoder, TextDecoder, Blob, setTimeout, clearTimeout,
+  const context = vm.createContext({ chrome, URL, AbortController, crypto: webcrypto, TextEncoder, TextDecoder, Blob, setTimeout, clearTimeout, performance,
     NetwardenImportStore: listStore, NetwardenProtectionRules: {
       build() { counts.builds++; return []; }, resourceTypes: ["image", "script", "xmlhttprequest"]
     } });
@@ -5835,6 +5835,62 @@ test("direct navigation previews respect manual priority and never inherit a lin
     assert.equal((await run("github.com.account.test")).decision, "unmatched");
     assert.equal((await run("https://www.youtube.com/pagead/")).decision, "unmatched");
   }
+});
+
+test("one explicit embedded address gets an independent decision under the same saved rules", async () => {
+  for (const origin of [undefined, "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252"]) {
+    const w = worker(undefined, true, origin);
+    const sender = origin ? {...previewTab, origin, id: w.chrome.runtime.id, url: origin + "/options.html"} : previewTab;
+    const run = (host, inner) => w.send(sender, previewMessage("https://" + host + "/?next=" + encodeURIComponent(inner)));
+    assert.ok((await w.send(sender, patch({enabled:true, mode:"all", blocklist:["deny.test"],
+      allowlist:["entry.test"], pausedSites:["paused.test"]}))).ok);
+    assert.ok((await w.send(sender, importList("private-name.txt", fixture))).ok);
+    const saved = structuredClone(w.data);
+    const before = {...w.counts};
+    for (const [outer, first, inner, second] of [
+      ["entry.test", "allowed", "https://deny.test/?token=secret", "blocked"],
+      ["deny.test", "blocked", "https://entry.test/", "allowed"],
+      ["paused.test", "paused", "https://deny.test/", "blocked"],
+      ["entry.test", "allowed", "https://paused.test/", "paused"],
+      ["shop.test", "unmatched", "https://url.test/Path?query=1", "blocked"],
+      ["shop.test", "unmatched", "https://url.test/path?query=1", "unmatched"],
+      ["shop.test", "unmatched", "https://bücher.test/?url=https://deny.test", "unmatched"]
+    ]) {
+      const result = await run(outer, inner);
+      assert.equal(result.decision, first);
+      assert.equal(result.included.decision, second);
+      assert.equal(result.included.host, new URL(inner).hostname);
+      assert.equal(result.included.included, undefined);
+      assert.doesNotMatch(JSON.stringify(result), /secret|token|private-name|query|https:/);
+    }
+    assert.equal(w.counts.payloadReads, before.payloadReads + 1);
+    assert.equal(w.counts.rules, before.rules);
+    assert.deepEqual(structuredClone(w.data), saved);
+    assert.ok((await w.send(sender, patch({enabled:false}))).ok);
+    const off = await run("entry.test", "http://deny.test");
+    assert.equal(off.decision, "off");
+    assert.equal(off.included.decision, "off");
+  }
+});
+
+test("a secondary list fault preserves the primary rule but a concurrent edit invalidates both", async () => {
+  const w = worker(undefined, true);
+  await w.send(options, patch({enabled:true, blocklist:["deny.test"]}));
+  await w.send(options, importList("fixture", "listed.test"));
+  const feed = w.data.feeds.get("fixture");
+  const run = () => w.send(previewTab, previewMessage("https://deny.test/?url=https://listed.test"));
+  const rules = feed.rules;
+  Object.defineProperty(feed, "rules", {configurable:true, get() { throw new Error("Read failed"); }});
+  const first = await run();
+  assert.equal(first.decision, "blocked");
+  assert.deepEqual(first.included, {ok:false});
+  let update;
+  Object.defineProperty(feed, "rules", {configurable:true, get() {
+    update = w.send(options, patch({enabled:false}));
+    return rules;
+  }});
+  assert.deepEqual(await run(), {ok:false, error:"unavailable"});
+  assert.ok((await update).ok);
 });
 
 test("navigation previews reuse the list index without revealing personal source names, URL details or identifiers", async () => {
