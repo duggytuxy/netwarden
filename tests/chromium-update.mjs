@@ -16,7 +16,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.12.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.13.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -262,7 +262,7 @@ test("a signed Chromium update preserves filter modes, configured protection, im
     assert.deepEqual((await updated.send({type: "getSettings"})).settings, {
       blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
       protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
-      restrictScriptSources: false, scriptProfiles: [], pausedSites: [], ...saved
+      restrictScriptSources: false, scriptProfiles: [], pausedSites: [], restrictOutbound: false, outboundProfiles: [], ...saved
     });
     // The catalog can be unchanged while the native conversion rule needs
     // replacement. Inspect the active backend before changing any setting.
@@ -372,7 +372,7 @@ test("a signed Chromium update preserves filter modes, configured protection, im
         await closeProfile(original);
         const upgraded = await launch(siteProfile, currentFile, current, true,
           inherited ? () => probeSites("early") : undefined);
-        assert.deepEqual(await checkSites(upgraded, false), before);
+        assert.deepEqual(await checkSites(upgraded, false), {...before, restrictOutbound: false, outboundProfiles: []});
         await probeSites("ready");
         // A signed same-version reload can omit onInstalled. Check the original
         // documents before opening another extension page or sending a message.

@@ -173,9 +173,24 @@
                 <span><strong id="destination-switch-label" data-i18n="guardPasswordDestination">Check password destinations</strong><small id="destination-switch-help" data-i18n="guardPasswordDestinationHelp">Stop submission if the protocol, host or port changes after you focus a password field. This check never reads field values.</small></span>
               </label>
               <label class="protection-option">
-                <input type="checkbox" role="switch" name="restrictScriptSources" id="restrictScriptSources" aria-labelledby="scripts-switch-label" aria-describedby="scripts-switch-help">
+                <input type="checkbox" role="switch" name="restrictScriptSources" id="restrictScriptSources" aria-labelledby="scripts-switch-label" aria-describedby="scripts-switch-help scriptProfiles-error">
                 <span><strong id="scripts-switch-label" data-i18n="restrictScriptSources">Limit script sources</strong><small id="scripts-switch-help" data-i18n="restrictScriptSourcesHelp">Restrict external scripts on the sites listed below. Missing sources can break a site. Reload after changes.</small></span>
               </label>
+              <label class="protection-option">
+                <input type="checkbox" role="switch" name="restrictOutbound" id="restrictOutbound" aria-labelledby="outbound-switch-label" aria-describedby="outbound-switch-help outbound-status outboundProfiles-error">
+                <span><strong id="outbound-switch-label" data-i18n="restrictOutbound">Limit outbound requests</strong><small id="outbound-switch-help" data-i18n="restrictOutboundHelp">Limit where listed sites can send requests without reading the data they send. An empty list protects no sites.</small><small id="outbound-status" role="status" aria-atomic="true"></small></span>
+              </label>
+              <div class="outbound-field">
+                <label for="outboundProfiles" class="field-label" data-i18n="outboundProfiles">Destinations by site</label>
+                <p class="section-help" id="outboundProfiles-help" data-i18n="outboundProfilesHelp">One site per line (up to 16), then up to 32 extra destinations separated by spaces. Enter domains without protocol, port or path. Each site can contact itself. Entries include subdomains. Avoid shared domains and public suffixes.</p>
+                <textarea id="outboundProfiles" name="outboundProfiles" rows="3" dir="ltr" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="hr.example api.payroll.example" aria-describedby="outboundProfiles-help outbound-status outboundProfiles-error"></textarea>
+                <p id="outbound-private" class="section-help" data-i18n="outboundPrivate" hidden>Edit these profiles and their switch in a regular window.</p>
+                <p id="outboundProfiles-error" class="field-error" aria-live="polite"></p>
+                <details>
+                  <summary data-i18n="outboundScope">Which requests are covered?</summary>
+                  <p class="section-help" data-i18n="outboundDetails">This profile restricts HTTP(S) Fetch, XHR, ping and Beacon requests, including GET. It excludes form submissions, images and WebSockets. A missing destination may prevent sign-in. Other blocks still apply.</p>
+                </details>
+              </div>
             </div>
             <div class="domain-fields protection-fields">
               <div>
@@ -360,7 +375,7 @@
     </section>
     <section class="panel lists-panel" aria-labelledby="backup-title">
       <h2 id="backup-title" data-i18n="backupTitle">Transfer settings</h2>
-      <p class="section-help" data-i18n="backupHelp">Restoring replaces your settings and lists. Review new HTTPS subscriptions before enabling their hourly checks. Backups include full subscription URLs, which may contain private tokens. Reconnect local files after restoring.</p>
+      <p class="section-help" data-i18n="backupHelp">Restoring replaces settings and lists. Formats 1 to 8 clear outbound profiles and turn the option off. Backups may expose internal domain names and full subscription URLs with private tokens. Review new HTTPS subscriptions before enabling hourly checks. Reconnect local files after restoring.</p>
       <div class="backup-actions">
         <button type="button" class="secondary-button" id="export-backup" data-i18n="backupExport">Export backup</button>
         <button type="button" class="secondary-button" id="choose-backup" data-i18n="backupChoose">Choose backup</button>

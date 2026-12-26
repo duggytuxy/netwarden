@@ -144,7 +144,8 @@
   function displayReport({rows, cosmetic, interactions, related, network, limited}) {
     const translate = key => NetwardenI18n.t(language, key);
     const reasons = {ad: "reasonAds", tracker: "reasonTrackers", deceptive: "reasonDeceptive",
-      imported: "reasonFilterList", manual: "blocklist", mode: "modeTitle", scripts: "restrictScriptSources", other: "reasonOther"};
+      imported: "reasonFilterList", manual: "blocklist", mode: "modeTitle", scripts: "restrictScriptSources",
+      outbound: "restrictOutbound", other: "reasonOther"};
     const gestures = {siteAd: "reasonAds", deceptive: "reasonDeceptive", blocklist: "blocklist", mode: "modeTitle",
       unsafePassword: "blockUnsafePasswords", domainBlocked: "protectDomains",
       passwordDestination: "guardPasswordDestination", other: "reasonOther"};

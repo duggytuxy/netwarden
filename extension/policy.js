@@ -17,7 +17,8 @@
       blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
       blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
       protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
-      restrictScriptSources: false, scriptProfiles: []
+      restrictScriptSources: false, scriptProfiles: [],
+      restrictOutbound: false, outboundProfiles: []
     };
   }
 
@@ -68,7 +69,7 @@
   }
 
   // Reject ambiguous overlapping policies instead of silently combining their permissions.
-  function scriptProfiles(list) {
+  function siteProfiles(list) {
     if (!Array.isArray(list) || list.length > maxScriptProfiles) return null;
     const profiles = [], sites = [];
     for (const line of list) {
@@ -132,7 +133,9 @@
       protectedDomains: protectedHosts(raw.protectedDomains) ?? [],
       guardPasswordDestination: raw.guardPasswordDestination === true,
       restrictScriptSources: raw.restrictScriptSources === true,
-      scriptProfiles: scriptProfiles(raw.scriptProfiles) ?? []
+      scriptProfiles: siteProfiles(raw.scriptProfiles) ?? [],
+      restrictOutbound: raw.restrictOutbound === true,
+      outboundProfiles: siteProfiles(raw.outboundProfiles) ?? []
     };
   }
 
@@ -152,10 +155,12 @@
         case "protectDomains":
         case "guardPasswordDestination":
         case "restrictScriptSources":
+        case "restrictOutbound":
         case "webmailPrompt": return typeof value === "boolean";
         case "protectedDomains": return protectedHosts(value) !== null;
         case "siteLevels": return validLevels(value);
-        case "scriptProfiles": return scriptProfiles(value) !== null;
+        case "scriptProfiles":
+        case "outboundProfiles": return siteProfiles(value) !== null;
         case "mode": return modes.includes(value);
         case "language": return languages.includes(value);
         case "theme": return themes.includes(value);
@@ -262,7 +267,7 @@
   }
 
   globalThis.NetwardenPolicy = Object.freeze({
-    maxProtectedDomains, maxScriptProfiles, maxScriptSources, profileHost,
+    maxProtectedDomains, maxScriptProfiles, maxScriptSources, profileHost, siteProfiles,
     defaults, normalizeHost, normalizeSettings, validPatch, compileHostRules, pausedSite, filterLevel, evaluate, isWebmail, isLinkedInAdUrl
   });
 })();

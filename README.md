@@ -16,11 +16,15 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
   <a href="https://addons.mozilla.org/firefox/addon/netwarden/"><img src="branding/firefox-add-ons.png" alt="NETwarden on Firefox Add-ons" height="46"></a>
 </p>
 
-## What's new in [0.2.13](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.13)
+## What's new in [0.2.14](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.14)
 
-- **Check a link before opening it.** A link to an allowed site can contain a second address that your rules block. [Test a destination](docs/user-guide.md#test-a-destination) now shows both decisions and the matching rules when it finds one explicit web address on another host. It checks locally without visiting either site or following redirects.
-- **Read larger counts.** The badge and popup show counts up to 9,999, then `9999+`. NETwarden groups updates during bursts and recovers from temporary counter failures.
-- **Match your display.** The popup, settings and dashboard use white and black backgrounds in light and dark modes. System mode follows your browser.
+**Choose where a site can send requests.** A payroll application might need its own API but have no reason to contact an outside analytics service. With [Limit outbound requests](docs/user-guide.md#limit-outbound-requests), enter `hr.example api.payroll.example` to let that site contact itself and its payroll API while restricting other destinations. The example uses fictional names. Entries include subdomains.
+
+- The new control starts **off**. Turn on the firewall, save a profile under **Destinations by site** and enable the control. An empty list protects no sites.
+- The browser checks the destination of HTTP(S) Fetch, XHR, ping and Beacon requests without reading their content. Ordinary forms, images and WebSockets are outside this control. Approved services can still receive sensitive data.
+- Settings flag broad parent domains and prevent activation using a stale list after an unsuccessful edit. The dashboard and PDF distinguish an empty list from a configured profile.
+
+[Download and verify both editions](docs/verify-releases.md#verify-the-github-downloads) · [Configure outbound protection](docs/user-guide.md#limit-outbound-requests) · [Privacy](PRIVACY.md)
 
 Your settings, subscriptions and browser permissions stay the same. Manual blocks still apply on paused sites. A request can still pass or a pause can be interrupted while the browser replaces the extension. [Update behavior and limits](docs/user-guide.md#updating-with-pages-open)
 
@@ -30,15 +34,16 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 | --- | --- |
 | **Browser and platform support** | Use Chrome or Chromium 119 or later on desktop, or Firefox 153 or later on desktop or Android. In-page protection covers HTTP and HTTPS pages and frames where the extension has site access. |
 | **WatchCat popup** | See the current hostname, filter mode, tab block count and installed version. Open settings or use **Turn off everywhere** for a global pause. Protection starts off. |
-| **Automatic saving** | NETwarden saves mode, switch and preference changes immediately. To save a valid domain list or script profile, leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Imports, backups and exports still have separate controls. |
-| **[Test a destination](docs/user-guide.md#test-a-destination)** | Check a link without opening it. In 0.2.13, if a recognized parameter contains a single HTTP(S) address on another host, compare both direct visits against the same saved rules. The test runs locally in regular windows and never follows redirects. No matching block does not guarantee safety. |
+| **Automatic saving** | NETwarden saves mode, switch and preference changes immediately. To save a valid domain list, script profile or outbound profile, leave the field or press Ctrl+Enter (Cmd+Enter on macOS). Imports, backups and exports still have separate controls. |
+| **[Test a destination](docs/user-guide.md#test-a-destination)** | Check a link without opening it. If a recognized parameter contains a single HTTP(S) address on another host, compare both direct visits against the same saved rules. The test runs locally in regular windows and never follows redirects. No matching block does not guarantee safety. |
 | **Site protection** | Pause a site, use Essential to keep network rules without ad hiding, use Balanced for the usual behavior or use Enhanced for additional marked placements. The three link modes stay independent. |
-| **Tab diagnostics** | Separate blocked interactions from estimated hidden placements. On Chromium, inspect HTTP(S) observations by reason, rule ID and recognized public source. A request counts once even when several lists match. Firefox omits ambiguous network counts. [Coverage of the nine protections and 18 categories](docs/user-guide.md#tab-diagnostics) |
+| **Tab diagnostics** | Separate blocked interactions from estimated hidden placements. On Chromium, inspect HTTP(S) observations by reason, rule ID and recognized public source. A request counts once even when several lists match. Firefox omits ambiguous network counts. [Coverage of the ten protections and 18 categories](docs/user-guide.md#tab-diagnostics) |
 | **Site pauses** | Select **Pause** on an accessible web page to pause that hostname and its subdomains. Only the selected tab reloads. Other sites stay protected and manual blocks still apply. Choose a filtering level to resume or manage up to 256 entries under **Allowed sites on pause**. |
 | **Three navigation modes** | Choose **Blocklist only** (the default on a fresh installation) to read an article and follow its sources with your rules active, **External links** to keep webmail links from opening a different origin, or **All links** to read a document without following links even within the same site. Updates keep your existing mode. |
 | **Link and form protection** | Check links, image maps, form destinations and buttons with explicit URLs, including newly inserted elements. Page-generated events that do not navigate receive no filtering verdict. The guard handles keyboard and middle-click activation, shows a blocked notice and suppresses context-menu and drag actions on blocked links. In **External links** mode, the browser also blocks eligible script-initiated top-level requests to third-party sites, including redirects. |
-| **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over built-in filters, imported rules and the navigation mode. An allowed destination does not add a source to a script profile. Blocked domains and matching imported rules also apply to direct address-bar visits. Enabled manual, imported and built-in network rules protect the first requests from restored tabs after a browser restart. |
-| **Additional protections** | Nine switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering, relative link protection, domain imitation checks, password destination checks and script source limits start off. |
+| **Manual domain rules** | Allow or block up to 256 hostnames per list, including their subdomains. A manual block wins over a manual allow. Manual rules take precedence over built-in filters, imported rules and the navigation mode. Allowing a domain here does not add it to a script or outbound profile. Blocked domains and matching imported rules also apply to direct address-bar visits. Enabled manual, imported and built-in network rules protect the first requests from restored tabs after a browser restart. |
+| **Additional protections** | Ten switches control the additional protections. Ad and tracker request blocking, misleading link blocking and cosmetic filtering start on. Unsafe password form blocking, WebSocket filtering, relative link protection, domain imitation checks, password destination checks, script source limits and outbound destination limits start off. |
+| **[Limit outbound requests](docs/user-guide.md#limit-outbound-requests)** | Configure up to 16 initiating domains, each with up to 32 additional destination domains. Entries include subdomains. Settings warn about empty profiles and parent destinations. A script source grants no destination access. |
 | **Unsafe password forms** | Optionally stop a standard form from sending a password over HTTP or putting it in the URL through GET, even on HTTPS. NETwarden honors the submit button's destination and method and checks no field values. |
 | **WebSocket connections** | Optionally apply manual and imported domain rules to new WS and WSS connections. Unlisted destinations remain available for chat, live updates and other real-time features. The switch works independently of ad and tracker request blocking. |
 | **Relative link protection** | Prevent a page or embedded frame from using another host as the base for relative links, form actions and resources. The browser enforces the policy when the document loads. |
@@ -66,7 +71,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 | **Script sources** | Limit HTTP(S) script requests by initiating domain on up to 16 sites. Preview script hosts in a regular tab and review each one before adding it. |
 | **Web filtering metrics** | Check up to three imported rules in the browser when protection is on, the share of HTTPS rules from recently checked sources, update errors, exceptions and import capacity used. The dashboard reads no browsing history. |
 | **Audit exports** | Save local JSON and PDF files for initial, surveillance or recertification audits. The report links measurements to ISO/IEC 27001:2022 and NIS2 references and shows the SHA-256 digest of the JSON. It is unsigned and covers only one profile. |
-| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. A backup containing a named default subscription uses format 8 and requires 0.2.5 or later. NETwarden 0.2.13 also reads formats 1 through 7. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
+| **Backup and restore** | Export preferences, manual domains, paused sites, imported rules and subscription addresses to a `.netwarden` file. An enabled outbound switch or saved outbound profiles require format 9 and NETwarden 0.2.14 or later. Otherwise, a backup containing a named default subscription uses format 8 and requires 0.2.5 or later. Formats 1 through 7 remain readable. Otherwise, backups containing Essential or Enhanced overrides require 0.2.2 or later. Domain and script profiles alone require 0.1.21 or later. Backups with site pauses alone require 0.1.20 or later. Restoring replaces settings and lists. New or changed HTTPS subscriptions can be kept offline or approved after reviewing their origins. Linked files in Chromium need fresh permission. Subscription URLs in backups can contain private tokens. |
 | **Updates with open tabs** | NETwarden checks settings, registered scripts and browser rules after Chromium updates. It checks imported rules in the background and can reconnect missed pages without reloading a draft. Brief gaps remain possible during browser replacement. Unpacked Chromium updates retain settings and lists when you keep the original folder path. |
 | **Language and appearance** | Follow the browser language or choose a language in settings. The popup, settings and notices support light, dark and system themes. Settings include links to the GitHub project and the PayPal donation page. |
 | **Privacy and local processing** | Use the built-in rules offline and without an account. Settings and imported lists stay in the browser profile. Closing a private tab clears the navigation identifiers associated with it. Page visits trigger no remote reputation lookup. HTTPS list downloads contact the provider you choose, omit cookies and referrers, and reject redirects. |
@@ -77,7 +82,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 
 ### Default lists
 
-On a fresh installation of 0.2.13, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
+On a fresh installation of 0.2.14, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
 
 | List | What it covers | Publisher or maintainer | HTTPS source |
 | --- | --- | --- | --- |
@@ -170,11 +175,13 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.13-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.14-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
 Use Firefox for Android 153 or later. Check [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/netwarden/) for the latest Mozilla-signed version available on Android. Desktop and Android share the same Firefox ZIP, add-on ID and permissions. The GitHub ZIP is for development and temporary testing.
+
+I tested 0.2.14 twice in Firefox 162.0.1 on an Android 14 emulator. A local HTTP server confirmed all 1,314 expected deliveries and received none of the 566 requests expected to be blocked. Of those, 246 tested the new outbound rule. These tests cover synthetic requests in regular tabs. They do not measure interruption during a store update or performance on physical phones.
 
 On Firefox 162.0 in an Android 14 emulator, I tested NETwarden 0.2.4 with 100,001 domain entries and 1,000 exceptions. I checked ordinary and trailing-dot names, manual blocks, removal and restoration. Across two 0.2.4 builds, all 208 test previews returned the expected decision without contacting the destination. [Repeat the Android checks](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
 
@@ -182,7 +189,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.13.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.14.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -193,12 +200,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.13 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. The example below uses a local `netwarden-0.2.13.crx` with its own test extension ID. Use a disposable profile for that build.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.14 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. A locally signed test build has its own ID. Use a disposable profile for that build.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.13.crx",
-     "external_version": "0.2.13"
+     "external_crx": "/absolute/path/to/netwarden-0.2.14.crx",
+     "external_version": "0.2.14"
    }
    ```
 

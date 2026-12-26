@@ -1,6 +1,6 @@
 # NETwarden threat model
 
-This model covers NETwarden 0.2.13 against [v0.2.12](https://github.com/duggytuxy/netwarden/tree/v0.2.12) at revision `c3c197f21dabc0b15f9bb848a9f8bb975368c20c34c39edbd5bec4149c4e8487`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
+This model covers NETwarden 0.2.14 against [v0.2.13](https://github.com/duggytuxy/netwarden/tree/v0.2.13) at revision `ec5d02f32eac82d77b2af138c7349b15f574a9cafddda0f500009e7bc19518be`. Reassess whenever an entry point, permission, storage format, source, release job or browser capability changes. The model covers attacks **against the extension** and errors that degrade protection. It is a design review, with no certification or guarantee of coverage.
 
 ## What must remain true
 
@@ -9,6 +9,16 @@ This model covers NETwarden 0.2.13 against [v0.2.12](https://github.com/duggytux
 3. Keep browsing and subscription data in their intended context. The dashboard needs configuration totals only. Private tabs must not populate regular diagnostic history. No browser history query is needed.
 4. Only reviewed, packaged code runs with extension privileges. Lists and backups supply data. A signed update must preserve the intended identity, permissions and privacy declarations.
 5. Legitimate navigation, forms, media, consent choices and the user's ability to turn protection off must remain usable. A diagnostic failure must not change the network decision.
+
+## 0.2.14 outbound destination controls
+
+An approved application script can attempt to send information to an unexpected recipient before a blocklist recognizes it. [CWE-201](https://cwe.mitre.org/data/definitions/201.html) describes the disclosure risk. A native block per configured initiator restricts eligible HTTP(S) requests. Own and selected domains are exclusions from that block only. There is no payload classification. A broad parent, shared service, compromised allowed destination, unrelated frame or unsupported request type can still expose data.
+
+[CWE-367](https://cwe.mitre.org/data/definitions/367.html) informs the check on stale profile settings. During autosave an activation can outlive a rejected edit or a concurrent change. The editor cancels a queued activation after a failed profile save and binds activation to the reviewed list. The background compares that list inside its serialized settings operation. Other edits and the off action remain independent. Settings indicate empty or overly broad scope without recording or sending the names to an external service.
+
+Keep the [OWASP extension guidance](https://cheatsheetseries.owasp.org/cheatsheets/Browser_Extension_Vulnerabilities_Cheat_Sheet.html) on origin checks and least privilege in scope. [ANSSI browser security guidance](https://messervices.cyber.gouv.fr/documents-guides/anssi-guide-recommandations_mise_en_oeuvre_site_web_maitriser_standards_securite_cote_navigateur-v2.0.pdf#page=49) discusses connections in a site's content security policy. The analogy concerns limiting destinations. NETwarden neither replaces nor modifies that policy for this feature.
+
+Verify packaged options messages, stale list writes, private contexts, normalization, overlapping DNS suffixes, rule quotas and transactional failure handling. Keep IDs 26 through 39 and 44 through 45 distinct from temporary download rules. Test manual blocks, pauses, lower-priority rules, backup validation and restart recovery. Use server receipts on Chromium and Firefox, including Android. A badge cannot prove a leak was prevented. A browser replacing the extension can interrupt enforcement. No extra permissions or dependencies are required.
 
 ## 0.2.13 local link checks
 
@@ -131,7 +141,7 @@ On Firefox, the page can receive its policy after registration while the toolbar
 
 The seven initial subscriptions are optional. A fresh profile can activate offline. Existing profiles keep their current choices. Adding a group increases the number of providers contacted. Opening settings or checking a domain count does not start the group download. Only a predefined subscription identifier with its expected address can select the fixed component files. A backup can contain private subscription URLs.
 
-A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-0213).
+A failed group update retains the previous rules. Removing a source while it refreshes must prevent reinstallation. Distinct domain counting is bounded, separate from enforcement and limited to regular settings. It preserves independent exceptions and does not consult browsing history. Tests cover failed components, partial refreshes, removal, activation rollback, upgrades and backup provenance. See the [subscription model](../SECURITY.md#list-subscriptions-and-filtering-in-0214).
 
 The packaged site filters distinguish advertising slots from the surrounding schedule, search controls, editorial links and consent prompts. Browser tests use local fixtures with late placements and legitimate content. Remote layouts can change and unsupported conditional exceptions can cause false positives.
 

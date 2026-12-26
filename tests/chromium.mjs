@@ -310,7 +310,8 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     }
     const settings = () => popup.evaluate("chrome.runtime.sendMessage({type:'getSettings'})");
     const set = async patch => {
-      const r = await popup.evaluate("chrome.runtime.sendMessage(" +
+      const sender = "outboundProfiles" in patch || "restrictOutbound" in patch ? options : popup;
+      const r = await sender.evaluate("chrome.runtime.sendMessage(" +
         JSON.stringify({ type: "updateSettings", patch }) + ")");
       assert.equal(r.ok, true, r.error);
     };
@@ -604,7 +605,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
       try {
         await until("dashboard ready", () => dashboard.evaluate("document.querySelector('#report')?.hidden === false"));
         assert.equal(await dashboard.evaluate("document.documentElement.lang"), "fr");
-        assert.equal(await dashboard.evaluate("document.querySelectorAll('#checks li').length"), 9);
+        assert.equal(await dashboard.evaluate("document.querySelectorAll('#checks li').length"), 10);
         assert.equal(await dashboard.evaluate("document.querySelector('#download').disabled"), false);
         assert.equal(await dashboard.evaluate("chrome.runtime.sendMessage({type:'getLists'}).then(r => r.ok)"), false);
         assert.equal(await options.evaluate("chrome.runtime.sendMessage({type:'getDashboard'}).then(r => r.ok)"), false);
@@ -717,7 +718,7 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
     await t.test("accessible protection switches persist independently with keyboard and pointer input", async () => {
       const expected = {blockResources: true, blockDeceptive: true, cosmeticFiltering: true,
         blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
-        protectDomains: false, guardPasswordDestination: false, restrictScriptSources: false};
+        protectDomains: false, guardPasswordDestination: false, restrictScriptSources: false, restrictOutbound: false};
       const ids = Object.keys(expected);
       const readSwitches = () => options.evaluate(
         JSON.stringify(ids) + ".map(id => document.getElementById(id).checked)");
@@ -927,6 +928,106 @@ test((packed ? "signed CRX3" : "unpacked extension") + " in an isolated Chromium
         await set({pausedSites: [], restrictScriptSources: false});
         await check(host, full);
       } finally {
+        await set(before);
+      }
+    });
+    await t.test("outbound controls distinguish an empty list, a rejected draft and a saved profile", async () => {
+      const before = (await settings()).settings;
+      const ready = condition => until("outbound settings state", () => options.evaluate(condition));
+      const saved = "document.getElementById('save-status').dataset.state === 'saved'";
+      const status = "document.getElementById('outbound-status')";
+      const toggle = "document.getElementById('restrictOutbound')";
+      const box = "document.getElementById('outboundProfiles')";
+      const click = () => options.evaluate(toggle + ".click()");
+      const edit = text => options.evaluate(`(() => {
+        const input = ${box};
+        input.value = ${JSON.stringify(text)};
+        for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, {bubbles:true}));
+      })()`);
+      try {
+        await set({enabled: true, language: "fr", restrictOutbound: false, outboundProfiles: []});
+        await ready("document.documentElement.lang === 'fr' && !" + toggle + ".disabled && !" + toggle + ".checked");
+        await click();
+        await ready(saved + " && " + status + ".textContent === NetwardenI18n.t('fr', 'outboundEmpty')");
+        const dashboard = await open(extensionUrl + "/dashboard.html");
+        try {
+          await until("dashboard identifies an empty profile", () => dashboard.evaluate(
+            "document.querySelector('#checks li.attention')?.textContent.includes(NetwardenI18n.t('fr', 'dashNoSites'))"));
+        } finally { await dashboard.close(); }
+        await edit("App.team.test team.test");
+        await ready(saved + " && " + status + ".dataset.warning === 'true' && " + box + ".value === 'app.team.test team.test'");
+        await click();
+        await ready(saved + " && !" + toggle + ".checked");
+        await edit("app.team.test https://invalid.test/path");
+        await click();
+        assert.equal(await options.evaluate(toggle + ".checked"), false);
+        assert.equal(await options.evaluate(box + ".getAttribute('aria-invalid')"), "true");
+        const rejected = (await settings()).settings;
+        assert.equal(rejected.restrictOutbound, false);
+        assert.deepEqual(rejected.outboundProfiles, ["app.team.test team.test"]);
+        await edit("HR.example    API.example");
+        await click();
+        await ready(saved + " && " + toggle + ".checked && " + status + ".dataset.warning === 'false'");
+        const accepted = (await settings()).settings;
+        assert.equal(accepted.restrictOutbound, true);
+        assert.deepEqual(accepted.outboundProfiles, ["hr.example api.example"]);
+      } finally { await set(before); }
+    });
+    await t.test("outbound rules follow the initiator and never turn profile exclusions into permits", async () => {
+      const before = (await settings()).settings;
+      const host = "first-load.example", peer = "safe.destination.test", external = "destination.test";
+      const tabs = [];
+      const load = async origin => {
+        const tab = await open("https://" + origin + "/outbound");
+        tabs.push(tab);
+        await until("outbound fixture ready", () => tab.evaluate("document.title === 'Local inbox fixture'"));
+        return tab;
+      };
+      const expected = [];
+      let sequence = 0;
+      const send = async (tab, target, type, permitted) => {
+        const path = "/preset-probe/outbound-" + (++sequence);
+        const url = JSON.stringify("https://" + target + path);
+        if (permitted) expected.push(target + path);
+        if (type === "beacon") {
+          // A true return value means queued. The receiver below decides whether it arrived.
+          assert.equal(await tab.evaluate("navigator.sendBeacon(" + url + ", 'fixture')"), true);
+        } else {
+          const result = await tab.evaluate(type === "xhr" ?
+            "new Promise(resolve => {const r = new XMLHttpRequest(); r.open('POST'," + url +
+              "); r.onload = () => resolve(r.status === 200); r.onerror = () => resolve(false); r.send('fixture');})" :
+            "fetch(" + url + ",{cache:'no-store'}).then(r=>r.ok,()=>false)");
+          assert.equal(result, permitted, type + " to " + target);
+        }
+      };
+      const receipts = () => site.hits.filter(hit => hit.path.startsWith("/preset-probe/outbound-"))
+        .map(hit => hit.host + hit.path).sort();
+      try {
+        await set({enabled: true, mode: "listed", blockResources: true, blocklist: [], allowlist: [external],
+          pausedSites: [], restrictOutbound: false, outboundProfiles: [host + " " + peer]});
+        const app = await load(host), otherTab = await load("first-click.org");
+        await send(app, external, "fetch", true);
+        await set({restrictOutbound: true});
+        for (const type of ["fetch", "xhr", "beacon"]) {
+          await send(app, host, type, true);
+          await send(app, peer, type, true);
+          await send(app, external, type, false);
+          await send(otherTab, external, type, true);
+        }
+        await set({blocklist: [peer]});
+        await send(app, peer, "xhr", false);
+        await set({pausedSites: [host]});
+        const paused = await load(host);
+        await send(paused, external, "fetch", true);
+        await send(paused, peer, "fetch", false);
+        await set({pausedSites: [], blocklist: [], blockResources: false});
+        await send(app, external, "xhr", false);
+        await set({restrictOutbound: false});
+        await send(app, external, "fetch", true);
+        await until("all expected outbound deliveries", () => receipts().length >= expected.length);
+        assert.deepEqual(receipts(), expected.sort());
+      } finally {
+        for (const tab of tabs) await tab.close();
         await set(before);
       }
     });

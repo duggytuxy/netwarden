@@ -266,12 +266,13 @@ test("version six preserves optional defenses and inactive profiles, rejects amb
     const file = await backup.create(expected, [], async () => []);
     const header = JSON.parse(await file.text());
     assert.equal(header.version, 6);
-    assert.deepEqual(header.settings, expected);
+    assert.ok(!Object.hasOwn(header.settings, "restrictOutbound") && !Object.hasOwn(header.settings, "outboundProfiles"));
+    assert.deepEqual({restrictOutbound: false, outboundProfiles: [], ...header.settings}, expected);
     assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings), expected);
     for (const patch of [{pausedSites: ["pause.TEST"]}, {guardPasswordDestination: 1}, {protectedDomains: ["bank.TEST"]},
       {scriptProfiles: ["shop.test  cdn.test"]}, {scriptProfiles: ["shop.test", "sub.shop.test"]},
       {scriptProfiles: ["shop.test *"]}, {scriptProfiles: undefined}]) {
-      const row = {...header, settings: {...expected, ...patch}};
+      const row = {...header, settings: {...header.settings, ...patch}};
       await assert.rejects(backup.decode(new Blob([JSON.stringify(row)]), capacity), /invalidBackup/);
     }
   }
@@ -281,6 +282,7 @@ test("the header guard accepts every list at capacity in the same backup", async
   const hosts = (size, prefix) => Array.from({length: size}, (_, i) => prefix + i + ".test");
   const expected = {...settings, pausedSites: hosts(256, "paused"), allowlist: hosts(256, "allow"),
     blocklist: hosts(256, "block"), protectedDomains: hosts(32, "protected"),
+    outboundProfiles: hosts(16, "app").map(site => [site, ...hosts(32, "api")].join(" ")),
     scriptProfiles: hosts(16, "shop").map(site => [site, ...hosts(32, "cdn")].join(" "))};
   for (const full of [expected, {...expected, siteLevels: hosts(256, "site").map(host => host + " enhanced")}]) {
     assert.ok(context.NetwardenPolicy.validPatch(full));
@@ -298,7 +300,8 @@ test("version seven preserves each exact host level independently of its parent 
     const file = await backup.create(expected, [{summary}], async () => rules);
     const header = JSON.parse((await file.text()).split("\n")[0]);
     assert.equal(header.version, 7);
-    assert.deepEqual(header.settings, expected);
+    assert.ok(!Object.hasOwn(header.settings, "restrictOutbound") && !Object.hasOwn(header.settings, "outboundProfiles"));
+    assert.deepEqual({restrictOutbound: false, outboundProfiles: [], ...header.settings}, expected);
     const restored = await backup.decode(file, capacity);
     assert.deepEqual(structuredClone(restored.settings), expected);
     assert.deepEqual(structuredClone(restored.sources[0].entry.summary), summary);
@@ -310,14 +313,17 @@ test("version seven preserves each exact host level independently of its parent 
 });
 
 test("version seven rejects absent, empty, duplicate, noncanonical and excessive site overrides", async () => {
-  const {format} = JSON.parse(await (await backup.create(settings, [], async () => [])).text());
   const valid = "site.test enhanced";
+  const file = await backup.create({...settings, siteLevels: [valid]}, [], async () => []);
+  const header = JSON.parse(await file.text());
+  assert.equal(header.version, 7);
+  assert.deepEqual(structuredClone((await backup.decode(file, capacity)).settings.siteLevels), [valid]);
   for (const siteLevels of [undefined, null, [], {}, valid, [null], [""], [valid, valid], [valid, "site.test essential"],
     ["site.test balanced"], ["site.test unknown"], ["site.test  essential"], ["site.test enhanced extra"],
     ["SITE.test enhanced"], ["site.test. enhanced"], ["*.test essential"], ["https://site.test/path essential"],
     ["site.test\tessential"], ["a".repeat(254) + " essential"],
     Array.from({length: 257}, (_, i) => "site" + i + ".test enhanced")]) {
-    const row = {format, version: 7, settings: {...settings, siteLevels}, sources: 0};
+    const row = {...header, settings: {...header.settings, siteLevels}};
     await assert.rejects(backup.decode(new Blob([JSON.stringify(row)]), capacity), /invalidBackup/);
   }
 });
@@ -335,5 +341,30 @@ test("backups without overrides keep the old format and reject injected levels i
     assert.deepEqual(structuredClone((await decode()).settings), expected);
     row.settings.siteLevels = ["site.test essential"];
     await assert.rejects(decode(), /invalidBackup/);
+  }
+});
+
+test("format nine preserves outbound profiles, independent activation and preset identity", async () => {
+  const url = context.NetwardenListSources.defaults.ublockads;
+  const entry = {summary, source: {type: "https", url, preset: "ublockads"}};
+  const profiles = ["hr.example api.payroll.test"];
+  for (const extra of [{restrictOutbound: true}, {outboundProfiles: profiles},
+    {outboundProfiles: profiles, restrictOutbound: true, siteLevels: ["hr.example enhanced"]}]) {
+    const expected = {...settings, ...extra};
+    const file = await backup.create(expected, [entry], async () => rules);
+    const [header, row] = (await file.text()).trim().split("\n").map(JSON.parse);
+    assert.equal(header.version, 9);
+    assert.deepEqual(header.settings, {siteLevels: [], ...expected});
+    const restored = await backup.decode(file, capacity);
+    assert.deepEqual(structuredClone(restored.settings), expected);
+    const {id, ...source} = restored.sources[0].entry.source;
+    assert.ok(id);
+    assert.deepEqual(source, {...entry.source, status: "current", lastChecked: null, lastUpdated: null});
+    const decode = head => backup.decode(new Blob([JSON.stringify(head), "\n", JSON.stringify(row)]), capacity);
+    await assert.rejects(decode({...header, version: 8}), /invalidBackup/);
+    for (const change of [{restrictOutbound: undefined}, {outboundProfiles: undefined}, {restrictOutbound: 1},
+      {outboundProfiles: ["HR.example"]}, {outboundProfiles: ["hr.example *.test"]}, {outboundProfiles: ["hr.example", "other.hr.example"]}]) {
+      await assert.rejects(decode({...header, settings: {...header.settings, ...change}}), /invalidBackup/);
+    }
   }
 });

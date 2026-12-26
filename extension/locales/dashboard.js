@@ -5,6 +5,8 @@
   const messages = {
     en: {
       dashScriptProfiles: "Script profiles",
+      dashOutboundProfiles: "Outbound profiles",
+      dashNoSites: "No sites",
       dashDedup: "Entries are added across lists. Duplicates can count more than once.",
       dashHigh: "80% or more used. Review your lists before importing more.",
       dashScope: "This profile",
@@ -36,6 +38,8 @@
     },
     fr: {
       dashScriptProfiles: "Profils de scripts",
+      dashOutboundProfiles: "Profils d’envoi",
+      dashNoSites: "Aucun site",
       dashDedup: "Les entrées sont additionnées par liste. Les doublons peuvent compter plusieurs fois.",
       dashHigh: "Au moins 80 % du quota utilisé. Vérifiez vos listes avant tout nouvel import.",
       dashScope: "Ce profil",
@@ -67,6 +71,8 @@
     },
     it: {
       dashScriptProfiles: "Profili degli script",
+      dashOutboundProfiles: "Profili in uscita",
+      dashNoSites: "Nessun sito",
       dashDedup: "Le voci delle liste vengono sommate. I duplicati possono essere contati più volte.",
       dashHigh: "Almeno l’80% della quota in uso. Verifica le liste prima di importarne altre.",
       dashScope: "Questo profilo",
@@ -98,6 +104,8 @@
     },
     es: {
       dashScriptProfiles: "Perfiles de scripts",
+      dashOutboundProfiles: "Perfiles de salida",
+      dashNoSites: "Sin sitios",
       dashDedup: "Se suman las entradas de las listas. Los duplicados pueden contarse varias veces.",
       dashHigh: "Se ha usado al menos el 80 % de la cuota. Revisa las listas antes de importar más.",
       dashScope: "Este perfil",
@@ -129,6 +137,8 @@
     },
     pl: {
       dashScriptProfiles: "Profile skryptów",
+      dashOutboundProfiles: "Profile wyjściowe",
+      dashNoSites: "Brak witryn",
       dashDedup: "Wpisy ze wszystkich list są sumowane. Duplikaty mogą być liczone wielokrotnie.",
       dashHigh: "Wykorzystano co najmniej 80% limitu. Sprawdź listy przed kolejnym importem.",
       dashScope: "Ten profil",
@@ -160,6 +170,8 @@
     },
     de: {
       dashScriptProfiles: "Skriptprofile",
+      dashOutboundProfiles: "Ausgangsprofile",
+      dashNoSites: "Keine Website",
       dashDedup: "Einträge werden über alle Listen summiert. Duplikate können mehrfach zählen.",
       dashHigh: "Mindestens 80 % sind belegt. Prüfen Sie Ihre Listen vor dem nächsten Import.",
       dashScope: "Dieses Profil",
@@ -191,6 +203,8 @@
     },
     nl: {
       dashScriptProfiles: "Scriptprofielen",
+      dashOutboundProfiles: "Uitgaande profielen",
+      dashNoSites: "Geen sites",
       dashDedup: "Items uit alle lijsten worden opgeteld. Dubbele items kunnen meermaals meetellen.",
       dashHigh: "Minstens 80% gebruikt. Controleer uw lijsten voordat u meer importeert.",
       dashScope: "Dit profiel",
@@ -222,6 +236,8 @@
     },
     pt: {
       dashScriptProfiles: "Perfis de scripts",
+      dashOutboundProfiles: "Perfis de saída",
+      dashNoSites: "Sem sites",
       dashDedup: "As entradas das listas são somadas. As duplicadas podem ser contadas várias vezes.",
       dashHigh: "Pelo menos 80% da quota em uso. Verifique as listas antes de importar mais.",
       dashScope: "Este perfil",

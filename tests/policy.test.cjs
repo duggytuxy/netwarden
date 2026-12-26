@@ -17,7 +17,7 @@ test("new profiles start in standby with a webmail invitation", () => {
     blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
     blockWebSockets: false, restrictBaseUri: false,
     protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
-    restrictScriptSources: false, scriptProfiles: []
+    restrictScriptSources: false, scriptProfiles: [], restrictOutbound: false, outboundProfiles: []
   });
   assert.notEqual(defaults().blocklist, defaults().blocklist);
   assert.notEqual(defaults().pausedSites, defaults().pausedSites);
@@ -196,6 +196,7 @@ test("optional defenses and script profiles have canonical, bounded and unambigu
     "site.test\ncdn.test", "*.test", "site.test/path", null]) {
     assert.ok(!validPatch({protectedDomains: [value]}));
     assert.ok(!validPatch({scriptProfiles: [value]}));
+    assert.ok(!validPatch({outboundProfiles: [value]}));
   }
   const sources = Array.from({length: 32}, (_, i) => i + ".example");
   const sites = sources.slice(0, 16);
@@ -204,7 +205,14 @@ test("optional defenses and script profiles have canonical, bounded and unambigu
   assert.ok(validPatch({scriptProfiles: [["shop.test", ...sources].join(" ")]}));
   for (const scriptProfiles of [null, [...sites, "extra.test"], ["shop.test","Shop.test."],
     ["a.shop.test", "SHOP.test"], ["shop.test", "x.shop.test"], ["store.test store.test"],
-    [["shop.test", ...sources, "extra.test"].join(" ")]]) assert.ok(!validPatch({scriptProfiles}));
+    [["shop.test", ...sources, "extra.test"].join(" ")]]) {
+    assert.ok(!validPatch({scriptProfiles}));
+    assert.ok(!validPatch({outboundProfiles: scriptProfiles}));
+  }
+  assert.ok(!validPatch({restrictOutbound: "on"}));
+  assert.ok(validPatch({outboundProfiles: sites}));
+  assert.deepEqual(normalizeSettings({outboundProfiles: input.scriptProfiles}).outboundProfiles,
+    ["shop.test xn--bcher-kva.example", "other.test"]);
 });
 
 test("an invalid host cannot inherit a site level from the literal host null", () => {
