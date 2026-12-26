@@ -25,7 +25,7 @@ test("the release documentation and installation examples match the extension ma
   assert.ok(read("PRIVACY.md").includes("through " + version + " for desktop Firefox"));
 });
 
-function fixture(t, {firefox = false, mainWorld = false} = {}) {
+function fixture(t, {firefox = false, mainWorld = false, ladybird = false} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "netwarden-packaging-"));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const env = {...process.env};
@@ -51,6 +51,7 @@ function fixture(t, {firefox = false, mainWorld = false} = {}) {
       write("extension/" + page, '<head>\n  <script defer src="first.js"></script>\n</head>\n');
     }
   }
+  if (ladybird) write("ladybird/ladybird-dnr.js", "// Ladybird fixture\n");
   write("extension/manifest.json", JSON.stringify(manifest));
   write("SECURITY.md", "## Supported versions\n[1.2.3](https://github.com/duggytuxy/netwarden/releases/tag/v1.2.3)\n");
   write("branding/watchcat/avatar.png", "artwork fixture");
@@ -129,6 +130,30 @@ test("Firefox packages preserve script order, content isolation and supported ne
   assert.equal(read("browser-api.js", "dist/netwarden-1.2.3.zip"), "// Chromium adapter fixture\n");
   assert.deepEqual(JSON.parse(read("manifest.json", "dist/netwarden-1.2.3.zip")), f.manifest);
   f.python(["-c", "import zipfile; assert {'firefox-api.js', 'firefox-update.js'}.isdisjoint(zipfile.ZipFile('dist/netwarden-1.2.3.zip').namelist())"]);
+});
+
+test("Ladybird packages extend the Firefox package with the request rule emulation", t => {
+  const f = fixture(t, {firefox: true, ladybird: true});
+  const archive = "dist/netwarden-1.2.3-ladybird.zip";
+  const read = file => f.python(["-c",
+    "import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))", archive, file]).stdout;
+  f.build("--ladybird", "--revision", "HEAD");
+  assert.deepEqual(fs.readdirSync(path.join(f.root, "dist")), [path.basename(archive)]);
+  const manifest = JSON.parse(read("manifest.json"));
+  // The emulation must define the API before any module reads it.
+  assert.deepEqual(manifest.background.scripts,
+    ["ladybird-dnr.js", "firefox-api.js", "firefox-storage.js", "browser-api.js", "second.js", "first.js", "background.js"]);
+  assert.deepEqual(manifest.permissions, [...f.manifest.permissions, "webRequestBlocking"]);
+  assert.equal(read("ladybird-dnr.js"), "// Ladybird fixture\n");
+  assert.equal(read("browser-api.js"), "// Firefox adapter fixture\n");
+  assert.ok(manifest.content_scripts.every(group => !group.js.includes("ladybird-dnr.js")));
+  // The Firefox package never ships the emulation or its permission.
+  f.build("--firefox", "--revision", "HEAD");
+  const firefox = JSON.parse(f.python(["-c", "import sys, zipfile; sys.stdout.buffer.write(" +
+    "zipfile.ZipFile('dist/netwarden-1.2.3-firefox.zip').read('manifest.json'))"]).stdout);
+  assert.deepEqual(firefox.permissions, f.manifest.permissions);
+  assert.ok(!firefox.background.scripts.includes("ladybird-dnr.js"));
+  f.python(["scripts/package.py", "--firefox", "--ladybird"], 2);
 });
 
 test("Firefox verification rejects the Chromium load event even in an unused script", t => {
