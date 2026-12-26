@@ -22,7 +22,7 @@ export default [
     }
   },
   {
-    files: ["extension/**/*.js", "firefox/**/*.js"],
+    files: ["extension/**/*.js", "firefox/**/*.js", "ladybird/**/*.js"],
     languageOptions: { sourceType: "script" }
   }
 ];
