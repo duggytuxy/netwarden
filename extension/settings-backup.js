@@ -13,7 +13,8 @@ globalThis.NetwardenSettingsBackup = (() => {
   const version6Keys = [...version5Keys, "protectDomains", "protectedDomains", "guardPasswordDestination",
     "restrictScriptSources", "scriptProfiles"];
   const settingsKeys = [null, legacySettingsKeys, legacySettingsKeys, version3Keys, version4Keys, version5Keys, version6Keys,
-    [...version6Keys, "siteLevels"], [...version6Keys, "siteLevels"]];
+    [...version6Keys, "siteLevels"], [...version6Keys, "siteLevels"],
+    [...version6Keys, "siteLevels", "restrictOutbound", "outboundProfiles"]];
 
   function invalid() { throw new Error("invalidBackup"); }
 
@@ -51,8 +52,9 @@ globalThis.NetwardenSettingsBackup = (() => {
     // Keep a manually entered address distinct from an explicitly selected
     // preset, including the five-file uAssets subscription.
     if (entries.some(({source}) => source?.type === "https" && source.preset)) version = 8;
+    if (settings.restrictOutbound || settings.outboundProfiles?.length) version = 9;
     const saved = Object.fromEntries(settingsKeys[version].map(key => [key, settings[key]]));
-    if (version === 8) saved.siteLevels ??= [];
+    if (version >= 8) saved.siteLevels ??= [];
     add({format, version, settings: saved, sources: entries.length});
     for (const {summary, source} of entries) {
       const domains = [], exceptions = new Set(), urls = [];
@@ -77,10 +79,10 @@ globalThis.NetwardenSettingsBackup = (() => {
 
   // Count structures before JSON.parse allocates objects. Source arrays have only
   // string elements. Reserve room for all three legacy host lists plus both
-  // optional profile lists and the bounded field names and scalar strings.
+  // sets of site profiles and the bounded field names and scalar strings.
   function recordGuard(header) {
     const stringLimit = header ? 4 * 256 + NetwardenPolicy.maxProtectedDomains +
-      NetwardenPolicy.maxScriptProfiles + 40 : 1_000_040;
+      2 * NetwardenPolicy.maxScriptProfiles + 40 : 1_000_040;
     const stack = [];
     let quoted = false, escaped = false, inArray = false, length = 0;
     let strings = 0, containers = 0, scalar = 0, keys = 0;
@@ -98,7 +100,7 @@ globalThis.NetwardenSettingsBackup = (() => {
           quoted = true;
           length = 0;
         } else if (byte === 91 || byte === 123) {
-          if (inArray || ++containers > 8 || stack.length >= 3) invalid();
+          if (inArray || ++containers > (header ? 9 : 8) || stack.length >= 3) invalid();
           stack.push(byte);
           inArray = byte === 91;
         } else if (byte === 93 || byte === 125) {
@@ -165,7 +167,9 @@ globalThis.NetwardenSettingsBackup = (() => {
         if (row.version === 7 && !row.settings.siteLevels.length) invalid();
         if (row.version >= 6) {
           const canonical = NetwardenPolicy.normalizeSettings(row.settings);
-          for (const key of ["protectedDomains", "scriptProfiles"]) {
+          const profiles = ["protectedDomains", "scriptProfiles"];
+          if (row.version >= 9) profiles.push("outboundProfiles");
+          for (const key of profiles) {
             if (row.settings[key].some((value, i) => canonical[key][i] !== value)) invalid();
           }
         }
@@ -198,7 +202,7 @@ globalThis.NetwardenSettingsBackup = (() => {
         const sub = row.subscription;
         if (sub === null) {
           entry.source = {type: "snapshot", status: "needsReconnect"};
-        } else if (header.version === 8 && hasKeys(sub, ["type", "id", "url"]) && sub.type === "preset" &&
+        } else if (header.version >= 8 && hasKeys(sub, ["type", "id", "url"]) && sub.type === "preset" &&
             !/[?#]/.test(row.name) && NetwardenListSources.isDefault(sub.url, sub.id)) {
           entry.source = {type: "https", url: sub.url, preset: sub.id, status: "current"};
         } else if (hasKeys(sub, ["type", "url"]) && sub.type === "https" && !/[?#]/.test(row.name)) {

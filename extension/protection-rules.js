@@ -177,5 +177,6 @@ globalThis.NetwardenProtectionRules = (() => {
     return rules;
   }
 
-  return Object.freeze({ build, dedicatedHost, trackerHosts, trackerPattern, resourceTypes: Object.freeze(resourceTypes) });
+  return Object.freeze({ build, dedicatedHost, trackerHosts, trackerPattern,
+    outboundTypes: Object.freeze(["xmlhttprequest", ...pingTypes]), resourceTypes: Object.freeze(resourceTypes) });
 })();

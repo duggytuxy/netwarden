@@ -150,11 +150,11 @@ test("import statistics name each count in every supported language", () => {
 
 function auditFixture() {
   const snapshot = {
-    schema: 1, scope: "local-configuration", capturedAt: 1800000000000, enabled: true, mode: "listed",
+    schema: 2, scope: "local-configuration", capturedAt: 1800000000000, enabled: true, mode: "listed",
     protections: {blockResources: true, blockDeceptive: true, cosmeticFiltering: true, blockUnsafePasswords: false,
       blockWebSockets: false, restrictBaseUri: false, protectDomains: false, guardPasswordDestination: false,
-      restrictScriptSources: false},
-    counts: {allowlist: 0, blocklist: 1, pausedSites: 3, protectedDomains: 0, scriptProfiles: 0},
+      restrictScriptSources: false, restrictOutbound: false},
+    counts: {allowlist: 0, blocklist: 1, pausedSites: 3, protectedDomains: 0, scriptProfiles: 0, outboundProfiles: 0},
     lists: {total: 1, categories: 1, files: 0, snapshots: 0, rules: 8, capacity: 4978, domains: 10000,
       urls: 5, exclusions: null, skipped: 2,
       https: {windowMs: 7200000, total: 1, recent: 1, failed: 0, overdue: 0, unknown: 0, rules: 8, recentRules: 8}},
@@ -209,4 +209,25 @@ test("KPI collection stays independent from browser history and the automatic bl
   assert.match(report, /getDynamicRules/);
   assert.doesNotMatch(report + read("dashboard.js") + read("audit.js") + read("audit-pdf.js"),
     /\b(?:automaticBlocks|history|fetch|XMLHttpRequest)\b/);
+});
+
+test("the dashboard and PDF distinguish empty selected profiles without changing the aggregate schema", () => {
+  const {ctx, snapshot} = auditFixture();
+  const data = {...snapshot, version: JSON.parse(read("manifest.json")).version};
+  const {noSites, validSnapshot} = ctx.NetwardenAudit;
+  for (const [key, list] of [["restrictOutbound", "outboundProfiles"], ["restrictScriptSources", "scriptProfiles"]]) {
+    assert.equal(noSites(data, key), false);
+    data.protections[key] = true;
+    assert.equal(noSites(data, key), true);
+    assert.ok(validSnapshot(snapshot));
+    const hash = require("node:crypto").createHash("sha256").update(JSON.stringify(data, null, 2)).digest("hex");
+    for (const lang of supported) {
+      const t = name => ctx.NetwardenI18n.t(lang, name);
+      const pdf = Buffer.from(ctx.NetwardenPdf.create({data, stage: "initial", hash, t, lang})).toString("ascii");
+      assert.ok(pdf.includes(Buffer.from(t("dashNoSites"), "latin1").toString("hex")), lang);
+    }
+    data.counts[list] = 1;
+    assert.equal(noSites(data, key), false);
+  }
+  assert.equal(noSites(data, "blockResources"), false);
 });

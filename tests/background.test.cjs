@@ -384,7 +384,7 @@ test("preferences skip rule builds and cannot bypass validation or commit a fail
 
 test("stale single-field autosaves cannot overwrite another window's list", async () => {
   const w = worker();
-  for (const field of ["blocklist", "allowlist", "protectedDomains", "scriptProfiles"]) {
+  for (const field of ["blocklist", "allowlist", "protectedDomains", "scriptProfiles", "outboundProfiles"]) {
     const update = patch({[field]: ["one.example"]});
     assert.equal((await w.send(options, {...update, previousList: []})).ok, true);
     assert.equal((await w.send(options, {...patch({[field]: []}), previousList: []})).error, "listChanged");
@@ -4465,6 +4465,8 @@ test("the base URI guard and its blocked-child rule fit a full catalog including
   const before = structuredClone(data.rules);
   assert.equal((await send(options, patch({restrictScriptSources: true, scriptProfiles: ["shop.test"]}))).error, "ruleLimit");
   assert.deepEqual((await send(options, get)).settings.scriptProfiles, []);
+  assert.equal((await send(options, patch({restrictOutbound: true, outboundProfiles: ["shop.test"]}))).error, "ruleLimit");
+  assert.deepEqual((await send(options, get)).settings.outboundProfiles, []);
   assert.deepEqual(data.rules, before);
   assert.equal((await send(options, patch({pausedSites: ["site.test"]}))).error, "ruleLimit");
   assert.deepEqual((await send(options, get)).settings.pausedSites, []);
@@ -4591,7 +4593,7 @@ test("backups restore saved settings and effective rules per source without tran
   const records = text.trim().split("\n").map(line => JSON.parse(line));
   assert.deepEqual({...records[0].settings, blockUnsafePasswords: false, blockWebSockets: false, restrictBaseUri: false,
     protectDomains: false, protectedDomains: [], guardPasswordDestination: false,
-    restrictScriptSources: false, scriptProfiles: [], pausedSites: []}, saved);
+    restrictScriptSources: false, scriptProfiles: [], pausedSites: [], restrictOutbound: false, outboundProfiles: []}, saved);
   assert.deepEqual(records[1].exceptions, ["safe.filter.test"]);
   const old = await send(popup, patch({enabled: false, language: "it", theme: "light"}));
   await send(options, removeList("First"));
@@ -5525,10 +5527,11 @@ test("dashboard separates selection from activation and omits hostnames, file na
   const fresh = await send(dashboard, requestDashboard);
   assert.equal(fresh.snapshot.enabled, false);
   assert.equal(fresh.snapshot.lists.https.total, 0);
-  assert.equal(Object.keys(fresh.snapshot.protections).length, 9);
+  assert.equal(Object.keys(fresh.snapshot.protections).length, 10);
   assert.equal(Object.values(fresh.snapshot.protections).filter(Boolean).length, 3);
   assert.ok((await send(options, patch({blocklist: ["private.test"], allowlist: ["allowed.test"],
-    pausedSites: ["pause.test"], protectedDomains: ["bank.test"], scriptProfiles: ["app.test cdn.test"]}))).ok);
+    pausedSites: ["pause.test"], protectedDomains: ["bank.test"], scriptProfiles: ["app.test cdn.test"],
+    outboundProfiles: ["private.test payroll.example"]}))).ok);
   const feed = {...importList("secret.txt", "a.example\nb.example\nhttps://c.example/path"),
     source: {type: "https", url: "https://provider.test/feed?token=hidden-value"}};
   assert.ok((await send(options, feed)).ok);
@@ -5541,7 +5544,7 @@ test("dashboard separates selection from activation and omits hostnames, file na
   assert.equal(lists.urls, 1);
   assert.equal(lists.rules, 2);
   assert.ok(lists.capacity > 0 && lists.capacity <= 5000);
-  assert.deepEqual(totals, {blocklist: 1, allowlist: 1, pausedSites: 1, protectedDomains: 1, scriptProfiles: 1});
+  assert.deepEqual(totals, {blocklist: 1, allowlist: 1, pausedSites: 1, protectedDomains: 1, scriptProfiles: 1, outboundProfiles: 1});
   assert.equal(counts.payloadReads, before.payloadReads);
   assert.equal(counts.rules, before.rules);
   assert.doesNotMatch(JSON.stringify(response), /\.example|\.test|secret|hidden-value|provider|token|path/);
@@ -6202,7 +6205,7 @@ test("the diagnostic attributes one observation to a single rule and separates o
     assert.ok((await w.send(options, {...item, source})).ok);
   }
   assert.ok((await w.send(options, patch({enabled: true, mode: "listed", blocklist: ["manual.test"],
-    restrictScriptSources: true, scriptProfiles: ["mail.test"]}))).ok);
+    restrictScriptSources: true, scriptProfiles: ["mail.test"], restrictOutbound: true, outboundProfiles: ["mail.test"]}))).ok);
   function observe(host, extra) {
     w.chrome.webRequest.onErrorOccurred.emit({error: "net::ERR_BLOCKED_BY_CLIENT", tabId: w.tab.id,
       type: "image", method: "GET", frameId: 0, documentId: w.document.id, initiator: "https://mail.test",
@@ -6211,14 +6214,17 @@ test("the diagnostic attributes one observation to a single rule and separates o
   observe("shared.test");
   observe("manual.test");
   observe("other.test", {type: "script"});
+  observe("collector.test", {type: "xmlhttprequest"});
+  observe("collector.test", {type: "ping", method: "POST"});
   observe("shared.test", {frameId: 2, parentFrameId: 1, documentId: "nested"});
   await new Promise(resolve => setImmediate(resolve));
   const result = await read();
   assert.equal(result.limited, true);
-  assert.deepEqual(result.rows.map(row => [row.kind, row.count]), [["imported", 1], ["manual", 1], ["scripts", 1]]);
+  assert.deepEqual(result.rows.map(row => [row.kind, row.count]), [["imported", 1], ["manual", 1], ["scripts", 1], ["outbound", 2]]);
   assert.deepEqual([result.rows[0].source, ...result.related].sort(), ["CERT Polska Warning List", "StevenBlack Gambling"]);
   assert.deepEqual(result.interactions, {counts: {unsafePassword: 2, passwordDestination: 1}, limited: false});
-  assert.doesNotMatch(JSON.stringify(result), /private|shared\.test|manual\.test|nested|https:/);
+  assert.doesNotMatch(JSON.stringify(await w.send(options, {type: "getAutoBlocks"})), /collector/);
+  assert.doesNotMatch(JSON.stringify(result), /collector|private|shared\.test|manual\.test|nested|https:/);
   w.document.interactions.counts.deceptive = 10001;
   assert.equal((await read()).interactions, null);
 });
@@ -6349,4 +6355,74 @@ test("a live pause is session-only and requires explicit top-domain and tab excl
       assert.ok(!data.sessionRules.some(rule => rule.id === 9));
     }
   }
+});
+
+test("all sixteen outbound profiles avoid download slots and survive rollback and restart", async () => {
+  const w = worker(undefined, true);
+  const outboundProfiles = Array.from({length: 16}, (_, i) => "app" + i + ".test api.test");
+  const rules = () => w.data.rules.filter(item => item.id >= 26 && item.id < 50);
+  for (const sender of [website, popup, {...options, tab: {id: 6, incognito: true}}]) {
+    assert.equal((await w.send(sender, patch({restrictOutbound: true, outboundProfiles}))).ok, false);
+  }
+  assert.ok((await w.send(options, patch({enabled: true, mode: "listed", outboundProfiles}))).ok);
+  assert.equal(rules().length, 0);
+  assert.ok((await w.send(options, patch({restrictOutbound: true}))).ok);
+  const ids = [...Array.from({length: 14}, (_, i) => 26 + i), 44, 45];
+  assert.deepEqual(rules().map(rule => rule.id).sort((a, b) => a - b), ids);
+  for (const [i, id] of ids.entries()) {
+    const rule = rules().find(item => item.id === id);
+    assert.deepEqual(rule.condition, {initiatorDomains: ["app" + i + ".test"],
+      excludedRequestDomains: ["app" + i + ".test", "api.test"],
+      resourceTypes: ["xmlhttprequest", "ping"], regexFilter: "^https?://"});
+    assert.equal(rule.action.type, "block");
+  }
+  const next = worker(w.data, true);
+  assert.deepEqual((await next.send(website, get)).settings.outboundProfiles, []);
+  assert.deepEqual((await next.send(options, get)).settings.outboundProfiles, outboundProfiles);
+  next.failures.local = true;
+  assert.equal((await next.send(options, patch({restrictOutbound: false}))).ok, false);
+  assert.equal(rules().length, 16);
+  assert.ok((await next.send(options, patch({outboundProfiles: ["other.test"]}))).ok);
+  assert.equal(rules().length, 1);
+  assert.deepEqual(rules()[0].condition.initiatorDomains, ["other.test"]);
+  assert.ok((await next.send(options, patch({restrictOutbound: false}))).ok);
+  assert.equal(rules().length, 0);
+});
+
+test("activation rejects stale profile snapshots without changing policy, rules or unrelated settings", async () => {
+  for (const [toggle, key, id] of [["restrictOutbound", "outboundProfiles", 26],
+    ["restrictScriptSources", "scriptProfiles", 10]]) {
+    const w = worker(undefined, true);
+    const current = ["office.example api.example"];
+    assert.ok((await w.send(options, patch({enabled: true, [key]: current}))).ok);
+    const saved = structuredClone(w.data.rules);
+    const activate = previousList => ({...patch({[toggle]: true}), previousList});
+    for (const stale of [[], null, {}, ["office.example unknown.example"], [...current, "another.example"]]) {
+      assert.equal((await w.send(options, activate(stale))).error, "listChanged");
+    }
+    assert.equal((await w.send(options, {...patch({[toggle]: true, theme: "dark"}), previousList: current})).error, "listChanged");
+    assert.equal((await w.send(options, get)).settings[toggle], false);
+    assert.deepEqual(w.data.rules, saved);
+    assert.ok((await w.send(options, activate(current))).ok);
+    assert.equal(w.data.rules.find(rule => rule.id === id).action.type, "block");
+    assert.ok((await w.send(options, patch({[toggle]: false}))).ok);
+    assert.ok(!w.data.rules.some(rule => rule.id === id));
+  }
+});
+
+test("Firefox reserves all profile IDs when selecting the native ad backend", async () => {
+  const origin = "moz-extension://0d7b1375-1732-4c93-a217-c59ea17e2252";
+  const w = worker(undefined, true, origin);
+  const sender = {...options, id: w.chrome.runtime.id, url: origin + "/options.html", origin};
+  const dnr = w.chrome.declarativeNetRequest;
+  dnr.MAX_NUMBER_OF_DYNAMIC_RULES = dnr.MAX_NUMBER_OF_SESSION_RULES = 5000;
+  assert.ok((await w.send(sender, patch({enabled: true, mode: "listed"}))).ok);
+  const rules = Array.from({length: 4932}, (_, i) => "https://feed.test/edge/" + i);
+  assert.ok((await w.send(sender, importList("Base", rules.join("\n")))).ok);
+  assert.equal(w.data.rules.filter(rule => rule.id >= 100).length, 4932);
+  assert.ok(!w.data.staticAds && w.data.rules.some(rule => rule.id === 64));
+  assert.ok((await w.send(sender, importList("Extra", "https://feed.test/extra"))).ok);
+  assert.equal(w.data.rules.filter(rule => rule.id >= 100).length, 4933);
+  assert.ok(w.data.staticAds && !w.data.rules.some(rule => rule.id === 64));
+  assert.equal((await w.send(sender, get)).settings.restrictOutbound, false);
 });

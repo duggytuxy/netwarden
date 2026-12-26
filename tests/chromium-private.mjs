@@ -33,7 +33,7 @@ test("private initiators are scoped to private tabs and disappear on closure", {
     // Chromium reloads the unpacked extension when its private browsing permission changes.
     await mkdir(join(profile, "Default"));
     await writeFile(join(profile, "Default", "Preferences"), JSON.stringify({extensions: {ui: {developer_mode: true}}}));
-    const hosts = [regularHost, privateHost, new URL(destination).hostname];
+    const hosts = [regularHost, privateHost, "vault.example", new URL(destination).hostname];
     const maps = hosts.map(host => "MAP " + host + " 127.0.0.1:" + server.address().port);
     browser = launchChromium(["--headless=new", "--remote-debugging-pipe", "--no-first-run",
       "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync",
@@ -75,6 +75,22 @@ test("private initiators are scoped to private tabs and disappear on closure", {
     await Promise.all([active(regular), active(incognito)]);
     assert.ok(!JSON.stringify(await storage()).includes(privateHost));
     assert.ok(!JSON.stringify(await storage()).includes(regularHost));
+
+    await set({restrictOutbound: true, outboundProfiles: ["vault.example"]});
+    const vault = "http://vault.example/";
+    const nav = await incognito.call("Page.navigate", {url: vault});
+    assert.equal(nav.errorText, undefined);
+    await until("scoped private fixture", () => incognito.evaluate("location.hostname === 'vault.example' && !!document.body"));
+    const probe = "fetch('http://destination.example/private-flow',{mode:'no-cors'}).then(()=>true,()=>false)";
+    assert.equal(await incognito.evaluate(probe), false);
+    assert.ok(!hits.includes("destination.example/private-flow"));
+    assert.doesNotMatch(JSON.stringify(await storage()), /private-flow|destination[.]example/);
+    await set({restrictOutbound: false, outboundProfiles: []});
+    assert.equal(await incognito.evaluate(probe), true);
+    assert.ok(hits.includes("destination.example/private-flow"));
+    await incognito.call("Page.navigate", {url: privateUrl});
+    await until("original private fixture", () => incognito.evaluate("location.hostname === 'private-intranet' && !!document.body"));
+    await active(incognito);
 
     await set({mode: "external"});
     const matches = (rule, host) => rule.condition.initiatorDomains?.includes(host);
