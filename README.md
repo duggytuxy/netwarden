@@ -16,13 +16,13 @@ NETwarden is an open-source mini firewall for Chrome and Chromium on desktop and
   <a href="https://addons.mozilla.org/firefox/addon/netwarden/"><img src="branding/firefox-add-ons.png" alt="NETwarden on Firefox Add-ons" height="46"></a>
 </p>
 
-## What's new in [0.2.14](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.14)
+## What's new in [0.2.15](https://github.com/duggytuxy/netwarden/releases/tag/v0.2.15)
 
-**Choose where a site can send requests.** A payroll application might need its own API but have no reason to contact an outside analytics service. With [Limit outbound requests](docs/user-guide.md#limit-outbound-requests), enter `hr.example api.payroll.example` to let that site contact itself and its payroll API while restricting other destinations. The example uses fictional names. Entries include subdomains.
+**Firefox on desktop and Android.** When Firefox announces an update, the installed extension can now notice a slow request before it finishes. This helps avoid starting an update just as a page is about to fetch more content. The wait remains bounded. A forced replacement can still interrupt filtering. [Updating with pages open](docs/user-guide.md#updating-with-pages-open)
 
-- The new control starts **off**. Turn on the firewall, save a profile under **Destinations by site** and enable the control. An empty list protects no sites.
-- The browser checks the destination of HTTP(S) Fetch, XHR, ping and Beacon requests without reading their content. Ordinary forms, images and WebSockets are outside this control. Approved services can still receive sensitive data.
-- Settings flag broad parent domains and prevent activation using a stale list after an unsuccessful edit. The dashboard and PDF distinguish an empty list from a configured profile.
+The [Ladybird test build](docs/development.md#ladybird-local-tests) adapts Ines's [PR #58](https://github.com/duggytuxy/netwarden/pull/58) to a separate network engine. It is an experiment for disposable profiles on Linux. Chrome and Firefox keep their native rule engines, permissions and extension identities. Use the published packages for everyday browsing.
+
+Chrome and Chromium retain the 0.2.14 filtering code. No new browser permission is required on either platform.
 
 [Download and verify both editions](docs/verify-releases.md#verify-the-github-downloads) · [Configure outbound protection](docs/user-guide.md#limit-outbound-requests) · [Privacy](PRIVACY.md)
 
@@ -82,7 +82,7 @@ Your settings, subscriptions and browser permissions stay the same. Manual block
 
 ### Default lists
 
-On a fresh installation of 0.2.14, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
+On a fresh installation of 0.2.15, a regular window shows **7 HTTPS lists with automatic updates** checked in the popup and settings. Opening either screen downloads nothing. Leave the box checked when turning on protection to queue these subscriptions, or clear it to start with the built-in rules alone. Existing profiles keep their current lists.
 
 | List | What it covers | Publisher or maintainer | HTTPS source |
 | --- | --- | --- | --- |
@@ -175,13 +175,13 @@ Open the official listing in desktop Chrome, select **Add to Chrome**, and confi
 
 Check Firefox Add-ons for the latest Mozilla-signed version for desktop Firefox 153 or later. The GitHub ZIP is for temporary testing through `about:debugging`. [Firefox Add-ons listing](https://addons.mozilla.org/firefox/addon/netwarden/) · [Published Firefox packages](https://github.com/duggytuxy/netwarden/releases/latest)
 
-The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.14-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
+The Firefox edition uses the same link rules, offline filter lists and eight interface languages. It starts with protection off and **Blocklist only** selected. To test `dist/netwarden-0.2.15-firefox.zip` locally, follow the [Firefox build instructions](docs/development.md). For differences in blocked-request reporting, file imports and subscription permissions, see the [Firefox user guide](docs/user-guide.md#desktop-firefox).
 
 ## Firefox for Android
 
 Use Firefox for Android 153 or later. Check [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/netwarden/) for the latest Mozilla-signed version available on Android. Desktop and Android share the same Firefox ZIP, add-on ID and permissions. The GitHub ZIP is for development and temporary testing.
 
-I tested 0.2.14 twice in Firefox 162.0.1 on an Android 14 emulator. A local HTTP server confirmed all 1,314 expected deliveries and received none of the 566 requests expected to be blocked. Of those, 246 tested the new outbound rule. These tests cover synthetic requests in regular tabs. They do not measure interruption during a store update or performance on physical phones.
+I tested forced replacements on an Android 14 emulator with a local server. Across 16 trials of two build variants, all 9,792 permitted requests arrived. The server also received 81 requests that should have been blocked, all during replacement. Forced installation skips the update notification. These results do not estimate the frequency of interruptions on Firefox Add-ons or physical phones.
 
 On Firefox 162.0 in an Android 14 emulator, I tested NETwarden 0.2.4 with 100,001 domain entries and 1,000 exceptions. I checked ordinary and trailing-dot names, manual blocks, removal and restoration. Across two 0.2.4 builds, all 208 test previews returned the expected decision without contacting the destination. [Repeat the Android checks](docs/development.md#test-firefox-for-android) · [Mobile controls](docs/user-guide.md#firefox-for-android)
 
@@ -189,7 +189,7 @@ In the 0.1.20 test on an Android 14 emulator with Firefox 158.0.2, a site pause 
 
 ## Install the Chromium ZIP on Windows, Linux or macOS
 
-1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.14.zip` for local testing.
+1. Use Chrome or Chromium 119 or later. Use the Chromium ZIP from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest) or [build](docs/development.md#test-and-package) `dist/netwarden-0.2.15.zip` for local testing.
 2. Extract its contents to a folder you can leave in place, such as `NETwarden` in your Documents folder. Open that folder and check that it contains `manifest.json`.
 3. Open `chrome://extensions`, turn on **Developer mode**, select **Load unpacked**, then choose the folder containing `manifest.json`. If you downloaded GitHub's source archive or cloned this repository, that folder is named `extension`.
 4. Pin NETwarden from the browser's Extensions menu so you can open WatchCat from the toolbar. [Chrome installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
@@ -200,12 +200,12 @@ These steps use Chromium on Fedora. If you already use an unpacked copy, [export
 
 1. Download the signed Linux CRX from [the latest release](https://github.com/duggytuxy/netwarden/releases/latest). Move it to a permanent folder and note its absolute path.
 2. Open `chrome://version` and find **Profile Path**. The parent of that profile folder is the user data directory, normally `~/.config/chromium` on Fedora. Other Linux builds may use a system-wide folder for [external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). Inside the user data directory, create a folder named `External Extensions` if needed.
-3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.14 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. A locally signed test build has its own ID. Use a disposable profile for that build.
+3. Save the JSON below as `<extension-id>.json` in that folder. For the official 0.2.15 CRX, use `cabfdgebfbmllpfkbnjebfggmgidngkp.json` and match the path and version to that download. A locally signed test build has its own ID. Use a disposable profile for that build.
 
    ```json
    {
-     "external_crx": "/absolute/path/to/netwarden-0.2.14.crx",
-     "external_version": "0.2.14"
+     "external_crx": "/absolute/path/to/netwarden-0.2.15.crx",
+     "external_version": "0.2.15"
    }
    ```
 

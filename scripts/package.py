@@ -1,4 +1,4 @@
-"""Build the Chromium extension and WatchCat artwork kit, or the Firefox extension."""
+"""Build Chromium and WatchCat, Firefox, or the experimental Ladybird package."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ("LICENSE", "extension", "branding/watchcat", "SECURITY.md")
 FIREFOX_SCRIPTS = ("firefox-api.js", "firefox-storage.js")
 FIREFOX_UPDATE = "firefox-update.js"
+LADYBIRD_ENGINE = "ladybird-dnr.js"
 WINDOWS_DEVICES = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.I)
 
 
@@ -22,8 +23,10 @@ def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args])
 
 
-def inventory(revision=None, firefox=False):
-    inputs = (*INPUTS, "firefox") if firefox else INPUTS
+def inventory(revision=None, firefox=False, ladybird=False):
+    inputs = (*INPUTS, "firefox") if firefox or ladybird else INPUTS
+    if ladybird:
+        inputs = (*inputs, "ladybird")
     if revision:
         listing = git("ls-tree", "-r", "-z", "--full-tree", revision, "--", *inputs)
     else:
@@ -186,6 +189,54 @@ def firefox_archive(files, entries, manifest):
     return files
 
 
+def ladybird_archive(files, entries, manifest):
+    # Keep the experimental target independent of Firefox signing and storage.
+    files = firefox_archive(files, entries, manifest)
+    path = f"ladybird/{LADYBIRD_ENGINE}"
+    if path not in entries or LADYBIRD_ENGINE in files:
+        raise SystemExit(f"Expected a unique tracked Ladybird engine: {path}")
+    files[LADYBIRD_ENGINE] = path
+    portable_names(files)
+    del files[FIREFOX_UPDATE]
+    scripts = manifest["background"]["scripts"]
+    if scripts[-2:] != ["background.js", FIREFOX_UPDATE]:
+        raise SystemExit("Review the Ladybird event page order.")
+    scripts[-2:] = [LADYBIRD_ENGINE, "background.js"]
+    manifest["browser_specific_settings"] = {"gecko": {"id": "netwarden-ladybird@data-shield.eu"}}
+    manifest["permissions"].remove("declarativeNetRequest")
+    manifest["permissions"].append("webRequestBlocking")
+    manifest["host_permissions"].extend(["ws://*/*", "wss://*/*"])
+    resources = manifest.pop("declarative_net_request")["rule_resources"]
+    if resources != [{"id": "legacy_ad_routes", "enabled": False, "path": "legacy-ad-rules.json"}]:
+        raise SystemExit("Review Ladybird ruleset support before adding static rules.")
+
+    # Bind only the event page to the local engine. Never patch the browser API.
+    expected = {"background.js": 1, "auto-blocks.js": 1, "warning-broker.js": 4}
+    if any(scripts.count(name) != 1 for name in expected):
+        raise SystemExit("Review missing or duplicate Ladybird network modules.")
+    needle = b"chrome.declarativeNetRequest"
+    for name in scripts:
+        source = files[name]
+        data = source_bytes(source, entries[source])
+        if data.count(needle) != expected.get(name, 0):
+            raise SystemExit(f"Review the Ladybird network binding in {name}.")
+        if name in expected:
+            files[name] = data.replace(needle, b"globalThis.NetwardenLadybird.dnr")
+    # Reuse the authenticated message path. Keep UI recovery and mutations
+    # in the worker, and only consult the adapter on a failed document read.
+    anchor = b'    current = await load();\n  } catch (error) {\n'
+    read = b'    const read = message.type === "getSettings"'
+    if files["background.js"].count(anchor + read) != 1:
+        raise SystemExit("Review the Ladybird document recovery binding.")
+    recovery = (b'    if (message.type === "getSettings" && source.topLevelWebDocument && !(error instanceof RejectedPolicy)) {\n'
+                b'      const reply = await globalThis.NetwardenLadybird.documentPolicy?.(message, source, error);\n'
+                b'      if (reply) return reply;\n'
+                b'    }\n')
+    files["background.js"] = files["background.js"].replace(anchor + read, anchor + recovery + read)
+    files["manifest.json"] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+    return files
+
+
 def write_archive(stream, files, entries):
     with ZipFile(stream, "w") as archive:
         for name, path in sorted(files.items()):
@@ -226,15 +277,21 @@ def package(destination, files, entries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", help="Build from a specific Git tree instead of local tracked inputs.")
-    parser.add_argument("--firefox", action="store_true", help="Build the Firefox package for desktop and Android for AMO.")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--firefox", action="store_true", help="Build the Firefox package for desktop and Android for AMO.")
+    target.add_argument("--ladybird", action="store_true", help="Build the local Ladybird test package.")
     args = parser.parse_args()
-    entries = inventory(args.revision or os.environ.get("GITHUB_SHA"), firefox=args.firefox)
+    entries = inventory(args.revision or os.environ.get("GITHUB_SHA"), firefox=args.firefox, ladybird=args.ladybird)
     extension, artwork = archives(entries)
     path = extension["manifest.json"]
     manifest = json.loads(source_bytes(path, entries[path]))
     version = manifest["version"]
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version):
         raise SystemExit("Invalid extension release version.")
+    if args.ladybird:
+        files = ladybird_archive(extension, entries, manifest)
+        package(ROOT / "dist" / f"netwarden-{version}-ladybird.zip", files, entries)
+        return
     if args.firefox:
         firefox = firefox_archive(extension, entries, manifest)
         package(ROOT / "dist" / f"netwarden-{version}-firefox.zip", firefox, entries)

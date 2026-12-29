@@ -25,7 +25,7 @@ test("the release documentation and installation examples match the extension ma
   assert.ok(read("PRIVACY.md").includes("through " + version + " for desktop Firefox"));
 });
 
-function fixture(t, {firefox = false, mainWorld = false} = {}) {
+function fixture(t, {firefox = false, mainWorld = false, ladybird = false} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "netwarden-packaging-"));
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const env = {...process.env};
@@ -51,6 +51,15 @@ function fixture(t, {firefox = false, mainWorld = false} = {}) {
       write("extension/" + page, '<head>\n  <script defer src="first.js"></script>\n</head>\n');
     }
   }
+  if (ladybird) {
+    write("ladybird/ladybird-dnr.js", "// Local engine fixture\n");
+    write("extension/background.js", 'importScripts("browser-api.js", "auto-blocks.js", "warning-broker.js");\n' +
+      "const dnr = chrome.declarativeNetRequest;\n" +
+      "async function handle(message, source) {\n  let current;\n  try {\n    current = await load();\n" +
+      '  } catch (error) {\n    const read = message.type === "getSettings";\n    throw error;\n  }\n}\n');
+    write("extension/auto-blocks.js", "void chrome.declarativeNetRequest;\n");
+    write("extension/warning-broker.js", "void chrome.declarativeNetRequest;\n".repeat(4));
+  }
   write("extension/manifest.json", JSON.stringify(manifest));
   write("SECURITY.md", "## Supported versions\n[1.2.3](https://github.com/duggytuxy/netwarden/releases/tag/v1.2.3)\n");
   write("branding/watchcat/avatar.png", "artwork fixture");
@@ -69,6 +78,50 @@ function fixture(t, {firefox = false, mainWorld = false} = {}) {
   const verify = (args = [], expected = 0) => python([".github/scripts/verify-package.py", ...args], expected);
   return {root, manifest, write, python, build, verify};
 }
+
+test("the Ladybird engine is isolated and requires an explicit, complete binding", t => {
+  const f = fixture(t, {firefox: true, ladybird: true});
+  const archive = "dist/netwarden-1.2.3-ladybird.zip";
+  f.write("ladybird/untracked.js", "throw Error('unexpected');");
+  f.build("--ladybird", "--revision", "HEAD");
+  f.verify(["--ladybird"]);
+  f.python(["-c", `
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    m = json.loads(z.read('manifest.json'))
+    assert m['browser_specific_settings'] == {'gecko': {'id': 'netwarden-ladybird@data-shield.eu'}}
+    assert 'webRequestBlocking' in m['permissions'] and 'declarativeNetRequest' not in m['permissions']
+    assert 'declarative_net_request' not in m
+    assert m['background']['scripts'][-2:] == ['ladybird-dnr.js', 'background.js']
+    assert 'firefox-update.js' not in z.namelist() and 'untracked.js' not in z.namelist()
+    assert all('ladybird-dnr.js' not in group.get('js', []) for group in m['content_scripts'])
+    assert z.read('warning-broker.js').count(b'globalThis.NetwardenLadybird.dnr') == 4
+    assert z.read('background.js').count(b'NetwardenLadybird.documentPolicy') == 1
+`, archive]);
+  for (const script of ["scripts/package.py", ".github/scripts/verify-package.py"]) {
+    f.python([script, "--ladybird", "--firefox"], 2);
+  }
+  for (const suffix of ["", "-firefox"]) {
+    f.build(...(suffix ? ["--firefox"] : []));
+    f.python(["-c", `
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert 'ladybird-dnr.js' not in z.namelist()
+    assert 'webRequestBlocking' not in json.loads(z.read('manifest.json'))['permissions']
+`, "dist/netwarden-1.2.3" + suffix + ".zip"]);
+  }
+  f.python(["-c", "import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'a') as z: z.comment = b'changed'", archive]);
+  assert.match(f.verify(["--ladybird"], 1).stderr, /trusted build/);
+  const buildFailure = () => f.python(["scripts/package.py", "--ladybird"], 1).stderr;
+  const source = fs.readFileSync(path.join(f.root, "extension/background.js"), "utf8");
+  f.write("extension/background.js", source.replace("getSettings", "changed"));
+  assert.match(buildFailure(), /document recovery binding/);
+  f.write("extension/background.js", source);
+  f.write("extension/auto-blocks.js", "// Removed binding\n");
+  assert.match(buildFailure(), /network binding/);
+  f.write("extension/background.js", 'importScripts("browser-api.js");\n');
+  assert.match(buildFailure(), /network modules/);
+});
 
 test("complete ZIPs match their selected revision, including artwork and archive metadata", t => {
   const f = fixture(t);
