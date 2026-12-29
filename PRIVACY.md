@@ -1,16 +1,20 @@
 # NETwarden privacy policy
 
-This policy covers NETwarden 0.1.9 through 0.2.14 for Chrome and Chromium and 0.1.18 through 0.2.14 for desktop Firefox. Coverage for Firefox on Android runs from NETwarden 0.1.20 through 0.2.14. See the [supported release](SECURITY.md#supported-versions).
+This policy covers NETwarden 0.1.9 through 0.2.15 for Chrome and Chromium and 0.1.18 through 0.2.15 for desktop Firefox. Coverage for Firefox on Android runs from NETwarden 0.1.20 through 0.2.15. See the [supported release](SECURITY.md#supported-versions).
 
 NETwarden filters links, page requests and advertising elements using rules in your browser. It works without a NETwarden account.
 
-While Firefox has an extension update pending, NETwarden uses tab changes, loading status and completed or failed HTTP(S) requests in tabs to estimate a quiet moment. This includes activity in private tabs if Firefox grants access. The scheduler holds a few shared timing values in memory to distinguish bursts from isolated events. It uses no per-site or per-tab counters for this decision. It keeps no tab IDs, addresses, request log or browsing history. Up to two one-time browser alarms carry the installed version and fixed deadlines. Neither the activity signal nor the alarms are sent to a server or included in backups.
+The separate [Ladybird test build](docs/development.md#ladybird-local-tests) processes request URLs, request types and available site or tab information in the extension's background page. For document responses, the browser can also provide headers to enforce the optional base URI policy. The adapter does not log the traffic or send it to the developer. It stores a local rule cache in the extension profile and temporary rules in browser session storage. Use a disposable profile with synthetic data. Remove the profile after testing. The sections on Chromium and Firefox permissions and store distribution apply to those browsers only.
+
+For WS and WSS, the Ladybird adapter checks the connection request. It does not decrypt the stream or read messages. A storage interruption can require rebuilding a temporary index from local settings and imported rules. The recovery path does not upload those records or record a browsing history.
+
+While Firefox has an extension update pending, NETwarden uses tab changes, loading status and the timing of HTTP(S) requests in tabs to estimate a quiet moment. It observes completions and errors. Starting with 0.2.15 it can also notice when a request starts. This includes activity in private tabs if Firefox grants access. The scheduler checks whether the request belongs to a tab and keeps only shared timing values in memory. It keeps no tab or request IDs, addresses, request log or browsing history. Up to two one-time browser alarms carry the installed version and fixed deadlines. Neither the activity signal nor the alarms are sent to a server or included in backups.
 
 During an update, NETwarden can compare a limited number of stylesheets in the current document with its packaged rules. The comparison stays in memory. It sends no stylesheet, URL or page content to a server and creates no browsing history.
 
 The browser can register a temporary script to hide common advertising slots and identified LinkedIn placements as a regular page starts. Its registration contains no saved domains, settings or history. Sites can observe layout changes and their timing. Private windows and embedded frames wait for the regular settings check.
 
-After a Chromium update, NETwarden keeps eligible tab IDs in memory for up to five seconds to reconnect missed pages. It checks registered scripts and compares locally stored filters with browser rules without fetching the lists again for this check. On LinkedIn it observes layout changes to restore removed styles. NETwarden retries a missing settings response inside the browser. This retry sends no page data to a server and requires no browsing history. NETwarden 0.2.14 keeps the latest notified set of paused sites in Chromium worker memory to narrow obsolete exceptions if settings change during an interrupted update.
+After a Chromium update, NETwarden keeps eligible tab IDs in memory for up to five seconds to reconnect missed pages. It checks registered scripts and compares locally stored filters with browser rules without fetching the lists again for this check. On LinkedIn it observes layout changes to restore removed styles. NETwarden retries a missing settings response inside the browser. This retry sends no page data to a server and requires no browsing history. NETwarden 0.2.15 keeps the latest notified set of paused sites in Chromium worker memory to narrow obsolete exceptions if settings change during an interrupted update.
 
 Since 0.2.4, the background context resolves site pauses before sending settings to isolated scripts. It omits the pause list and withholds manual rule lists from inactive documents. Custom HTTPS list labels omit the path and query in the options page. The full address remains in local subscription storage and in exported backups. Temporary transfers expire after one hour. This limit does not delete exported files.
 
@@ -24,7 +28,7 @@ The ad placement and notice filters use page elements in your browser. They do n
 
 Since 0.2.2, [Test a destination](docs/user-guide.md#test-a-destination) runs only when you request it in a regular window. NETwarden compares the address you enter with saved rules locally. It does not contact the destination or a reputation service, read your browsing history, keep a history of tests or include them in dashboard exports.
 
-In 0.2.14 this same local test can also check one web address embedded in a recognized query parameter. Both full addresses are used for exact rules. Results display hostnames and rule evidence without paths, parameters or fragments. No redirect is followed. The original input remains visible until you edit it or leave the page. Avoid pasting sensitive links on a shared screen.
+In 0.2.15 this same local test can also check one web address embedded in a recognized query parameter. Both full addresses are used for exact rules. Results display hostnames and rule evidence without paths, parameters or fragments. No redirect is followed. The original input remains visible until you edit it or leave the page. Avoid pasting sensitive links on a shared screen.
 
 ## Counting list domains
 
@@ -79,13 +83,13 @@ The Firefox package uses the same permissions on desktop and Android. On both pl
 
 ## When your browser contacts another service
 
-On a fresh installation of 0.2.14, a regular window shows **7 HTTPS lists with automatic updates** checked before first activation. Opening the popup or settings does not subscribe you. Clear the box before activating protection to avoid these downloads. Leaving it checked when you activate protection queues requests to the providers of the [seven default lists](README.md#default-lists). An upgrade does not subscribe an existing profile.
+On a fresh installation of 0.2.15, a regular window shows **7 HTTPS lists with automatic updates** checked before first activation. Opening the popup or settings does not subscribe you. Clear the box before activating protection to avoid these downloads. Leaving it checked when you activate protection queues requests to the providers of the [seven default lists](README.md#default-lists). An upgrade does not subscribe an existing profile.
 
 **Add default lists** requests missing subscriptions. You can also import individual lists. **Remove** stops future checks for that list. Restarting or reactivating protection leaves it removed. The other five presets and all 18 categories remain optional. Each provider sees the requests for the files it serves. NETwarden sends providers no page content, visited addresses or browsing history.
 
 If you import a list from an HTTPS address, your browser requests that address on import and approximately hourly while the browser is running, including when filtering is off. The host receives your connection's IP address, the requested path and any query parameters. If a subscription URL contains an access token, the host receives that token. Updates can also send cache validators that the host supplied on an earlier download. Requests omit cookies and referrers and reject redirects.
 
-On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The named presets and local file imports work without this permission. On Firefox, manually entering the address of one of the seven presets still counts as a custom subscription. NETwarden 0.2.14 adds no browser permissions.
+On Firefox, adding a custom HTTPS subscription can require the optional authentication information permission because its path or query may contain an access token. The recipient is the list provider you choose. You can revoke this permission in the add-on’s Firefox permissions. Subsequent custom downloads stop while existing rules remain on your device. The named presets and local file imports work without this permission. On Firefox, manually entering the address of one of the seven presets still counts as a custom subscription. NETwarden 0.2.15 adds no browser permissions.
 
 All 18 [category switches](README.md#category-subscriptions) are optional. Turning one on immediately requests its fixed HTTPS address. The server can infer the selected category from the path. The browser checks listed domains locally and sends no visited addresses or browsing history to classify a site. Opening the dashboard does not trigger a list download.
 
@@ -107,7 +111,7 @@ For a custom URL, the recipient is the host you choose. To stop further schedule
 
 ## Backups and removal
 
-The optional outbound restriction in 0.2.14 stores the site and destination names you enter locally. The browser matches them against supported requests. This adds no request body, form, clipboard or history collection, permission, remote classification or payload analysis. The existing diagnostic processing still applies. These rule matches do not populate the automatic blocklist. Dashboard exports include the switch and a profile count, without the names.
+The optional outbound restriction in 0.2.15 stores the site and destination names you enter locally. The browser matches them against supported requests. This adds no request body, form, clipboard or history collection, permission, remote classification or payload analysis. The existing diagnostic processing still applies. These rule matches do not populate the automatic blocklist. Dashboard exports include the switch and a profile count, without the names.
 
 Backup format 9 stores this setting and the names when enabled or configured. These names can identify sensitive services. Treat the file as confidential. With neither setting in use, the earliest compatible format is retained.
 

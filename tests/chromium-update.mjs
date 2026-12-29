@@ -16,7 +16,7 @@ import { inspectPackage, registerPackage } from "./helpers/packed-profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(root, "extension/manifest.json"), "utf8"));
-const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.13.crx");
+const previousInput = process.env.NETWARDEN_PREVIOUS_CRX || join(root, "dist/netwarden-0.2.14.crx");
 const currentInput = process.env.NETWARDEN_CRX || join(root, "dist/netwarden-" + manifest.version + ".crx");
 
 function verifySignature(file, directory) {
@@ -86,6 +86,9 @@ test("a signed Chromium update preserves filter modes, configured protection, im
   if (previous.localeCompare("0.1.21", "en", {numeric: true}) >= 0) {
     Object.assign(settings, {protectDomains: true, protectedDomains: ["bank.test"], guardPasswordDestination: true,
       restrictScriptSources: true, scriptProfiles: ["app-update.test cdn-update.test"]});
+  }
+  if (previous.localeCompare("0.2.14", "en", {numeric: true}) >= 0) {
+    Object.assign(settings, {restrictOutbound: true, outboundProfiles: ["accounts.test api.accounts.test"]});
   }
   const sites = {enhanced: "enhanced-update.test", essential: "essential-update.test",
     pause: "pause-update.test", balanced: "balanced-update.test"};
@@ -365,6 +368,10 @@ test("a signed Chromium update preserves filter modes, configured protection, im
         }
 
         const before = await checkSites(original, true);
+        if (previous.localeCompare("0.2.14", "en", {numeric: true}) >= 0) {
+          assert.equal(before.restrictOutbound, false);
+          assert.deepEqual(before.outboundProfiles, []);
+        }
         assert.deepEqual(before.siteLevels, [sites.enhanced + " enhanced", sites.essential + " essential"]);
         assert.deepEqual(before.pausedSites, [sites.pause]);
         const inherited = previous.localeCompare("0.2.9", "en", {numeric: true}) >= 0;
@@ -372,7 +379,7 @@ test("a signed Chromium update preserves filter modes, configured protection, im
         await closeProfile(original);
         const upgraded = await launch(siteProfile, currentFile, current, true,
           inherited ? () => probeSites("early") : undefined);
-        assert.deepEqual(await checkSites(upgraded, false), {...before, restrictOutbound: false, outboundProfiles: []});
+        assert.deepEqual(await checkSites(upgraded, false), {restrictOutbound: false, outboundProfiles: [], ...before});
         await probeSites("ready");
         // A signed same-version reload can omit onInstalled. Check the original
         // documents before opening another extension page or sending a message.

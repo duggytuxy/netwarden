@@ -25,7 +25,8 @@ function fixture({version = "1.0", existing, setup, sample = 2 ** 31} = {}) {
   const timers = new Map(), reloads = [];
   const runtime = {getManifest: () => ({version}), onUpdateAvailable: event(), reload: () => reloads.push(now)};
   const tabs = {onActivated: event(), onUpdated: event(), query: async () => []};
-  const webRequest = {onCompleted: event(), onErrorOccurred: event()};
+  const starts = event();
+  const webRequest = {onBeforeRequest: starts, onCompleted: event(), onErrorOccurred: event()};
   const alarms = {
     onAlarm: event(),
     create(name, {when}) { created++; scheduled.set(name, {name, scheduledTime: when}); },
@@ -61,7 +62,8 @@ function fixture({version = "1.0", existing, setup, sample = 2 ** 31} = {}) {
   return {
     advance, context, reloads, tabs, webRequest, alarms, runtime,
     announce: () => runtime.onUpdateAvailable?.fire({version: "1.1"}),
-    observers: () => tabs.onActivated.size + tabs.onUpdated.size + webRequest.onCompleted.size + webRequest.onErrorOccurred.size,
+    observers: () => tabs.onActivated.size + tabs.onUpdated.size + starts.size +
+      webRequest.onCompleted.size + webRequest.onErrorOccurred.size,
     get alarm() { return scheduled.get("netwarden-update-" + version); },
     get guard() { return scheduled.get("netwarden-update-" + version + "-limit"); },
     get created() { return created; }, get timerCount() { return timers.size; },
@@ -77,11 +79,12 @@ test("only a Firefox update starts observation and a quiet handover releases it 
   f.announce();
   f.announce();
   await f.advance(1000);
-  assert.equal(f.observers(), 4);
+  assert.equal(f.observers(), 5);
   assert.equal(f.created, 1);
   const alarm = f.alarm;
   assert.equal(alarm.scheduledTime, 120000);
   f.webRequest.onCompleted.fire({tabId: -1});
+  f.webRequest.onBeforeRequest.fire({tabId: -1});
   f.tabs.onUpdated.fire(1, {title: "Unrelated"});
   await f.advance(2999);
   assert.deepEqual(f.reloads, []);
@@ -92,6 +95,108 @@ test("only a Firefox update starts observation and a quiet handover releases it 
   assert.equal(f.observers(), 0);
   assert.equal(f.timerCount, 0);
   assert.equal(f.alarm, undefined);
+});
+
+test("tab requests starting before the quiet check defer handover without reading request data", async () => {
+  let observed;
+  const f = fixture({setup: ({webRequest}) => {
+    const add = webRequest.onBeforeRequest.addListener;
+    webRequest.onBeforeRequest.addListener = (fn, ...args) => {
+      observed = structuredClone(args);
+      add(fn);
+    };
+  }});
+  assert.equal(observed, undefined);
+  f.announce();
+  assert.deepEqual(observed, [{urls: ["http://*/*", "https://*/*"]}]);
+  await f.advance(2700);
+  const request = new Proxy({tabId: 0, incognito: true}, {
+    get(target, name) {
+      assert.equal(name, "tabId");
+      return target[name];
+    }
+  });
+  f.webRequest.onBeforeRequest.fire(request);
+  await f.advance(3025);
+  assert.deepEqual(f.reloads, []);
+  f.webRequest.onCompleted.fire(request);
+  await f.advance(6025);
+  assert.deepEqual(f.reloads, [6025], "a start and its completion count as a single transfer");
+  assert.equal(f.observers(), 0);
+});
+
+test("activity at confirmation, drain or an asynchronous check cancels an early handover", async () => {
+  for (const phase of ["confirmation", "drain", "snapshot", "write"]) {
+    const f = fixture(), wait = Promise.withResolvers();
+    if (phase === "snapshot") f.tabs.query = () => wait.promise;
+    if (phase === "write") f.context.queue = wait.promise;
+    f.announce();
+    if (phase === "confirmation") {
+      f.webRequest.onCompleted.fire({tabId: 1});
+      f.webRequest.onErrorOccurred.fire({tabId: 1});
+    }
+    if (phase === "drain") {
+      for (let t = 1000; t <= 17000; t += 1000) {
+        await f.advance(t);
+        f.webRequest.onCompleted.fire({tabId: 1});
+      }
+    }
+    const start = phase === "confirmation" ? 3590 : phase === "drain" ? 17990 : 3050;
+    await f.advance(start);
+    f.webRequest.onBeforeRequest.fire({tabId: 1});
+    wait.resolve([]);
+    await f.advance(start + 50);
+    assert.deepEqual(f.reloads, [], phase);
+    f.webRequest.onErrorOccurred.fire({tabId: 1});
+    await f.advance(20001);
+    assert.deepEqual(f.reloads, [start + 50 + (phase === "drain" ? 200 : 3000)], phase);
+    assert.equal(f.observers(), 0);
+  }
+});
+
+test("a missing or refused start observer keeps the original quiet checks", async () => {
+  for (const fault of ["absent", "getter", "refused", "cleanup"]) {
+    const f = fixture({setup: ({webRequest}) => {
+      if (fault === "absent") delete webRequest.onBeforeRequest;
+      if (fault === "getter") Object.defineProperty(webRequest, "onBeforeRequest", {
+        get() { throw new Error("Unavailable"); }
+      });
+      if (fault === "refused" || fault === "cleanup") {
+        const add = webRequest.onBeforeRequest.addListener;
+        webRequest.onBeforeRequest.addListener = fn => { add(fn); throw new Error("Refused"); };
+        if (fault === "cleanup") {
+          const remove = webRequest.onBeforeRequest.removeListener;
+          let attempts = 0;
+          webRequest.onBeforeRequest.removeListener = fn => {
+            if (++attempts === 1) throw new Error("Still busy");
+            remove(fn);
+          };
+        }
+      }
+    }});
+    f.announce();
+    await f.advance(2800);
+    assert.equal(f.observers(), fault === "cleanup" ? 5 : 4);
+    f.webRequest.onErrorOccurred.fire({tabId: 1});
+    await f.advance(6000);
+    assert.deepEqual(f.reloads, [5800]);
+    assert.equal(f.observers(), 0);
+  }
+});
+
+test("starts alone cannot create a grace period or allocate timers per request", async () => {
+  const f = fixture();
+  f.announce();
+  for (let t = 0; t < 20000; t += 100) {
+    await f.advance(t);
+    const timers = f.registrations;
+    for (let i = 0; i < 100; i++) f.webRequest.onBeforeRequest.fire({tabId: 2});
+    assert.equal(f.registrations, timers);
+  }
+  await f.advance(30000);
+  assert.deepEqual(f.reloads, [20000]);
+  assert.equal(f.created, 1);
+  assert.equal(f.observers(), 0);
 });
 
 test("navigation, activation, completed requests and blocked requests extend only the quiet window", async () => {
@@ -389,9 +494,10 @@ test("the last half second drops only timing observers and retains the original 
     }
     await f.advance(29399);
     signal.fire({tabId: 0});
-    assert.equal(f.observers(), 5);
+    assert.equal(f.observers(), 6);
     await f.advance(29400);
     signal.fire({tabId: 0});
+    assert.equal(f.webRequest.onBeforeRequest.size, 0);
     assert.equal(f.webRequest.onCompleted.size, 0);
     assert.equal(f.webRequest.onErrorOccurred.size, 1);
     assert.equal(f.observers(), 3);
@@ -411,7 +517,7 @@ test("the last half second drops only timing observers and retains the original 
 });
 
 test("a failed early removal is retried once at release without work on every transfer", async () => {
-  for (const event of ["onCompleted", "onErrorOccurred"]) {
+  for (const event of ["onBeforeRequest", "onCompleted", "onErrorOccurred"]) {
     const f = fixture();
     const signal = f.webRequest[event];
     const remove = signal.removeListener;
@@ -424,6 +530,7 @@ test("a failed early removal is retried once at release without work on every tr
     for (let t = 0; t <= 29400; t += 100) {
       await f.advance(t);
       signal.fire({tabId: 1});
+      if (event === "onBeforeRequest" && t < 29400) f.webRequest.onCompleted.fire({tabId: 1});
     }
     for (let i = 0; i < 1000; i++) signal.fire({tabId: 1});
     assert.equal(attempts, 1);

@@ -13,6 +13,12 @@
     [webRequest?.onCompleted, transfer, filter], [webRequest?.onErrorOccurred, transfer, filter]
   ];
   if (observers.some(([event]) => !event?.addListener || !event.removeListener)) return;
+  // Keep the optional, non-blocking signal last so the existing observations
+  // still work when Firefox declines registration.
+  try {
+    const starts = webRequest.onBeforeRequest;
+    if (starts?.addListener && starts.removeListener) observers.push([starts, started, filter]);
+  } catch { /* The terminal events still provide the original quiet check. */ }
 
   const name = "netwarden-update-" + runtime.getManifest().version;
   const guard = name + "-limit";
@@ -40,14 +46,8 @@
     if (change.status || Object.hasOwn(change, "url")) activity();
   }
 
-  function transfer(request) {
-    if (!(request.tabId >= 0)) return;
+  function networkActivity() {
     activity();
-    // Two tab transfers within one short gap form a burst. Firefox can
-    // deliver several events with the same timestamp. Never retain the tab.
-    confirmBurst = lastActivity - lastTransfer <= gapMs;
-    if (lastActivity - lastTransfer > streamGapMs) streamStart = lastActivity;
-    lastTransfer = lastActivity;
     // Another quiet window cannot fit. Stop receiving transfer events before
     // the swap, keeping the tab listeners as the pending-offer guard.
     if (inGrace && checkTimer !== undefined && lastActivity + streamGapMs >= hardAt) {
@@ -55,6 +55,22 @@
       checkTimer = undefined;
       detach(true);
     }
+  }
+
+  // A slow request can start just before a quiet check. Only its terminal
+  // event counts towards bursts and the extra time for sustained traffic.
+  function started(request) {
+    if (request.tabId >= 0) networkActivity();
+  }
+
+  function transfer(request) {
+    if (!(request.tabId >= 0)) return;
+    networkActivity();
+    // Two tab transfers within one short gap form a burst. Firefox can
+    // deliver several events with the same timestamp. Never retain the tab.
+    confirmBurst = lastActivity - lastTransfer <= gapMs;
+    if (lastActivity - lastTransfer > streamGapMs) streamStart = lastActivity;
+    lastTransfer = lastActivity;
   }
 
   function sustained(now) {
@@ -86,7 +102,7 @@
   function detach(transfersOnly) {
     while (attached) {
       const [event, listener] = observers[attached - 1];
-      if (transfersOnly && listener !== transfer) break;
+      if (transfersOnly && listener !== transfer && listener !== started) break;
       try { event.removeListener(listener); }
       catch {
         // Retry on release. A failed cleanup must never prevent installation.
@@ -229,7 +245,10 @@
         attached++;
       }
     } catch {
-      return release();
+      const [event, listener] = observers[attached];
+      if (listener !== started) return release();
+      // A partially registered listener may need one more cleanup at release.
+      try { event.removeListener(started); } catch { attached++; }
     }
     const cycle = generation;
     void arm(deadline, cycle).catch(() => {

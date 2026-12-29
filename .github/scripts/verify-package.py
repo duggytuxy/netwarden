@@ -11,7 +11,7 @@ from tempfile import TemporaryFile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from package import ROOT, archives, chromium_archive, firefox_archive, git, inventory, source_bytes, write_archive
+from package import ROOT, archives, chromium_archive, firefox_archive, git, inventory, ladybird_archive, source_bytes, write_archive
 
 
 def verify_version(version, supported, expected_tag=None):
@@ -39,13 +39,22 @@ def verify_version(version, supported, expected_tag=None):
         raise SystemExit(f"Update the supported release in SECURITY.md to {version}.")
 
 
-def verify_manifest(manifest, *, firefox=False):
+def verify_manifest(manifest, *, firefox=False, ladybird=False):
     if manifest.get("manifest_version") != 3:
         raise SystemExit("Expected a Manifest V3 extension.")
     required = {
         "permissions": {"storage", "declarativeNetRequest", "webRequest", "alarms", "scripting"},
         "host_permissions": {"http://*/*", "https://*/*"},
     }
+    if ladybird:
+        required["permissions"] = {"storage", "webRequestBlocking", "webRequest", "alarms", "scripting"}
+        required["host_permissions"].update({"ws://*/*", "wss://*/*"})
+        if manifest.get("browser_specific_settings") != {"gecko": {"id": "netwarden-ladybird@data-shield.eu"}}:
+            raise SystemExit("Review the Ladybird test identity.")
+        scripts = manifest.get("background", {}).get("scripts", [])
+        if ("declarative_net_request" in manifest or scripts[-2:] != ["ladybird-dnr.js", "background.js"]
+                or scripts.count("ladybird-dnr.js") != 1 or "firefox-update.js" in scripts):
+            raise SystemExit("Review the Ladybird network engine and event page.")
     for key, expected in required.items():
         values = manifest.get(key)
         if (not isinstance(values, list) or len(values) != len(expected)
@@ -115,7 +124,9 @@ def verify_archive(path, files, entries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Check a proposed release tag against the manifest version.")
-    parser.add_argument("--firefox", action="store_true", help="Verify the Firefox ZIP for desktop and Android.")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--firefox", action="store_true", help="Verify the Firefox ZIP for desktop and Android.")
+    target.add_argument("--ladybird", action="store_true", help="Verify the local Ladybird test package.")
     args = parser.parse_args()
     check_repository()
     revision = os.environ.get("GITHUB_SHA")
@@ -128,7 +139,7 @@ def main():
     if tag and subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/tags/" + tag]).returncode == 0:
         if git("rev-parse", "refs/tags/" + tag + "^{commit}") != git("rev-parse", "HEAD^{commit}"):
             raise SystemExit("The specified tag does not identify this checkout.")
-    entries = inventory(revision, firefox=args.firefox)
+    entries = inventory(revision, firefox=args.firefox, ladybird=args.ladybird)
     extension, artwork = archives(entries)
     source = extension["manifest.json"]
     manifest = json.loads(source_bytes(source, entries[source]))
@@ -140,6 +151,12 @@ def main():
     for ruleset in manifest.get("declarative_net_request", {}).get("rule_resources", []):
         if ruleset.get("path") not in extension:
             raise SystemExit("A declared ruleset is missing from the tracked extension files.")
+    if args.ladybird:
+        files = ladybird_archive(extension, entries, manifest)
+        verify_manifest(json.loads(files["manifest.json"]), ladybird=True)
+        verify_archive(ROOT / "dist" / f"netwarden-{version}-ladybird.zip", files, entries)
+        print(f"Verified the local Ladybird test package and {len(files)} extension files.")
+        return
     if args.firefox:
         firefox = firefox_archive(extension, entries, manifest)
         verify_manifest(json.loads(firefox["manifest.json"]), firefox=True)
