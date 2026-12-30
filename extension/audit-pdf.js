@@ -156,12 +156,14 @@ globalThis.NetwardenPdf = (() => {
       const y = 298 + i * 22;
       rect(38, y + 6, 248, 0.6, line);
       rowLabel(38, y, t(key), 160, false, ink);
-      rowLabel(204, y, t(on ? "dashOn" : "dashOff"), 82, true, on ? green : muted);
+      const empty = NetwardenAudit.noSites(data, key);
+      rowLabel(204, y, t(empty ? "dashNoSites" : on ? "dashOn" : "dashOff"), 82, true, on && !empty ? green : muted);
     });
     column(309, 276, "dashSources", [["listsTitle", lists.total], ["auditCategory", lists.categories],
       ["dashFailed", https.failed], ["dashOverdue", https.overdue], ["dashUnknown", https.unknown],
       ["dashOffline", lists.files + lists.snapshots]]);
-    column(309, 443, "dashProfiles", [["protectedDomains", counts.protectedDomains], ["dashScriptProfiles", counts.scriptProfiles]]);
+    column(309, 429, "dashProfiles", [["protectedDomains", counts.protectedDomains],
+      ["dashScriptProfiles", counts.scriptProfiles], ["dashOutboundProfiles", counts.outboundProfiles]]);
     column(38, 517, "rulesTitle", [["blocklist", counts.blocklist], ["allowlist", counts.allowlist], ["pausedSites", counts.pausedSites]]);
     column(309, 517, "dashEntries", [["dashDomains", lists.domains], ["dashUrls", lists.urls], ["dashExceptions", lists.exclusions], ["dashSkipped", lists.skipped]]);
     const {sample} = data;

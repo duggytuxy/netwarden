@@ -61,7 +61,7 @@ dt, dd, li { padding-block: 7px; line-height: 1.4; }
 dt { color: var(--muted); }
 dd { font-weight: 700; text-align: end; margin: 0; }
 dt:not(:first-of-type), dd:not(:first-of-type) { border-top: 1px solid var(--line); }
-dd.attention { color: var(--coral); }
+dd.attention, li.attention, .attention .indicator { color: var(--coral); }
 dl + h2 { margin-top: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
 li { color: var(--muted); }
 li.selected { color: var(--ink); font-weight: 560; }

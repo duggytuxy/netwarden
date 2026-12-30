@@ -28,8 +28,14 @@ const sessionCoreIds = liveSitePause ? [1, 7, 9] : [1, 7];
 const handoffId = 49;
 const canStageBlock = !globalThis.NetwardenFirefox && dnr.MAX_NUMBER_OF_DYNAMIC_RULES > 0 && dnr.MAX_NUMBER_OF_SESSION_RULES > 0;
 if (canStageBlock) sessionCoreIds.push(handoffId);
+const downloadSlots = Array.from({length: 4}, (_, i) => 40 + i);
 const scriptRuleIds = Array.from({length: policy.maxScriptProfiles}, (_, i) => 10 + i);
-const durableCoreIds = [2, 3, 4, 5, 6, 8, ...scriptRuleIds, ...Array.from({ length: 30 }, (_, i) => 50 + i)];
+// Keep profile observations out of the automatic domain cache (IDs 50 and above).
+// Startup also looks for old durable IDs in session rules. Skip the download slots.
+const outboundRuleIds = Array.from({length: policy.maxScriptProfiles}, (_, i) =>
+  26 + i < downloadSlots[0] ? 26 + i : 26 + i + downloadSlots.length);
+const durableCoreIds = [2, 3, 4, 5, 6, 8, ...scriptRuleIds, ...outboundRuleIds,
+  ...Array.from({ length: 30 }, (_, i) => 50 + i)];
 const subresources = NetwardenProtectionRules.resourceTypes;
 const allResources = ["main_frame", ...subresources];
 const navigationOnly = ["main_frame"];
@@ -222,7 +228,7 @@ function documentSettings(settings, address) {
   }
   // Only the effective site choice belongs in a frame. Keep the lists used by
   // synchronous click checks when active and leave native rules in the worker.
-  const result = {...settings, pausedSites: [], scriptProfiles: []};
+  const result = {...settings, pausedSites: [], scriptProfiles: [], outboundProfiles: []};
   delete result.siteLevels;
   if (!settings.enabled || !settings.protectDomains) result.protectedDomains = [];
   if (!settings.enabled) {
@@ -260,16 +266,19 @@ function rulesFor(settings, initiators, catalog, checkedManual) {
   const scope = requestScope(settings);
   const {httpTypes, resourceTypes, regexFilter} = scope;
   const rules = NetwardenProtectionRules.build(settings);
-  // Stronger than a generic allow, weaker than a site pause or manual block.
-  // An approved source never authorizes other requests or cancels an imported block.
-  if (settings.restrictScriptSources) {
-    for (const [index, profile] of settings.scriptProfiles.entries()) {
+  // Profiles override generic allows but yield to a pause or manual block.
+  // Exclude only from this block. Never grant a destination access through other filters.
+  function addProfiles(profiles, ids, types) {
+    for (const [index, profile] of profiles.entries()) {
       const hosts = profile.split(" ");
-      rules.push({id: scriptRuleIds[index], priority: 4, action: {type: "block"},
-        condition: {resourceTypes: ["script"], regexFilter: "^https?://",
+      rules.push({id: ids[index], priority: 4, action: {type: "block"},
+        condition: {resourceTypes: types, regexFilter: "^https?://",
           initiatorDomains: siteDomains(settings, [hosts[0]]), excludedRequestDomains: siteDomains(settings, hosts)}});
     }
   }
+  if (settings.restrictScriptSources) addProfiles(settings.scriptProfiles, scriptRuleIds, ["script"]);
+  // Include GET and other methods. Information can also travel in the request URL.
+  if (settings.restrictOutbound) addProfiles(settings.outboundProfiles, outboundRuleIds, NetwardenProtectionRules.outboundTypes);
   const automatic = catalog.entries.length > 0 || rules.length > 0;
   if (automatic || settings.blocklist.length || settings.allowlist.length) {
     // Imported domain rules cannot specify HTTP methods when they cover WebSockets.
@@ -348,7 +357,8 @@ function retainedDynamicAds(current) {
 }
 
 function profileSlots(settings) {
-  return (settings.pausedSites?.length ? 1 : 0) + (settings.restrictScriptSources ? settings.scriptProfiles.length : 0);
+  return (settings.pausedSites?.length ? 1 : 0) + (settings.restrictScriptSources ? settings.scriptProfiles.length : 0) +
+    (settings.restrictOutbound ? settings.outboundProfiles.length : 0);
 }
 
 function feedCapacity(settings, legacyBackup = false) {
@@ -1695,6 +1705,9 @@ async function handle(message, source, prepared) {
     }
     case "updateSettings":
       if (!source.options && !source.popup) return { ok: false, error: "notAllowed" };
+      if (message.patch?.outboundProfiles !== undefined || message.patch?.restrictOutbound !== undefined) {
+        if (!source.options || source.incognito) return {ok: false, error: "notAllowed"};
+      }
       if (message.patch?.siteLevels !== undefined) return {ok: false, error: "notAllowed"};
       if (message.patch?.pausedSites !== undefined) {
         if (source.incognito) return {ok: false, error: "sitePrivate"};
@@ -1705,7 +1718,10 @@ async function handle(message, source, prepared) {
       if (!policy.validPatch(message.patch)) return { ok: false, error: "invalidSettings" };
       if (message.previousList !== undefined) {
         const keys = Object.keys(message.patch);
-        const list = current.settings[keys[0]];
+        // Bind a queued profile activation to the list the user actually reviewed.
+        const key = keys[0];
+        const list = key === "restrictOutbound" && message.patch[key] ? current.settings.outboundProfiles :
+          key === "restrictScriptSources" && message.patch[key] ? current.settings.scriptProfiles : current.settings[key];
         if (keys.length !== 1 || !Array.isArray(list) || !Array.isArray(message.previousList) ||
             message.previousList.length !== list.length || list.some((item, index) => item !== message.previousList[index])) {
           return {ok: false, error: "listChanged"};
@@ -1724,7 +1740,6 @@ async function handle(message, source, prepared) {
 }
 
 // On a fresh worker, discard leftover permits before processing any new action.
-const downloadSlots = Array.from({length: 4}, (_, i) => 40 + i);
 const activeDownloads = new Set();
 
 async function downloadSubscription(address, validators, category, preset) {
@@ -1796,7 +1811,8 @@ function countObservation(item, id, catalog, matches) {
   report.version ??= catalog.version;
   if (report.version !== catalog.version) return;
   const kind = id === 3 ? "manual" : id === 1 || id === 7 ? "mode" :
-    scriptRuleIds.includes(id) ? "scripts" : automaticBlocks.kindFor(id, new URL(request.url).hostname);
+    scriptRuleIds.includes(id) ? "scripts" : outboundRuleIds.includes(id) ? "outbound" :
+      automaticBlocks.kindFor(id, new URL(request.url).hostname);
   // Only the browser can supply these opaque document IDs. Never retain the URL.
   const documentId = request.frameId === 0 ? request.documentId :
     request.parentFrameId === 0 ? request.parentDocumentId : undefined;
@@ -2258,14 +2274,14 @@ function dashboardSnapshot({settings, catalog}) {
     else lists.snapshots++;
   }
   const switches = ["blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords",
-    "blockWebSockets", "restrictBaseUri", "protectDomains", "guardPasswordDestination", "restrictScriptSources"];
+    "blockWebSockets", "restrictBaseUri", "protectDomains", "guardPasswordDestination", "restrictScriptSources", "restrictOutbound"];
   const protections = Object.fromEntries(switches.map(key => [key, settings[key] === true]));
   const counts = {};
-  for (const key of ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles"]) {
+  for (const key of ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles", "outboundProfiles"]) {
     counts[key] = settings[key].length;
   }
   return {ok: true, language: settings.language, theme: settings.theme,
-    snapshot: {schema: 1, scope: "local-configuration", capturedAt,
+    snapshot: {schema: 2, scope: "local-configuration", capturedAt,
       enabled: settings.enabled, mode: settings.mode, protections, counts, lists,
       sample: {expected: settings.enabled ? Math.min(3, lists.rules) : 0, found: null}}};
 }

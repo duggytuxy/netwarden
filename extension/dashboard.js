@@ -69,15 +69,16 @@
     byId("budget-hint").textContent = t(lists.rules >= lists.capacity * 0.8 ? "dashHigh" : "dashBudgetHint");
     byId("checks").replaceChildren(...checks.map(([key, on]) => {
       const row = document.createElement("li");
-      if (on) row.className = "selected";
+      const empty = NetwardenAudit.noSites(snapshot, key);
+      if (on) row.className = empty ? "attention" : "selected";
       const mark = document.createElement("span");
       mark.className = "indicator";
       mark.setAttribute("aria-hidden", "true");
-      mark.textContent = on ? "✓" : "−";
+      mark.textContent = empty ? "!" : on ? "✓" : "−";
       const status = document.createElement("span");
       status.className = "sr-only";
       status.textContent = t(on ? "dashOn" : "dashOff") + " ";
-      row.append(mark, status, t(key));
+      row.append(mark, status, empty ? t(key) + " · " + t("dashNoSites") : t(key));
       return row;
     }));
 
@@ -101,7 +102,8 @@
       ["dashExceptions", lists.exclusions], ["dashSkipped", lists.skipped]]);
     metrics("rules", [["blocklist", counts.blocklist], ["allowlist", counts.allowlist],
       ["pausedSites", counts.pausedSites]]);
-    metrics("profiles", [["protectedDomains", counts.protectedDomains], ["dashScriptProfiles", counts.scriptProfiles]]);
+    metrics("profiles", [["protectedDomains", counts.protectedDomains], ["dashScriptProfiles", counts.scriptProfiles],
+      ["dashOutboundProfiles", counts.outboundProfiles]]);
     showReferences(t);
     pdf.disabled = stage.disabled = false;
     exportData = JSON.stringify({version: chrome.runtime.getManifest().version, ...snapshot}, null, 2);

@@ -73,7 +73,7 @@
   function policyChanged(previous, next) {
     for (const key of ["enabled", "mode", "filterLevel", "blockResources", "blockDeceptive", "cosmeticFiltering",
       "blockUnsafePasswords", "blockWebSockets", "restrictBaseUri", "protectDomains",
-      "guardPasswordDestination", "restrictScriptSources"]) {
+      "guardPasswordDestination", "restrictScriptSources", "restrictOutbound"]) {
       if (previous[key] !== next[key]) return true;
     }
     return ["allowlist", "blocklist", "protectedDomains"].some(key =>

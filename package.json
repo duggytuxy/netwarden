@@ -19,6 +19,7 @@
   },
   "scripts": {
     "build": "python3 scripts/package.py",
+    "build:ladybird": "python3 scripts/package.py --ladybird",
     "lint": "eslint --max-warnings=0 extension firefox ladybird scripts tests eslint.config.mjs",
     "test": "node --test --test-isolation=none \"tests/*.test.cjs\""
   },

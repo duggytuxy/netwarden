@@ -16,8 +16,8 @@ globalThis.NetwardenAudit = (() => {
     const counter = value => Number.isSafeInteger(value) && value >= 0;
     const counters = (obj, keys) => keys.every(key => counter(obj[key]));
     const flags = ["blockResources", "blockDeceptive", "cosmeticFiltering", "blockUnsafePasswords",
-      "blockWebSockets", "restrictBaseUri", "protectDomains", "guardPasswordDestination", "restrictScriptSources"];
-    const settings = ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles"];
+      "blockWebSockets", "restrictBaseUri", "protectDomains", "guardPasswordDestination", "restrictScriptSources", "restrictOutbound"];
+    const settings = ["allowlist", "blocklist", "pausedSites", "protectedDomains", "scriptProfiles", "outboundProfiles"];
     const totals = ["total", "categories", "files", "snapshots", "rules", "capacity"];
     const entries = ["domains", "urls", "exclusions", "skipped"];
     const sources = ["windowMs", "total", "recent", "overdue", "failed", "unknown", "rules", "recentRules"];
@@ -25,7 +25,7 @@ globalThis.NetwardenAudit = (() => {
     const {protections, counts, lists, sample} = data;
     if (!exact(lists, [...totals, ...entries, "https"])) return false;
     const {https} = lists;
-    return data.schema === 1 && data.scope === "local-configuration" && counter(data.capturedAt) &&
+    return data.schema === 2 && data.scope === "local-configuration" && counter(data.capturedAt) &&
       typeof data.enabled === "boolean" && ["listed", "external", "all"].includes(data.mode) &&
       exact(protections, flags) && flags.every(key => typeof protections[key] === "boolean") &&
       exact(counts, settings) && counters(counts, settings) && counters(lists, totals) && lists.capacity > 0 &&
@@ -36,6 +36,11 @@ globalThis.NetwardenAudit = (() => {
       exact(sample, ["expected", "found"]) && sample.expected === (data.enabled ? Math.min(lists.rules, 3) : 0) &&
       (sample.found === null || (sample.expected > 0 && counter(sample.found) && sample.found <= sample.expected)) &&
       lists.categories <= https.total && lists.total === https.total + lists.files + lists.snapshots;
+  }
+
+  function noSites({protections, counts}, key) {
+    return protections[key] && ((key === "restrictOutbound" && !counts.outboundProfiles) ||
+      (key === "restrictScriptSources" && !counts.scriptProfiles));
   }
 
   function references(t) {
@@ -53,5 +58,5 @@ globalThis.NetwardenAudit = (() => {
     }));
   }
 
-  return Object.freeze({stages, references, validSnapshot});
+  return Object.freeze({stages, references, validSnapshot, noSites});
 })();

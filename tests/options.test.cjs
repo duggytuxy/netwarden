@@ -222,7 +222,9 @@ test("validation points to invalid entries and never submits a partial update", 
     ["protectedDomains", "127.0.0.1", /1/],
     ["protectedDomains", "ban\u200bk.example", /1/],
     ["protectedDomains", domains(33).join("\n"), /32/],
-    ["scriptProfiles", "bank.example https://cdn.example", /line 1/],
+    ["outboundProfiles", "bank.example *.example", /line 1/i],
+    ["outboundProfiles", "a.example\n\npay.a.example", /line 3/],
+    ["scriptProfiles", "bank.example https://cdn.example", /line 1/i],
     ["scriptProfiles", "a.example\n\npay.a.example", /line 3/],
     ["scriptProfiles", domains(17).join("\n"), /line 17/],
     ["scriptProfiles", "shop.example " + domains(33).join(" "), /line 1/]
@@ -272,6 +274,8 @@ test("private, unverified and invalid requests never start inspection", async ()
   for (const optionsPatch of [{privateContext: true}, {tab: {incognito: true}}, {tab: null}]) {
     const {elements, calls} = await options(optionsPatch);
     assert.equal(elements["script-inspector"].hidden, true);
+    assert.equal(elements.restrictOutbound.disabled, true);
+    assert.equal(elements.outboundProfiles.disabled, true);
     assert.equal(elements["inspect-form"].listeners.submit, undefined);
     assert.deepEqual(calls, []);
   }
@@ -407,4 +411,100 @@ test("a rejected second language change leaves the page in the confirmed languag
   assert.equal(elements.language.value, "fr");
   assert.equal(elements["save-status"].textContent, translate("fr", "updateError"));
   assert.equal(elements["current-state"].textContent, translate("fr", "statusOff"));
+});
+
+test("outbound destinations remain independent from script sources and require explicit activation", async () => {
+  const {elements, input, change, calls} = await options();
+  assert.equal(elements.restrictOutbound.checked, false);
+  assert.equal(elements.restrictOutbound.disabled, false);
+  input("outboundProfiles", "  HR.example   PAY.example\nother.test ");
+  await change("outboundProfiles");
+  assert.deepEqual(calls.at(-1).patch, {outboundProfiles: ["hr.example pay.example", "other.test"]});
+  assert.equal(elements.outboundProfiles.value, "hr.example pay.example\nother.test");
+  assert.deepEqual(calls.at(-1).previousList, []);
+  assert.equal(elements.restrictOutbound.checked, false);
+  input("restrictOutbound", true);
+  await change("restrictOutbound");
+  assert.deepEqual(calls.at(-1).patch, {restrictOutbound: true});
+  assert.equal(elements.scriptProfiles.value, "");
+  assert.equal(elements.restrictScriptSources.checked, false);
+});
+
+for (const [list, toggle] of [["outboundProfiles", "restrictOutbound"], ["scriptProfiles", "restrictScriptSources"]]) {
+  test(list + " cannot activate an earlier profile after a rejected or superseded edit", async () => {
+    for (const failure of ["ruleLimit", "listChanged", "unsupportedRule", "edit"]) {
+      const gate = Promise.withResolvers();
+      const {elements, input, change, calls, refresh} = await options({beforeWrite: () => gate.promise});
+      refresh({[list]: ["previous.example"]});
+      input(list, "site.example destination.example");
+      const save = change(list);
+      input(toggle, true);
+      change(toggle);
+      input("theme", "dark");
+      change("theme");
+      if (failure === "edit") input(list, "site.example other.example");
+      gate.resolve(failure === "edit" ? undefined : failure);
+      await save;
+      assert.deepEqual(calls.map(call => Object.keys(call.patch)), [[list], ["theme"]]);
+      assert.equal(elements[toggle].checked, false);
+      assert.equal(elements["save-status"].dataset.state, "error");
+    }
+  });
+
+  test(list + " rejects activation on invalid input, translates the error and keeps disabling available", async () => {
+    const {elements, input, change, calls, refresh, translate} = await options();
+    refresh({[list]: ["previous.example"]});
+    input(list, "site.example\n\napp.example https://wrong.example");
+    await change(list);
+    input(toggle, true);
+    await change(toggle);
+    assert.equal(elements[toggle].checked, false);
+    assert.equal(calls.length, 0);
+    refresh({language: "fr", [toggle]: true});
+    assert.equal(elements[list + "-error"].textContent, translate("fr", "invalidHost", {line: 3}));
+    input(toggle, false);
+    await change(toggle);
+    assert.deepEqual(calls.map(call => call.patch), [{[toggle]: false}]);
+    assert.ok(!Object.hasOwn(calls[0], "previousList"));
+    assert.ok(elements[list].value.endsWith("wrong.example"));
+  });
+
+  test(list + " activates only the normalized list after a successful delayed save", async () => {
+    const gate = Promise.withResolvers();
+    const {input, change, calls, elements, refresh} = await options({beforeWrite: () => gate.promise});
+    refresh({[list]: ["previous.example"]});
+    input(list, " ".repeat(8400) + "APP.example    API.test  ");
+    const save = change(list);
+    input(toggle, true);
+    change(toggle);
+    gate.resolve();
+    await save;
+    const canonical = ["app.example api.test"];
+    assert.deepEqual(calls.map(call => call.patch), [{[list]: canonical}, {[toggle]: true}]);
+    assert.deepEqual(calls[1].previousList, canonical);
+    assert.equal(elements[toggle].checked, true);
+    assert.equal(elements[list].value, canonical[0]);
+  });
+}
+
+test("outbound state reflects committed profiles and warns about broad parent destinations on label boundaries", async () => {
+  const {elements, input, change, refresh, translate, backup, defaults} = await options();
+  const status = elements["outbound-status"];
+  assert.equal(status.textContent, "");
+  refresh({enabled: true, restrictOutbound: true});
+  assert.equal(status.textContent, translate("en", "outboundEmpty"));
+  assert.equal(status.dataset.warning, "true");
+  input("outboundProfiles", "unrelated.test myexample.test example.test\n\nApp.TEAM.example TEAM.example");
+  assert.equal(status.textContent, translate("en", "outboundEmpty"));
+  await change("outboundProfiles");
+  assert.equal(status.textContent, translate("en", "outboundParent", {line: 2}));
+  refresh({language: "fr"});
+  assert.equal(status.textContent, translate("fr", "outboundParent", {line: 2}));
+  refresh({outboundProfiles: ["a.test example.test myexample.test"]});
+  assert.equal(status.textContent, translate("fr", "outboundSaved", {count: 1}));
+  assert.equal(status.dataset.warning, "false");
+  refresh({enabled: false});
+  assert.ok(status.textContent.includes(translate("fr", "statusOff")));
+  backup.restored({settings: defaults()});
+  assert.equal(status.textContent, "");
 });

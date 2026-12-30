@@ -34,8 +34,8 @@ IP_CHECK = "whatsmyip.com"
 PROFILE = "www.linkedin.com"
 PROFILE_CHILD = "destination.test"
 EXCEPTION = "safe." + BLOCKED
-HOSTS = (SOURCE, SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS, BLOCKED + ".", CONTROL + ".",
-         EXCEPTION, EXCEPTION + ".", CHILD + ".")
+HOSTS = (SOURCE, SOURCE + ".", SECOND, BLOCKED, CHILD, CONTROL, MISLEADING, READER, READER_EVENTS,
+         BLOCKED + ".", CONTROL + ".", EXCEPTION, EXCEPTION + ".", CHILD + ".")
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -55,6 +55,8 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         self.server.receipts[(host, self.path)] += 1
+        if self.path.startswith("/outbound/"):
+            self.server.outbound[(host, self.command, self.path)] += 1
         if self.headers.get("Upgrade", "").lower() == "websocket":
             key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
             self.send_response(101)
@@ -407,6 +409,89 @@ def check_tv_guide(browser, address, seen, new_tab, loaded_document, toggle_acti
     print("Verified TV guide scripts, late ad reservations, editorial content and site levels on Firefox", flush=True)
 
 
+def check_outbound(browser, url, options, original, receipts):
+    """Compare native cancellations with actual HTTP and HTTPS recipients."""
+    expected = Counter()
+
+    def send(host, label, allowed):
+        prefix = f"/outbound/{label}/"
+        results = browser.promise("""(async base => {
+          async function sendFetch(method) {
+            try {
+              const response = await fetch(base + 'fetch-' + method, {method, cache:'no-store',
+                body: method === 'POST' ? 'fixture' : undefined});
+              return response.status;
+            } catch (error) {
+              if (error.name !== 'TypeError') throw error;
+              return 0;
+            }
+          }
+          function sendRequest(method) {
+            return new Promise(resolve => {
+              const request = new XMLHttpRequest();
+              request.open(method, base + 'xhr-' + method);
+              request.onload = () => resolve(request.status);
+              request.onerror = () => resolve(0);
+              request.send(method === 'POST' ? 'fixture' : null);
+            });
+          }
+          // A queued beacon can still be refused by the browser.
+          if (!navigator.sendBeacon(base + 'beacon', 'fixture')) throw Error('Beacon not queued');
+          return Promise.all([sendFetch('GET'), sendFetch('POST'), sendRequest('GET'), sendRequest('POST')]);
+        })(arguments[0])""", url(host, prefix))
+        assert results == [200 if allowed else 0] * 4, (label, results)
+        if allowed:
+            for kind in ("fetch-", "xhr-"):
+                for method in ("GET", "POST"):
+                    expected[host, method, prefix + kind + method] += 1
+            expected[host, "POST", prefix + "beacon"] += 1
+            deadline = time.monotonic() + 4
+            while expected - receipts.copy() and time.monotonic() < deadline:
+                time.sleep(.05)
+        actual = receipts.copy()
+        assert actual == expected, (label, actual - expected, expected - actual)
+
+    assert original["restrictOutbound"] is False and original["outboundProfiles"] == []
+    try:
+        browser.set_options({"blockResources": True, "blocklist": [BLOCKED], "allowlist": [CONTROL],
+                             "outboundProfiles": [" ".join((SOURCE, SECOND, BLOCKED))]})
+        browser.navigate(url(SOURCE, "/"))
+        send(CONTROL, "off", True)
+        send(PROFILE_CHILD, "off-tls", True)
+        options()
+        browser.wait("document.querySelector('#restrictOutbound:enabled') && document.querySelector('#outboundProfiles:enabled')",
+                     "editable outbound profile")
+        browser.click("#restrictOutbound")
+        browser.wait("document.getElementById('save-status').dataset.state === 'saved'", "outbound activation")
+        assert browser.message({"type": "getSettings"})["settings"]["restrictOutbound"] is True
+        browser.navigate(url(SOURCE, "/"))
+        send(CONTROL, "generic-allow", False)
+        send(PROFILE_CHILD, "unlisted-tls", False)
+        send(BLOCKED, "manual", False)
+        send(SECOND, "approved", True)
+        send(SOURCE, "same", True)
+        browser.navigate(url(SOURCE + ".", "/"))
+        send(CONTROL, "dotted-source", False)
+        send(SECOND, "dotted-approved", True)
+        browser.navigate(url(SECOND, "/"))
+        send(CONTROL, "other-source", True)
+        options()
+        browser.set_options({"pausedSites": [SOURCE]})
+        browser.navigate(url(SOURCE, "/"))
+        send(BLOCKED, "manual-paused", False)
+        send(CONTROL, "paused", True)
+        options()
+        browser.set_options({"pausedSites": [], "blockResources": False})
+        browser.navigate(url(SOURCE, "/"))
+        send(CONTROL, "independent", False)
+        send(SECOND, "still-approved", True)
+    finally:
+        options()
+        browser.set_options(original)
+    print("Verified outbound Fetch, XHR and Beacon receipts, initiator scope, pauses and manual precedence", flush=True)
+    return expected
+
+
 def exercise(browser, server, reader, origin, screenshots, downloads, static_rules):
     def url(host, path):
         if host in reader.fixture_hosts:
@@ -470,7 +555,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     assert browser.message({"type": "getDashboard"})["error"] == "notAllowed"
     browser.navigate(origin + "/dashboard.html")
     browser.wait("document.querySelector('#report')?.hidden === false", "local dashboard")
-    assert browser.script("return document.querySelectorAll('#checks li').length") == 9
+    assert browser.script("return document.querySelectorAll('#checks li').length") == 10
     assert browser.message({"type": "getSettings"})["error"] == "notAllowed"
     assert browser.message({"type": "getDashboard"})["snapshot"]["enabled"] is True
     browser.click("#download")
@@ -846,6 +931,7 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     options()
     original = browser.message({"type": "getSettings"})["settings"]
     assert not any(original[key] for key in ("protectDomains", "guardPasswordDestination", "restrictScriptSources"))
+    expected_outbound = check_outbound(browser, url, options, original, server.outbound)
     browser.set_options({"restrictScriptSources": True, "scriptProfiles": [SOURCE + " " + SECOND],
                          "protectDomains": True, "protectedDomains": ["bank.test"], "guardPasswordDestination": True,
                          "blockUnsafePasswords": False, "allowlist": [CONTROL]})
@@ -1242,12 +1328,18 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     browser.set_options({"enabled": True})
     print("Verified the real Firefox action popup toggles protection and reloads the active web tab", flush=True)
 
+    browser.set_options({"restrictOutbound": True, "outboundProfiles": [SOURCE]})
     current = browser.call("WebDriver:GetWindowHandle")
     previous = set(browser.call("WebDriver:GetWindowHandles"))
     browser.promise("browser.windows.create({incognito:true, url:arguments[0]}).then(w => w.id)", origin + "/options.html")
     private, = set(browser.call("WebDriver:GetWindowHandles")) - previous
     browser.call("WebDriver:SwitchToWindow", {"handle": private})
     browser.wait("document.querySelector('#settings-form')?.hidden === false", "private options")
+    browser.wait("!document.getElementById('outbound-private').hidden", "private outbound settings")
+    assert browser.script("return document.getElementById('restrictOutbound').disabled && "
+                          "document.getElementById('outboundProfiles').disabled")
+    for patch in ({"restrictOutbound": False}, {"outboundProfiles": []}):
+        assert browser.message({"type": "updateSettings", "patch": patch})["error"] == "notAllowed"
     assert browser.message({"type": "inspectScriptSources", "site": SOURCE}).get("error") == "notAllowed"
     private_report = browser.message({"type": "getAutoBlocks"})
     assert private_report["ok"] and not private_report["entries"]
@@ -1261,13 +1353,22 @@ def exercise(browser, server, reader, origin, screenshots, downloads, static_rul
     browser.navigate(origin + "/dashboard.html")
     browser.wait("document.querySelector('#feedback')?.textContent && !document.querySelector('#refresh').disabled", "private dashboard refusal")
     assert browser.script("return document.querySelector('#report').hidden && document.querySelector('#download').disabled")
+    browser.navigate(source)
+    assert not fetch(CONTROL, "/private-denied") and not seen[CONTROL, "/private-denied"]
+    assert fetch(SOURCE, "/private-allowed") and seen[SOURCE, "/private-allowed"] == 1
+    browser.navigate(url(SECOND, "/"))
+    assert fetch(CONTROL, "/private-control") and seen[CONTROL, "/private-control"] == 1
     browser.call("WebDriver:CloseWindow")
     browser.call("WebDriver:SwitchToWindow", {"handle": current})
+    browser.set_options({"restrictOutbound": False, "outboundProfiles": []})
+    print("Verified read-only private outbound profiles and enforcement in private tabs", flush=True)
     popup(True)
     browser.click("#disable")
     browser.wait("document.querySelector('#status-card').dataset.enabled === 'false'", "popup disable")
     browser.navigate(source)
     assert fetch(BLOCKED, "/after-off") and seen[BLOCKED, "/after-off"] == 1
+    # Include any late Beacon deliveries after the earlier tab was closed.
+    assert server.outbound == expected_outbound, server.outbound - expected_outbound
     print("Verified restrictive modes, private window restrictions and disabling protection", flush=True)
 
 
@@ -1378,6 +1479,8 @@ def main():
     mode.add_argument("--upgrade-from", type=Path, metavar="ZIP",
                       help="Only check a temporary Firefox upgrade from a trusted older NETwarden package.")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("The Firefox checks require Python assertions.")
     binary = shutil.which(args.firefox)
     if not binary:
         parser.error("Pass --firefox with the path to the desktop Firefox executable.")
@@ -1386,8 +1489,6 @@ def main():
         static_rules = json.loads(archive.read("legacy-ad-rules.json"))
     addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
     if args.upgrade_from:
-        if not __debug__:
-            parser.error("The Firefox upgrade check requires Python assertions.")
         with zipfile.ZipFile(args.upgrade_from) as archive:
             info = archive.getinfo("manifest.json")
             if info.file_size > 65536 or archive.namelist().count(info.filename) != 1:
@@ -1421,6 +1522,7 @@ def main():
         tls.load_cert_chain(cert, key)
         reader.socket = tls.wrap_socket(reader.socket, server_side=True)
         server.receipts = reader.receipts = Counter()
+        server.outbound = reader.outbound = Counter()
         for fixture in (server, reader):
             threading.Thread(target=fixture.serve_forever, daemon=True).start()
         with closing(socket.socket()) as port:

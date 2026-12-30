@@ -398,7 +398,7 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 44px; min-height: 44px; color: var(--green);
 }
-.category-panel .protection-option:has(input:disabled) { cursor: default; }
+.protection-option:has(input:disabled) { cursor: default; }
 .category-panel .protection-option small[data-error="true"] { color: var(--danger); }
 .imported-lists { list-style: none; padding: 0; margin: 0; }
 .imported-lists:not(:empty) { border-top: 1px solid var(--line); margin-top: 18px; }
@@ -437,10 +437,15 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 }
 .protection-option strong { display: block; font-size: 14px; font-weight: 650; }
 .protection-option small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+#outbound-status:not(:empty) { margin-top: 10px; font-weight: 650; }
+#outbound-status[data-warning="true"] { color: var(--danger); }
+.outbound-field { grid-column: span 2; min-width: 0; overflow-wrap: anywhere; }
+.outbound-field .section-help { margin: 4px 0 8px; }
+.outbound-field details { margin-top: 8px; }
 .protection-fields > div { display: flex; flex-direction: column; }
 .protection-fields .section-help { flex: 1; margin-bottom: 8px; }
 .script-inspector { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
-.script-inspector summary { cursor: pointer; color: var(--green); font-size: 14px; font-weight: 650; }
+.script-inspector summary, .outbound-field summary { cursor: pointer; color: var(--green); font-size: 14px; font-weight: 650; }
 .script-inspector .field-label { margin-top: 12px; }
 .inspection-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 #preview-address, #inspect-site { flex: 1 1 15rem; min-width: 0; }
@@ -467,6 +472,7 @@ textarea[aria-invalid="true"] { border: 2px solid var(--danger); }
 #inspect-suggestion { background: var(--canvas); margin-top: 8px; }
 @media (max-width: 760px) {
   .protection-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .outbound-field { grid-column: 1; }
 }
 
 .auto-blocks-panel { margin-top: 18px; }
