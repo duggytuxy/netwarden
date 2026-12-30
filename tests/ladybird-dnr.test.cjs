@@ -312,6 +312,33 @@ test("the built-in routes match the converted Gecko file and can be toggled as a
   assert.equal(await blocked(ad), false);
 });
 
+test("filtered rule reads stay isolated and a rejected batch preserves both scopes", async () => {
+  const {dnr, local, session} = setup();
+  const second = {...deny, id: 8, condition: {...deny.condition, requestDomains: ["second.test"]}};
+  const temporary = {...deny, id: 8, condition: {...deny.condition, requestDomains: ["session.test"], tabIds: [8]}};
+  await dnr.updateDynamicRules({addRules: [deny, second]});
+  await dnr.updateSessionRules({addRules: [temporary]});
+
+  const filter = {ruleIds: [8, 99]};
+  const selected = await dnr.getDynamicRules(filter);
+  assert.deepEqual(structuredClone(selected), [second]);
+  assert.deepEqual(structuredClone(await dnr.getSessionRules(filter)), [temporary]);
+  assert.equal((await dnr.getDynamicRules({ruleIds: []})).length, 0);
+  assert.equal((await dnr.getSessionRules({ruleIds: [3]})).length, 0);
+  selected[0].condition.requestDomains[0] = "changed.test";
+
+  await assert.rejects(dnr.updateDynamicRules({removeRuleIds: [3], addRules: [second]}));
+  await assert.rejects(dnr.updateSessionRules({addRules: [temporary]}));
+  assert.deepEqual(structuredClone(await dnr.getDynamicRules()), [deny, second]);
+  const restarted = setup({local, session});
+  assert.equal(await restarted.blocked("https://deny.test/icon"), true);
+  assert.equal(await restarted.blocked("https://second.test/icon"), true);
+  assert.equal(await restarted.blocked("https://changed.test/icon"), false);
+  assert.equal(await restarted.blocked("https://session.test/icon"), true);
+  assert.equal(await restarted.blocked("https://session.test/icon", {tabId: 9}), false);
+  assert.equal(await setup({local}).blocked("https://session.test/icon"), false);
+});
+
 test("manual denies persist through worker restarts and session exceptions remain narrowly scoped", async () => {
   const {dnr, local, session} = setup();
   const url = "https://deny.test/feed";
