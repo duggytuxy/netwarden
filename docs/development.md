@@ -335,7 +335,9 @@ Compare the previous and candidate ZIP files in fresh, isolated profiles on desk
 
 ## Workflow security checks
 
-On pull requests and merge queue revisions, **Verify workflow security** runs Plumber against the checked-out integration commit. It uses a read-only GitHub token and enforces a score of 100. To update Plumber, authorize the new upstream commit in the repository's Actions policy and check the pull request result. The pinned action supplies its matching CLI version.
+On pull requests and merge queue revisions, **Verify workflow security** runs Plumber against the checked-out integration commit. It uses a read-only GitHub token and enforces a score of 100. The pinned action supplies its matching CLI version.
+
+When updating Plumber, match the full upstream release commit in both [CI](../.github/workflows/ci.yml) and [Plumber Score](../.github/workflows/plumber.yml). Allow that exact commit in the repository's Actions policy alongside the current pin. Keep attestation checks enabled. Verify the pull request score before merging. After the merge, check that the score on `main` is 100 and that `agent-delivery.json` reports `accepted: true` for the full merge SHA before retiring the previous pin.
 
 On pushes to `main`, **Plumber Score** publishes the public score and archives the reports. For a redistributed bundle, locate the matching commit and run attempt in the official NETwarden workflow. Compare the SHA-256 of `SHA256SUMS` with the evidence manifest digest in that GitHub job summary, then run `sha256sum -c SHA256SUMS` from the extracted bundle. The publishing job requires a completed transfer and an HTTP 2xx response from the hosted Agent. The archive includes `agent-delivery.json` with the full commit ID, HTTP status and acceptance result, including when a delivery fails.
 
